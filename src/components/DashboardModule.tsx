@@ -1,0 +1,519 @@
+import { useMemo } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { AlertTriangle, ArrowRight, Calendar, FileSpreadsheet } from 'lucide-react';
+import { useAppData } from '../context/AppDataContext';
+import {
+  computeDaysPassed,
+  getCandidateOverdueAlerts,
+  isCandidateAwaitingBiometric,
+  isCandidateAwaitingMedical,
+  isCandidateAwaitingTravel,
+  isCandidateUnderVisa,
+  MOBILIZATION_STAGES,
+  type ModuleKey,
+} from '../types/mobilization';
+
+interface DashboardModuleProps {
+  onNavigate: (mod: ModuleKey) => void;
+  onOpenImport: () => void;
+  onSelectCandidate: (id: string) => void;
+}
+
+export function DashboardModule({
+  onNavigate,
+  onOpenImport,
+  onSelectCandidate,
+}: DashboardModuleProps) {
+  const {
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    activityLogs,
+    settings,
+    permissions,
+    dataLoading,
+  } = useAppData();
+
+  const metrics = useMemo(() => {
+    const openPositions = criticalPositions.filter(
+      (p) => p.status.toLowerCase() !== 'closed' && p.status.toLowerCase() !== 'filled'
+    );
+    const totalRequired = criticalPositions.reduce((sum, p) => sum + p.required, 0);
+    const totalRemaining = criticalPositions.reduce((sum, p) => sum + Math.max(0, p.balance), 0);
+
+    const awaitingMedical = activeUnderprocess.filter(isCandidateAwaitingMedical).length;
+    const awaitingBiometric = activeUnderprocess.filter(isCandidateAwaitingBiometric).length;
+    const underVisa = activeUnderprocess.filter(isCandidateUnderVisa).length;
+    const awaitingTravel = activeUnderprocess.filter(isCandidateAwaitingTravel).length;
+
+    const overdueList = activeUnderprocess
+      .map((c) => ({
+        candidate: c,
+        alerts: getCandidateOverdueAlerts(c, settings.overdueDaysThreshold),
+        daysPassed: computeDaysPassed(c.interviewResultSentDate, c.daysPassed),
+      }))
+      .filter((item) => item.alerts.length > 0)
+      .sort((a, b) => b.daysPassed - a.daysPassed);
+
+    return {
+      totalUnderprocess: activeUnderprocess.length,
+      totalNewlyJoined: newlyJoined.length,
+      totalClosed: closedApplicants.filter((c) => !c.isReopened).length,
+      openCriticalCount: openPositions.length,
+      totalRequired,
+      totalRemaining,
+      awaitingMedical,
+      awaitingBiometric,
+      underVisa,
+      awaitingTravel,
+      overdueCount: overdueList.length,
+      overdueList,
+    };
+  }, [activeUnderprocess, newlyJoined, closedApplicants, criticalPositions, settings.overdueDaysThreshold]);
+
+  // A & B: Candidate Processing Stage & Mobilization Pipeline
+  const stageChartData = useMemo(() => {
+    const counts = new Map<string, number>();
+    MOBILIZATION_STAGES.forEach((s) => counts.set(s, 0));
+    activeUnderprocess.forEach((c) => {
+      const key = c.currentStage || 'Initial Documentation';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    return Array.from(counts.entries()).map(([stage, count]) => ({
+      stage: stage.replace(' & ', '/').replace('Clearance', '').trim(),
+      fullStage: stage,
+      count,
+    }));
+  }, [activeUnderprocess]);
+
+  // C: Department Overview
+  const departmentSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      { department: string; underprocess: number; joined: number; required: number; balance: number }
+    >();
+    const ensure = (dept: string) => {
+      const key = dept || 'Unassigned';
+      if (!map.has(key)) {
+        map.set(key, { department: key, underprocess: 0, joined: 0, required: 0, balance: 0 });
+      }
+      return map.get(key)!;
+    };
+    activeUnderprocess.forEach((c) => {
+      ensure(c.department).underprocess += 1;
+    });
+    newlyJoined.forEach((n) => {
+      ensure(n.department).joined += 1;
+    });
+    criticalPositions.forEach((p) => {
+      const row = ensure(p.department);
+      row.required += p.required;
+      row.balance += p.balance;
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.underprocess + b.required - (a.underprocess + a.required)
+    );
+  }, [activeUnderprocess, newlyJoined, criticalPositions]);
+
+  // D: Processing Agent Workload
+  const agentSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      { agent: string; total: number; visaReady: number; overdue: number }
+    >();
+    activeUnderprocess.forEach((c) => {
+      const key = c.processingAgent || 'Unassigned';
+      if (!map.has(key)) {
+        map.set(key, { agent: key, total: 0, visaReady: 0, overdue: 0 });
+      }
+      const row = map.get(key)!;
+      row.total += 1;
+      if (isCandidateAwaitingTravel(c)) row.visaReady += 1;
+      if (getCandidateOverdueAlerts(c, settings.overdueDaysThreshold).length > 0) row.overdue += 1;
+    });
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [activeUnderprocess, settings.overdueDaysThreshold]);
+
+  // E: Upcoming Mobilizations
+  const upcomingMobilizations = useMemo(() => {
+    return activeUnderprocess
+      .filter((c) => c.tentativeTravelDate || c.joinedDate)
+      .sort((a, b) =>
+        (a.tentativeTravelDate || a.joinedDate).localeCompare(b.tentativeTravelDate || b.joinedDate)
+      )
+      .slice(0, 8);
+  }, [activeUnderprocess]);
+
+  const kpiCards = [
+    { label: 'Candidates Underprocess', value: metrics.totalUnderprocess, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
+    { label: 'Newly Joined Employees', value: metrics.totalNewlyJoined, accent: 'text-[#15803D]', target: 'newly_joined' as ModuleKey },
+    { label: 'Closed Applicants', value: metrics.totalClosed, accent: 'text-[#475569]', target: 'closed_applicant' as ModuleKey },
+    { label: 'Open Critical Positions', value: metrics.openCriticalCount, accent: 'text-[#1D4ED8]', target: 'critical_position' as ModuleKey },
+    { label: 'Total Required Positions', value: metrics.totalRequired, accent: 'text-[#0F172A]', target: 'critical_position' as ModuleKey },
+    { label: 'Remaining Requirements', value: metrics.totalRemaining, accent: 'text-[#B45309]', target: 'critical_position' as ModuleKey },
+    { label: 'Awaiting Medical', value: metrics.awaitingMedical, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
+    { label: 'Awaiting Biometric', value: metrics.awaitingBiometric, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
+    { label: 'Under Visa Processing', value: metrics.underVisa, accent: 'text-[#1D4ED8]', target: 'underprocess' as ModuleKey },
+    { label: 'Awaiting Travel', value: metrics.awaitingTravel, accent: 'text-[#15803D]', target: 'underprocess' as ModuleKey },
+    { label: 'Overdue Actions', value: metrics.overdueCount, accent: 'text-[#DC2626]', target: 'underprocess' as ModuleKey },
+  ];
+
+  const isEmptyDatabase =
+    !dataLoading &&
+    activeUnderprocess.length === 0 &&
+    newlyJoined.length === 0 &&
+    criticalPositions.length === 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Empty Database Onboarding Banner (No fake demo data seeded!) */}
+      {isEmptyDatabase && (
+        <div className="bg-white border border-[#DCE2EC] rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold text-[#1D4ED8]">Live Cloud Firestore Connected</p>
+            <h2 className="font-display text-lg font-bold text-[#0F172A] mt-1">
+              Ready to migrate Mobilization(3).xlsm or register candidates
+            </h2>
+            <p className="text-xs text-[#64748B] mt-1 max-w-2xl">
+              Your database contains zero placeholder records so all KPIs remain 100% real. Import
+              your existing Excel workbook or add your first Underprocess candidate and Critical
+              Position directly.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {permissions.canImportExcel && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Import Mobilization(3).xlsm
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('underprocess')}
+              className="px-4 py-2 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+            >
+              Open Underprocess
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 11 Real-Time KPI Cards */}
+      <section aria-label="Key recruitment and mobilization metrics">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          {kpiCards.map((kpi) => (
+            <button
+              key={kpi.label}
+              type="button"
+              onClick={() => onNavigate(kpi.target)}
+              className="text-left bg-white border border-[#DCE2EC] hover:border-[#1D4ED8] rounded-xl p-4 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] font-medium text-[#64748B] leading-snug">{kpi.label}</p>
+              <p className={`font-display text-2xl font-extrabold mt-2 tabular-nums ${kpi.accent}`}>
+                {dataLoading ? '—' : kpi.value}
+              </p>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Row 2: Processing Overview Chart + Mobilization Funnel */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-7 bg-white border border-[#DCE2EC] rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="font-display text-sm font-bold text-[#0F172A]">
+                Candidate Processing Overview
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Live distribution of Underprocess candidates by mobilization stage
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('underprocess')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+            >
+              View All
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stageChartData} margin={{ top: 8, right: 12, left: -16, bottom: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis
+                  dataKey="stage"
+                  tick={{ fontSize: 10, fill: '#475569' }}
+                  interval={0}
+                  angle={-18}
+                  textAnchor="end"
+                  height={48}
+                />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: 8,
+                    border: '1px solid #DCE2EC',
+                    fontSize: 12,
+                  }}
+                />
+                <Bar dataKey="count" name="Candidates" fill="#1D4ED8" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        {/* B. Mobilization Pipeline Funnel */}
+        <section className="lg:col-span-5 bg-white border border-[#DCE2EC] rounded-xl p-5">
+          <h2 className="font-display text-sm font-bold text-[#0F172A]">Mobilization Pipeline</h2>
+          <p className="text-xs text-[#64748B] mb-4">
+            Progression from active processing to employee joining
+          </p>
+          <div className="space-y-3">
+            {[
+              { label: 'Active Underprocess', value: metrics.totalUnderprocess, color: 'bg-[#0F1E36]' },
+              {
+                label: 'Medical Cleared / Fit',
+                value: metrics.totalUnderprocess - metrics.awaitingMedical,
+                color: 'bg-[#1D4ED8]',
+              },
+              {
+                label: 'Biometric Completed',
+                value: metrics.totalUnderprocess - metrics.awaitingBiometric,
+                color: 'bg-[#2563EB]',
+              },
+              { label: 'Under Visa Processing', value: metrics.underVisa, color: 'bg-[#0284C7]' },
+              { label: 'Visa Stamped / Awaiting Travel', value: metrics.awaitingTravel, color: 'bg-[#0D9488]' },
+              { label: 'Newly Joined Employees', value: metrics.totalNewlyJoined, color: 'bg-[#16A34A]' },
+            ].map((row) => {
+              const denom = Math.max(1, metrics.totalUnderprocess + metrics.totalNewlyJoined);
+              const pct = Math.min(100, Math.round((row.value / denom) * 100));
+              return (
+                <div key={row.label}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-medium text-[#334155]">{row.label}</span>
+                    <span className="font-mono text-[#0F172A] font-semibold tabular-nums">
+                      {row.value} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 bg-[#EEF2F6] rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${row.color}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Row 3: Department Overview + Processing Agent Overview */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-6 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
+            <h2 className="font-display text-sm font-bold text-[#0F172A]">Department Overview</h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('critical_position')}
+              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+            >
+              Critical Positions
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+                  <th className="text-left font-semibold px-5 py-2.5">Department</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Underprocess</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Joined</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Required</th>
+                  <th className="text-right font-semibold px-5 py-2.5">Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE2EC]">
+                {departmentSummary.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-[#64748B]">
+                      No department records yet.
+                    </td>
+                  </tr>
+                ) : (
+                  departmentSummary.slice(0, 8).map((d) => (
+                    <tr key={d.department} className="hover:bg-[#F8FAFC]">
+                      <td className="px-5 py-2.5 font-semibold text-[#0F172A]">{d.department}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">{d.underprocess}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#15803D]">
+                        {d.joined}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">{d.required}</td>
+                      <td className="px-5 py-2.5 text-right font-mono tabular-nums font-semibold text-[#B45309]">
+                        {d.balance}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="lg:col-span-6 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
+            <h2 className="font-display text-sm font-bold text-[#0F172A]">
+              Processing Agent Overview
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('reports')}
+              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+            >
+              Agent Report
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+                  <th className="text-left font-semibold px-5 py-2.5">Processing Agent</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Active Workload</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Travel Ready</th>
+                  <th className="text-right font-semibold px-5 py-2.5">Overdue Alerts</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE2EC]">
+                {agentSummary.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-[#64748B]">
+                      No processing agent workloads recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  agentSummary.slice(0, 8).map((a) => (
+                    <tr key={a.agent} className="hover:bg-[#F8FAFC]">
+                      <td className="px-5 py-2.5 font-semibold text-[#0F172A]">{a.agent}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">{a.total}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#15803D]">
+                        {a.visaReady}
+                      </td>
+                      <td className="px-5 py-2.5 text-right font-mono tabular-nums text-[#DC2626] font-semibold">
+                        {a.overdue}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      {/* Row 4: Upcoming Mobilizations + Overdue Activities + Recent Activities */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <Calendar className="w-4 h-4 text-[#1D4ED8]" />
+            <h2 className="font-display text-sm font-bold text-[#0F172A]">Upcoming Mobilizations</h2>
+          </div>
+          {upcomingMobilizations.length === 0 ? (
+            <p className="text-xs text-[#64748B] py-6 text-center">
+              No tentative travel or expected joining dates scheduled.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0]">
+              {upcomingMobilizations.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onSelectCandidate(c.id)}
+                  className="w-full text-left py-2.5 hover:bg-[#F8FAFC] -mx-2 px-2 rounded cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-[#0F172A]">{c.name}</p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                    {c.department} · Travel: {c.tentativeTravelDate || '—'} · Join:{' '}
+                    {c.joinedDate || '—'}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
+            <h2 className="font-display text-sm font-bold text-[#0F172A]">
+              Overdue & Pending Actions
+            </h2>
+          </div>
+          {metrics.overdueList.length === 0 ? (
+            <p className="text-xs text-[#64748B] py-6 text-center">
+              No overdue candidate actions flagged.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0]">
+              {metrics.overdueList.slice(0, 7).map(({ candidate, alerts }) => (
+                <button
+                  key={candidate.id}
+                  type="button"
+                  onClick={() => onSelectCandidate(candidate.id)}
+                  className="w-full text-left py-2.5 hover:bg-[#FEF2F2]/50 -mx-2 px-2 rounded cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-[#0F172A]">{candidate.name}</p>
+                  <p className="text-[11px] text-[#DC2626] mt-0.5">
+                    {alerts.slice(0, 2).join(' · ')}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display text-sm font-bold text-[#0F172A]">Recent Activities</h2>
+            {permissions.canViewActivityLogs && (
+              <button
+                type="button"
+                onClick={() => onNavigate('activity_logs')}
+                className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              >
+                Full Log
+              </button>
+            )}
+          </div>
+          {activityLogs.length === 0 ? (
+            <p className="text-xs text-[#64748B] py-6 text-center">No logged activities yet.</p>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0]">
+              {activityLogs.slice(0, 7).map((log) => (
+                <div key={log.id} className="py-2.5">
+                  <p className="text-xs font-semibold text-[#0F172A]">
+                    {log.action} · <span className="font-normal text-[#475569]">{log.recordRef}</span>
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                    {log.userName} · {log.module} ·{' '}
+                    {log.createdAt ? new Date(log.createdAt).toLocaleString() : 'Just now'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

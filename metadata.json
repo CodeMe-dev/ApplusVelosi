@@ -1,0 +1,6 @@
+{
+  "name": "Recruitment System",
+  "description": "Locally hosted Applus+ Recruitment System featuring a public careers portal, candidate application tracking, and an HR applicant tracking dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

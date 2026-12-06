@@ -1,0 +1,325 @@
+import { useCallback, useState } from 'react';
+import {
+  AlertTriangle,
+  Clock,
+  Lock,
+  LogOut,
+  ShieldCheck,
+} from 'lucide-react';
+import { ActivityLogsModule } from './components/ActivityLogsModule';
+import { AppShell } from './components/AppShell';
+import { ClosedApplicantModule } from './components/ClosedApplicantModule';
+import { CriticalPositionModule } from './components/CriticalPositionModule';
+import { CVTrackerModule } from './components/CVTrackerModule';
+import { DashboardModule } from './components/DashboardModule';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExcelImportModal } from './components/ExcelImportModal';
+import { MasterDataModule } from './components/MasterDataModule';
+import { NewlyJoinedModule } from './components/NewlyJoinedModule';
+import { ReportsModule } from './components/ReportsModule';
+import { SettingsModule } from './components/SettingsModule';
+import { UnderprocessModule } from './components/UnderprocessModule';
+import { UserManagementModule } from './components/UserManagementModule';
+import { AppDataProvider, useAppData } from './context/AppDataContext';
+import { BOOTSTRAP_SUPER_ADMIN_EMAIL } from './firebase';
+import type { ModuleKey } from './types/mobilization';
+
+function AuthenticatedWorkspace() {
+  const {
+    loginRequired,
+    authReady,
+    firebaseUser,
+    profile,
+    connectionError,
+    signInWithGoogle,
+    signOutUser,
+  } = useAppData();
+
+  const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const handleQuickSelect = useCallback((mod: ModuleKey, id: string) => {
+    setActiveModule(mod);
+    setSelectedRecordId(id);
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedRecordId(null);
+  }, []);
+
+  async function handleGoogleSignIn() {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  // 1. Initial Auth Hydration
+  if (loginRequired && !authReady) {
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
+        <div className="bg-white border border-[#DCE2EC] rounded-xl px-8 py-7 text-center max-w-sm w-full">
+          <div className="w-8 h-8 border-2 border-[#1D4ED8] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="mt-4 font-display text-sm font-bold text-[#0F172A]">
+            Initializing Recruitment & Mobilization System
+          </p>
+          <p className="mt-1 text-xs text-[#64748B]">
+            Verifying authentication session and Cloud Firestore connection...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Unauthenticated Corporate Sign-In Screen (only when loginRequired is enabled)
+  if (loginRequired && !firebaseUser) {
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex flex-col lg:flex-row">
+        {/* Left Navy Corporate Panel */}
+        <div className="lg:w-[44%] bg-[#0B1629] text-white p-8 sm:p-12 flex flex-col justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#93C5FD]">
+              Enterprise Operations Suite
+            </p>
+            <h1 className="mt-4 font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+              Recruitment & Mobilization Management System
+            </h1>
+            <p className="mt-4 text-sm text-slate-300 leading-relaxed max-w-md">
+              Centralized multi-user platform for managing Underprocess candidate pipelines,
+              controlled Newly Joined transfers, Closed Applicant records, Critical Position
+              headcount balances, and Excel workbook migrations.
+            </p>
+          </div>
+
+          <div className="mt-10 pt-8 border-t border-white/10 space-y-3 text-xs text-slate-300">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <span>
+                Role-based access control across Super Admin, Administrator, Recruitment Manager,
+                Coordinator, Mobilization Officer, and Viewer tiers.
+              </span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <span>
+                All records synchronized in real time via Cloud Firestore with immutable activity
+                audit trails.
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Sign-In Form Card */}
+        <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
+          <div className="bg-white border border-[#DCE2EC] rounded-2xl p-8 sm:p-10 max-w-md w-full shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8]">
+              Authorized Personnel Only
+            </p>
+            <h2 className="mt-1.5 font-display text-2xl font-bold text-[#0F172A]">
+              Sign in to continue
+            </h2>
+            <p className="mt-2 text-xs text-[#64748B] leading-relaxed">
+              Authenticate with your corporate Google account to access live recruitment and
+              mobilization workspaces.
+            </p>
+
+            {connectionError && (
+              <div className="mt-4 p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-lg text-xs text-[#991B1B] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{connectionError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={handleGoogleSignIn}
+              className="mt-6 w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.29 14.3a7.21 7.21 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4-3.1z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l4 3.1c.94-2.84 3.59-4.95 6.71-4.95z"
+                />
+              </svg>
+              {signingIn ? 'Opening Sign-In...' : 'Sign in with Google'}
+            </button>
+
+            <div className="mt-6 pt-5 border-t border-[#E2E8F0] text-[11px] text-[#64748B] space-y-1.5">
+              <p>
+                New accounts are registered with <strong className="text-[#334155]">Pending</strong>{' '}
+                status until an Administrator activates your profile and assigns your operational
+                role.
+              </p>
+              <p>
+                Initial Super Admin account:{' '}
+                <span className="font-mono text-[#0F172A]">{BOOTSTRAP_SUPER_ADMIN_EMAIL}</span>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Authenticated but Pending Approval or Suspended Gate (only when loginRequired is enabled)
+  if (loginRequired && (!profile || profile.status !== 'Active')) {
+    const isSuspended = profile?.status === 'Suspended';
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
+        <div className="bg-white border border-[#DCE2EC] rounded-2xl p-8 max-w-md w-full text-center shadow-sm">
+          <div
+            className={`w-12 h-12 rounded-xl mx-auto flex items-center justify-center ${
+              isSuspended ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-[#FFFBEB] text-[#B45309]'
+            }`}
+          >
+            {isSuspended ? <Lock className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
+          </div>
+          <h2 className="mt-4 font-display text-xl font-bold text-[#0F172A]">
+            {isSuspended ? 'Account Suspended' : 'Account Pending Approval'}
+          </h2>
+          <p className="mt-2 text-xs text-[#64748B] leading-relaxed">
+            {isSuspended
+              ? 'Your access to the Recruitment & Mobilization Management System has been suspended by an Administrator.'
+              : 'Your profile has been registered securely. An Administrator or Super Admin must activate your account and assign your role before candidate records become accessible.'}
+          </p>
+
+          <div className="mt-5 p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-left text-xs space-y-1">
+            <p>
+              <span className="text-[#64748B]">Signed in as:</span>{' '}
+              <strong className="text-[#0F172A]">{firebaseUser?.email}</strong>
+            </p>
+            <p>
+              <span className="text-[#64748B]">Status:</span>{' '}
+              <strong className={isSuspended ? 'text-[#DC2626]' : 'text-[#B45309]'}>
+                {profile?.status || 'Pending'}
+              </strong>
+            </p>
+            <p>
+              <span className="text-[#64748B]">Assigned Role:</span>{' '}
+              <strong className="text-[#0F172A]">{profile?.role || 'Viewer'}</strong>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void signOutUser()}
+            className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#334155] border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Active Enterprise Workspace
+  return (
+    <>
+      <AppShell
+        activeModule={activeModule}
+        onSelectModule={(mod) => {
+          setActiveModule(mod);
+          setSelectedRecordId(null);
+        }}
+        onOpenImportModal={() => setImportModalOpen(true)}
+        onQuickSelectCandidate={handleQuickSelect}
+      >
+        {connectionError && (
+          <div className="mb-4 p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-xl text-xs text-[#991B1B] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{connectionError}</span>
+          </div>
+        )}
+
+        {activeModule === 'dashboard' && (
+          <DashboardModule
+            onNavigate={(mod) => {
+              setActiveModule(mod);
+              setSelectedRecordId(null);
+            }}
+            onOpenImport={() => setImportModalOpen(true)}
+            onSelectCandidate={(id) => handleQuickSelect('underprocess', id)}
+          />
+        )}
+
+        {activeModule === 'cv_tracker' && (
+          <CVTrackerModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+            onNavigateToUnderprocess={(candidateId) => handleQuickSelect('underprocess', candidateId)}
+          />
+        )}
+
+        {activeModule === 'underprocess' && (
+          <UnderprocessModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'newly_joined' && (
+          <NewlyJoinedModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'closed_applicant' && (
+          <ClosedApplicantModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'critical_position' && (
+          <CriticalPositionModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'reports' && <ReportsModule />}
+
+        {activeModule === 'users' && <UserManagementModule />}
+
+        {activeModule === 'master_data' && <MasterDataModule />}
+
+        {activeModule === 'activity_logs' && <ActivityLogsModule />}
+
+        {activeModule === 'settings' && (
+          <SettingsModule onOpenImportModal={() => setImportModalOpen(true)} />
+        )}
+      </AppShell>
+
+      {importModalOpen && <ExcelImportModal onClose={() => setImportModalOpen(false)} />}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppDataProvider>
+        <AuthenticatedWorkspace />
+      </AppDataProvider>
+    </ErrorBoundary>
+  );
+}

@@ -1,0 +1,482 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Briefcase,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Database,
+  FileSpreadsheet,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Search,
+  Settings,
+  Shield,
+  UserCheck,
+  UserMinus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useAppData } from '../context/AppDataContext';
+import type { ModuleKey } from '../types/mobilization';
+
+interface AppShellProps {
+  activeModule: ModuleKey;
+  onSelectModule: (mod: ModuleKey) => void;
+  onOpenImportModal: () => void;
+  onQuickSelectCandidate: (module: ModuleKey, id: string) => void;
+  children: ReactNode;
+}
+
+const NAV_ITEMS: Array<{
+  key: ModuleKey;
+  label: string;
+  icon: typeof LayoutDashboard;
+  adminOnly?: boolean;
+  managerLogsOnly?: boolean;
+}> = [
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { key: 'cv_tracker', label: 'CV Tracker', icon: ClipboardList },
+  { key: 'underprocess', label: 'Underprocess', icon: Users },
+  { key: 'newly_joined', label: 'Newly Joined', icon: UserCheck },
+  { key: 'closed_applicant', label: 'Closed Applicant', icon: UserMinus },
+  { key: 'critical_position', label: 'Critical Position', icon: Briefcase },
+  { key: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
+  { key: 'users', label: 'User Management', icon: Shield, adminOnly: true },
+  { key: 'master_data', label: 'Master Data', icon: Database },
+  { key: 'activity_logs', label: 'Activity Logs', icon: Activity, managerLogsOnly: true },
+  { key: 'settings', label: 'Settings', icon: Settings },
+];
+
+export function AppShell({
+  activeModule,
+  onSelectModule,
+  onOpenImportModal,
+  onQuickSelectCandidate,
+  children,
+}: AppShellProps) {
+  const {
+    firebaseUser,
+    profile,
+    permissions,
+    cvTracker,
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    settings,
+    signInWithGoogle,
+    signOutUser,
+    toasts,
+    dismissToast,
+  } = useAppData();
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+  const visibleNavItems = useMemo(
+    () =>
+      NAV_ITEMS.filter((item) => {
+        if (item.adminOnly && !permissions.canManageUsers) return false;
+        if (item.managerLogsOnly && !permissions.canViewActivityLogs) return false;
+        return true;
+      }),
+    [permissions]
+  );
+
+  const globalResults = useMemo(() => {
+    const q = globalQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const results: Array<{
+      id: string;
+      module: ModuleKey;
+      moduleLabel: string;
+      title: string;
+      subtitle: string;
+    }> = [];
+
+    for (const cv of cvTracker) {
+      if (
+        cv.candidateName.toLowerCase().includes(q) ||
+        cv.saltNumber.toLowerCase().includes(q) ||
+        cv.departments.toLowerCase().includes(q) ||
+        cv.positionApplied.toLowerCase().includes(q) ||
+        cv.email.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: cv.id,
+          module: 'cv_tracker',
+          moduleLabel: 'CV Tracker',
+          title: cv.candidateName,
+          subtitle: `${cv.departments || '—'} · ${cv.positionApplied || 'Applicant'}${cv.saltNumber ? ` · ${cv.saltNumber}` : ''}`,
+        });
+      }
+      if (results.length >= 5) break;
+    }
+
+    for (const c of activeUnderprocess) {
+      if (
+        c.name.toLowerCase().includes(q) ||
+        c.salt.toLowerCase().includes(q) ||
+        c.department.toLowerCase().includes(q) ||
+        c.positionDisc.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: c.id,
+          module: 'underprocess',
+          moduleLabel: 'Underprocess',
+          title: c.name,
+          subtitle: `${c.department} · ${c.positionDisc || 'Candidate'}${c.salt ? ` · ${c.salt}` : ''}`,
+        });
+      }
+      if (results.length >= 10) break;
+    }
+
+    for (const n of newlyJoined) {
+      if (n.name.toLowerCase().includes(q) || n.salt.toLowerCase().includes(q)) {
+        results.push({
+          id: n.id,
+          module: 'newly_joined',
+          moduleLabel: 'Newly Joined',
+          title: n.name,
+          subtitle: `${n.department} · Joined ${n.joinedDate || '—'}`,
+        });
+      }
+      if (results.length >= 13) break;
+    }
+
+    for (const cl of closedApplicants) {
+      if (cl.name.toLowerCase().includes(q) || cl.salt.toLowerCase().includes(q)) {
+        results.push({
+          id: cl.id,
+          module: 'closed_applicant',
+          moduleLabel: 'Closed Applicant',
+          title: cl.name,
+          subtitle: `${cl.department} · ${cl.closureReason}`,
+        });
+      }
+      if (results.length >= 16) break;
+    }
+
+    for (const p of criticalPositions) {
+      if (
+        p.position.toLowerCase().includes(q) ||
+        p.department.toLowerCase().includes(q) ||
+        p.project.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: p.id,
+          module: 'critical_position',
+          moduleLabel: 'Critical Position',
+          title: p.position,
+          subtitle: `${p.department} · Req ${p.required} / Bal ${p.balance}`,
+        });
+      }
+      if (results.length >= 19) break;
+    }
+
+    return results;
+  }, [globalQuery, cvTracker, activeUnderprocess, newlyJoined, closedApplicants, criticalPositions]);
+
+  const countsByModule: Partial<Record<ModuleKey, number>> = {
+    cv_tracker: cvTracker.length,
+    underprocess: activeUnderprocess.length,
+    newly_joined: newlyJoined.length,
+    closed_applicant: closedApplicants.filter((c) => !c.isReopened).length,
+    critical_position: criticalPositions.filter((p) => p.status.toLowerCase() !== 'closed').length,
+  };
+
+  const activeNavTitle =
+    NAV_ITEMS.find((i) => i.key === activeModule)?.label ?? 'Dashboard';
+
+  return (
+    <div className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex">
+      {/* Desktop Dark Navy Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col bg-[#0B1629] text-white border-r border-[#172844] transition-[width] duration-200 shrink-0 ${
+          collapsed ? 'w-[72px]' : 'w-64'
+        }`}
+      >
+        <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="font-display text-sm font-extrabold tracking-tight text-white truncate">
+                RMS Enterprise
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                Recruitment & Mobilization
+              </p>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-md cursor-pointer shrink-0"
+          >
+            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          </button>
+        </div>
+
+        <nav aria-label="Main modules" className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+          {visibleNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeModule === item.key;
+            const count = countsByModule[item.key];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                title={collapsed ? item.label : undefined}
+                onClick={() => onSelectModule(item.key)}
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#1D4ED8] text-white font-semibold'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white font-medium'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!collapsed && typeof count === 'number' && (
+                  <span className="font-mono text-xs tabular-nums text-slate-300/90">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {!collapsed && (
+          <div className="p-4 border-t border-white/10 text-xs text-slate-400">
+            <p className="font-medium text-slate-200 truncate">{settings.organizationName}</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">Cloud Firestore Live Sync</p>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#0B1629]/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-64 bg-[#0B1629] text-white flex flex-col h-full">
+            <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
+              <span className="font-display text-sm font-extrabold">RMS Enterprise</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="p-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      onSelectModule(item.key);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm cursor-pointer ${
+                      active
+                        ? 'bg-[#1D4ED8] text-white font-semibold'
+                        : 'text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Header */}
+        <header className="h-16 bg-white border-b border-[#DCE2EC] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 text-[#334155] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden sm:inline text-[#64748B] whitespace-nowrap">
+                Mobilization Suite
+              </span>
+              <span className="hidden sm:inline text-[#CBD5E1]" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-display font-bold text-[#0F172A] truncate">
+                {activeNavTitle}
+              </h1>
+            </div>
+          </div>
+
+          {/* Global Cross-Module Search */}
+          <div className="relative flex-1 max-w-md hidden md:block">
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={globalQuery}
+              onChange={(e) => setGlobalQuery(e.target.value)}
+              placeholder="Global search: candidate, SALT, department, position..."
+              aria-label="Global search across all modules"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+            />
+            {globalResults.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-[#DCE2EC] rounded-xl shadow-lg overflow-hidden z-50 max-h-80 overflow-y-auto">
+                {globalResults.map((res) => (
+                  <button
+                    key={`${res.module}-${res.id}`}
+                    type="button"
+                    onClick={() => {
+                      onQuickSelectCandidate(res.module, res.id);
+                      setGlobalQuery('');
+                    }}
+                    className="w-full text-left px-4 py-2.5 hover:bg-[#F8FAFC] border-b border-[#F1F5F9] last:border-b-0 cursor-pointer"
+                  >
+                    <p className="text-xs font-semibold text-[#0F172A]">{res.title}</p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      <span className="font-semibold text-[#1D4ED8]">{res.moduleLabel}</span> ·{' '}
+                      {res.subtitle}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Actions: Import Excel & User Profile */}
+          <div className="flex items-center gap-3 shrink-0">
+            {permissions.canImportExcel && (
+              <button
+                type="button"
+                onClick={onOpenImportModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Import Excel
+              </button>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((o) => !o)}
+                className="flex items-center gap-2.5 pl-2.5 pr-3 py-1.5 rounded-lg border border-[#DCE2EC] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-md bg-[#0F1E36] text-white font-display text-xs font-bold flex items-center justify-center shrink-0">
+                  {(profile?.displayName || 'U').slice(0, 2).toUpperCase()}
+                </span>
+                <span className="hidden sm:block text-left leading-tight">
+                  <span className="block text-xs font-semibold text-[#0F172A] max-w-[130px] truncate">
+                    {profile?.displayName || 'User'}
+                  </span>
+                  <span className="block text-[11px] text-[#64748B]">
+                    {profile?.role || 'Viewer'}
+                  </span>
+                </span>
+              </button>
+
+              {profileMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-60 bg-white border border-[#DCE2EC] rounded-xl shadow-lg p-3 z-50">
+                  <p className="text-xs font-semibold text-[#0F172A] truncate">
+                    {profile?.displayName}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] truncate">{profile?.email}</p>
+                  <p className="text-[11px] text-[#1D4ED8] font-semibold mt-1">
+                    {profile?.role}
+                    {profile?.department ? ` · ${profile.department}` : ''}
+                  </p>
+                  <div className="mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                    {firebaseUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void signOutUser();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Sign Out
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void signInWithGoogle();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF] rounded-md cursor-pointer"
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        Sign in with Google (Optional)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Active Module Content */}
+        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">{children}</main>
+      </div>
+
+      {/* Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto px-4 py-3 rounded-lg border shadow-lg text-xs font-medium flex items-start justify-between gap-3 ${
+                toast.type === 'success'
+                  ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                  : toast.type === 'error'
+                    ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                    : 'bg-white border-[#DCE2EC] text-[#0F172A]'
+              }`}
+            >
+              <span className="leading-relaxed">{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+                className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

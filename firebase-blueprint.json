@@ -1,0 +1,458 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authorized system user profile with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "Super Admin",
+            "Administrator",
+            "Recruitment Manager",
+            "Recruitment Coordinator",
+            "Mobilization Officer",
+            "Viewer"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Pending", "Suspended"]
+        },
+        "department": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "CandidateRecord": {
+      "title": "CandidateRecord",
+      "description": "Candidate under recruitment and mobilization processing (Underprocess worksheet).",
+      "type": "object",
+      "properties": {
+        "srNo": { "type": "number" },
+        "name": { "type": "string", "maxLength": 160 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "discipline": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 120 },
+        "positionDisc": { "type": "string", "maxLength": 160 },
+        "salt": { "type": "string", "maxLength": 80 },
+        "currentLocation": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "maxLength": 100 },
+        "processMethod": { "type": "string", "maxLength": 100 },
+        "processingAgent": { "type": "string", "maxLength": 120 },
+        "interviewResultSentDate": { "type": "string", "maxLength": 40 },
+        "daysPassed": { "type": "number" },
+        "biStatus": { "type": "string", "maxLength": 80 },
+        "biDatePaid": { "type": "string", "maxLength": 40 },
+        "medicalTestDate": { "type": "string", "maxLength": 40 },
+        "medicalStatus": { "type": "string", "maxLength": 80 },
+        "medicalResult": { "type": "string", "maxLength": 80 },
+        "jobOfferAttestation": { "type": "string", "maxLength": 80 },
+        "degreeAttestation": { "type": "string", "maxLength": 80 },
+        "biometric": { "type": "string", "maxLength": 80 },
+        "biometricDate": { "type": "string", "maxLength": 40 },
+        "biometricDone": { "type": "string", "maxLength": 80 },
+        "skillTest": { "type": "string", "maxLength": 80 },
+        "passportSubmittedConsulate": { "type": "string", "maxLength": 80 },
+        "visaStatus": { "type": "string", "maxLength": 80 },
+        "visaStampedDate": { "type": "string", "maxLength": 40 },
+        "oecClearance": { "type": "string", "maxLength": 80 },
+        "immigrationClearance": { "type": "string", "maxLength": 80 },
+        "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "tentativeTravelDate": { "type": "string", "maxLength": 40 },
+        "finalRemarks": { "type": "string", "maxLength": 2000 },
+        "eLearningSentDate": { "type": "string", "maxLength": 40 },
+        "eLearningDone": { "type": "string", "maxLength": 80 },
+        "joinedDate": { "type": "string", "maxLength": 40 },
+        "drivingLicense": { "type": "string", "maxLength": 80 },
+        "projectProposed": { "type": "string", "maxLength": 140 },
+        "currentStage": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "maxLength": 80 },
+        "finalStatus": { "type": "string", "maxLength": 80 },
+        "recordStatus": {
+          "type": "string",
+          "enum": ["Underprocess", "Transferred", "Closed"]
+        },
+        "criticalPositionId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "department", "recordStatus", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CandidateHistoryEntry": {
+      "title": "CandidateHistoryEntry",
+      "description": "Immutable milestone and transfer history entry linked to a candidate.",
+      "type": "object",
+      "properties": {
+        "candidateId": { "type": "string", "maxLength": 128 },
+        "candidateName": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "maxLength": 60 },
+        "fromModule": { "type": "string", "maxLength": 60 },
+        "toModule": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "performedBy": { "type": "string", "maxLength": 128 },
+        "performedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["candidateId", "candidateName", "eventType", "summary", "performedBy", "createdAt"]
+    },
+    "NewlyJoinedRecord": {
+      "title": "NewlyJoinedRecord",
+      "description": "Transferred newly joined employee preserving full mobilization history.",
+      "type": "object",
+      "properties": {
+        "sourceCandidateId": { "type": "string", "maxLength": 128 },
+        "srNo": { "type": "number" },
+        "name": { "type": "string", "maxLength": 160 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "discipline": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 120 },
+        "positionDisc": { "type": "string", "maxLength": 160 },
+        "salt": { "type": "string", "maxLength": 80 },
+        "source": { "type": "string", "maxLength": 100 },
+        "processMethod": { "type": "string", "maxLength": 100 },
+        "processingAgent": { "type": "string", "maxLength": 120 },
+        "interviewResultSentDate": { "type": "string", "maxLength": 40 },
+        "daysPassed": { "type": "number" },
+        "biStatus": { "type": "string", "maxLength": 80 },
+        "biDatePaid": { "type": "string", "maxLength": 40 },
+        "medicalTestDate": { "type": "string", "maxLength": 40 },
+        "medicalStatus": { "type": "string", "maxLength": 80 },
+        "medicalResult": { "type": "string", "maxLength": 80 },
+        "jobOfferAttestation": { "type": "string", "maxLength": 80 },
+        "degreeAttestation": { "type": "string", "maxLength": 80 },
+        "biometric": { "type": "string", "maxLength": 80 },
+        "biometricDate": { "type": "string", "maxLength": 40 },
+        "biometricDone": { "type": "string", "maxLength": 80 },
+        "skillTest": { "type": "string", "maxLength": 80 },
+        "passportSubmittedConsulate": { "type": "string", "maxLength": 80 },
+        "visaStatus": { "type": "string", "maxLength": 80 },
+        "visaStampedDate": { "type": "string", "maxLength": 40 },
+        "oecClearance": { "type": "string", "maxLength": 80 },
+        "immigrationClearance": { "type": "string", "maxLength": 80 },
+        "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "tentativeTravelDate": { "type": "string", "maxLength": 40 },
+        "finalRemarks": { "type": "string", "maxLength": 2000 },
+        "eLearningSentDate": { "type": "string", "maxLength": 40 },
+        "eLearningDone": { "type": "string", "maxLength": 80 },
+        "joinedDate": { "type": "string", "maxLength": 40 },
+        "drivingLicense": { "type": "string", "maxLength": 80 },
+        "projectProposed": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "maxLength": 80 },
+        "finalStatus": { "type": "string", "maxLength": 80 },
+        "outstandingDocs": { "type": "string", "maxLength": 500 },
+        "transferredBy": { "type": "string", "maxLength": 128 },
+        "transferredByName": { "type": "string", "maxLength": 120 },
+        "transferredAt": { "type": "string", "format": "date-time" },
+        "criticalPositionId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "department", "joinedDate", "transferredBy", "createdAt", "updatedAt"]
+    },
+    "ClosedApplicantRecord": {
+      "title": "ClosedApplicantRecord",
+      "description": "Closed or withdrawn applicant preserved with closure reason and reopen capability.",
+      "type": "object",
+      "properties": {
+        "sourceCandidateId": { "type": "string", "maxLength": 128 },
+        "srNo": { "type": "number" },
+        "name": { "type": "string", "maxLength": 160 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "discipline": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 120 },
+        "positionDisc": { "type": "string", "maxLength": 160 },
+        "currentLocation": { "type": "string", "maxLength": 120 },
+        "salt": { "type": "string", "maxLength": 80 },
+        "source": { "type": "string", "maxLength": 100 },
+        "processMethod": { "type": "string", "maxLength": 100 },
+        "processingAgent": { "type": "string", "maxLength": 120 },
+        "interviewResultSentDate": { "type": "string", "maxLength": 40 },
+        "daysPassed": { "type": "number" },
+        "biStatus": { "type": "string", "maxLength": 80 },
+        "biDatePaid": { "type": "string", "maxLength": 40 },
+        "medicalTestDate": { "type": "string", "maxLength": 40 },
+        "medicalStatus": { "type": "string", "maxLength": 80 },
+        "medicalResult": { "type": "string", "maxLength": 80 },
+        "jobOfferAttestation": { "type": "string", "maxLength": 80 },
+        "degreeAttestation": { "type": "string", "maxLength": 80 },
+        "biometric": { "type": "string", "maxLength": 80 },
+        "biometricDate": { "type": "string", "maxLength": 40 },
+        "biometricDone": { "type": "string", "maxLength": 80 },
+        "skillTest": { "type": "string", "maxLength": 80 },
+        "passportSubmittedConsulate": { "type": "string", "maxLength": 80 },
+        "visaStatus": { "type": "string", "maxLength": 80 },
+        "visaStampedDate": { "type": "string", "maxLength": 40 },
+        "oecClearance": { "type": "string", "maxLength": 80 },
+        "immigrationClearance": { "type": "string", "maxLength": 80 },
+        "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "tentativeTravelDate": { "type": "string", "maxLength": 40 },
+        "finalRemarks": { "type": "string", "maxLength": 2000 },
+        "eLearningSentDate": { "type": "string", "maxLength": 40 },
+        "eLearningDone": { "type": "string", "maxLength": 80 },
+        "joinedDate": { "type": "string", "maxLength": 40 },
+        "drivingLicense": { "type": "string", "maxLength": 80 },
+        "projectProposed": { "type": "string", "maxLength": 140 },
+        "finalStatus": { "type": "string", "maxLength": 80 },
+        "closureReason": { "type": "string", "maxLength": 500 },
+        "closedBy": { "type": "string", "maxLength": 128 },
+        "closedByName": { "type": "string", "maxLength": 120 },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "isReopened": { "type": "boolean" },
+        "criticalPositionId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "department", "closureReason", "closedBy", "createdAt", "updatedAt"]
+    },
+    "CriticalPosition": {
+      "title": "CriticalPosition",
+      "description": "Manpower requirement tracker aligned with the Critical Position worksheet.",
+      "type": "object",
+      "properties": {
+        "srNo": { "type": "number" },
+        "position": { "type": "string", "maxLength": 160 },
+        "department": { "type": "string", "maxLength": 120 },
+        "project": { "type": "string", "maxLength": 140 },
+        "requiredProcess": { "type": "string", "maxLength": 100 },
+        "required": { "type": "number" },
+        "balance": { "type": "number" },
+        "cvDevelop": { "type": "number" },
+        "cvSuitable": { "type": "number" },
+        "cvPending": { "type": "number" },
+        "cvShortlisted": { "type": "number" },
+        "pendingForInterview": { "type": "number" },
+        "cvRejected": { "type": "number" },
+        "startHiring": { "type": "number" },
+        "forClientInterview": { "type": "number" },
+        "pendingForInterviewByClient": { "type": "number" },
+        "rejected": { "type": "number" },
+        "recommendedToHire": { "type": "number" },
+        "underHiring": { "type": "number" },
+        "arrivedJoined": { "type": "number" },
+        "droppedBackout": { "type": "number" },
+        "status": { "type": "string", "maxLength": 60 },
+        "allowNegativeBalance": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["position", "department", "required", "balance", "status", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ReferenceEntity": {
+      "title": "ReferenceEntity",
+      "description": "Normalized reference item for departments, positions, projects, or processing agents.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "code": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MasterDataOption": {
+      "title": "MasterDataOption",
+      "description": "Centralized dropdown option mapped from _CV_Dropdown_Data and Helper sheets.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 160 },
+        "code": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "value", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable operational audit trail entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "userRole": { "type": "string", "maxLength": 60 },
+        "action": { "type": "string", "maxLength": 80 },
+        "module": { "type": "string", "maxLength": 80 },
+        "recordId": { "type": "string", "maxLength": 128 },
+        "recordRef": { "type": "string", "maxLength": 160 },
+        "previousValue": { "type": "string", "maxLength": 1000 },
+        "updatedValue": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "action", "module", "recordRef", "createdAt"]
+    },
+    "ImportJob": {
+      "title": "ImportJob",
+      "description": "Audit log of confirmed Excel workbook imports.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "maxLength": 200 },
+        "importedCount": { "type": "number" },
+        "skippedDuplicates": { "type": "number" },
+        "errorCount": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "importedBy": { "type": "string", "maxLength": 128 },
+        "importedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileName", "importedCount", "skippedDuplicates", "errorCount", "importedBy", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global operational settings for overdue alerts, duplicate rules, and balance calculation.",
+      "type": "object",
+      "properties": {
+        "organizationName": { "type": "string", "maxLength": 140 },
+        "overdueDaysThreshold": { "type": "number" },
+        "duplicateMatchRule": { "type": "string", "enum": ["name_and_salt", "name_and_position", "salt_only"] },
+        "balanceFormula": { "type": "string", "enum": ["required_minus_joined", "required_minus_joined_and_under_hiring"] },
+        "allowNegativeBalanceDefault": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationName", "overdueDaysThreshold", "duplicateMatchRule", "balanceFormula", "updatedBy", "updatedAt"]
+    },
+    "CVTrackerRecord": {
+      "title": "CVTrackerRecord",
+      "description": "Candidate recruitment tracking record aligned with the CV Tracker worksheet (47 operational columns).",
+      "type": "object",
+      "properties": {
+        "srNo": { "type": "number" },
+        "submissionDate": { "type": "string", "maxLength": 40 },
+        "saltNumber": { "type": "string", "maxLength": 80 },
+        "candidateName": { "type": "string", "maxLength": 160 },
+        "positionApplied": { "type": "string", "maxLength": 160 },
+        "positionLevel": { "type": "string", "maxLength": 80 },
+        "departments": { "type": "string", "maxLength": 120 },
+        "priority": { "type": "string", "maxLength": 60 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "contactNumber": { "type": "string", "maxLength": 60 },
+        "driverLicense": { "type": "string", "maxLength": 80 },
+        "recruiter": { "type": "string", "maxLength": 120 },
+        "sourceAgent": { "type": "string", "maxLength": 120 },
+        "recruitmentCvReviewResult": { "type": "string", "maxLength": 120 },
+        "coordinator": { "type": "string", "maxLength": 120 },
+        "recruitmentCvReviewRemarks": { "type": "string", "maxLength": 1000 },
+        "offerAcceptance": { "type": "string", "maxLength": 80 },
+        "statusOfHiringProcess": { "type": "string", "maxLength": 120 },
+        "eta": { "type": "string", "maxLength": 60 },
+        "recruitmentInterviewResult": { "type": "string", "maxLength": 120 },
+        "recruitmentInterviewSendCvTo": { "type": "string", "maxLength": 160 },
+        "recruitmentInterviewRemarks": { "type": "string", "maxLength": 1000 },
+        "departmentEvaluationResult": { "type": "string", "maxLength": 120 },
+        "departmentShortlistingDate": { "type": "string", "maxLength": 40 },
+        "deptInterviewDate": { "type": "string", "maxLength": 40 },
+        "timeStart": { "type": "string", "maxLength": 40 },
+        "timeEnd": { "type": "string", "maxLength": 40 },
+        "interviewStatusDept": { "type": "string", "maxLength": 120 },
+        "interviewResultDateDept": { "type": "string", "maxLength": 40 },
+        "interviewScheduledDate": { "type": "string", "maxLength": 40 },
+        "interviewStatusClient": { "type": "string", "maxLength": 120 },
+        "interviewFeedbackDate": { "type": "string", "maxLength": 40 },
+        "candidateResultProvidedDate": { "type": "string", "maxLength": 40 },
+        "jobOfferIssuedDate": { "type": "string", "maxLength": 40 },
+        "offerStatus": { "type": "string", "maxLength": 100 },
+        "offerFeedback": { "type": "string", "maxLength": 1000 },
+        "proceedToMobilization": { "type": "string", "maxLength": 80 },
+        "processingAgent": { "type": "string", "maxLength": 120 },
+        "processDate": { "type": "string", "maxLength": 40 },
+        "candidateFinalStatus": { "type": "string", "maxLength": 100 },
+        "finalStatusDate": { "type": "string", "maxLength": 40 },
+        "basicSalary": { "type": "string", "maxLength": 40 },
+        "housing": { "type": "string", "maxLength": 40 },
+        "transportation": { "type": "string", "maxLength": 40 },
+        "food": { "type": "string", "maxLength": 40 },
+        "otherAllowance": { "type": "string", "maxLength": 40 },
+        "mobilizedCandidateId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["candidateName", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User accounts and RBAC role assignments."
+    },
+    "/cv_tracker/{recordId}": {
+      "schema": { "$ref": "#/entities/CVTrackerRecord" },
+      "description": "CV Tracker recruitment pipeline records (47 columns from CV submission through mobilization handoff)."
+    },
+    "/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CandidateRecord" },
+      "description": "Underprocess recruitment and mobilization candidate records."
+    },
+    "/candidate_history/{historyId}": {
+      "schema": { "$ref": "#/entities/CandidateHistoryEntry" },
+      "description": "Immutable candidate processing and transfer history."
+    },
+    "/newly_joined/{recordId}": {
+      "schema": { "$ref": "#/entities/NewlyJoinedRecord" },
+      "description": "Newly joined employees transferred from Underprocess."
+    },
+    "/closed_applicants/{recordId}": {
+      "schema": { "$ref": "#/entities/ClosedApplicantRecord" },
+      "description": "Closed or withdrawn applicant records with reopen support."
+    },
+    "/critical_positions/{positionId}": {
+      "schema": { "$ref": "#/entities/CriticalPosition" },
+      "description": "Critical position manpower requirements and recruitment progress."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/ReferenceEntity" },
+      "description": "Normalized departments master collection."
+    },
+    "/positions/{positionId}": {
+      "schema": { "$ref": "#/entities/ReferenceEntity" },
+      "description": "Normalized job positions master collection."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ReferenceEntity" },
+      "description": "Normalized projects master collection."
+    },
+    "/processing_agents/{agentId}": {
+      "schema": { "$ref": "#/entities/ReferenceEntity" },
+      "description": "Normalized processing agents master collection."
+    },
+    "/master_data/{itemId}": {
+      "schema": { "$ref": "#/entities/MasterDataOption" },
+      "description": "Centralized dropdown lists from _CV_Dropdown_Data and Helper worksheets."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable enterprise audit trail for all key mutations."
+    },
+    "/import_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ImportJob" },
+      "description": "History of confirmed Excel workbook import runs."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Global application settings managed by administrators."
+    }
+  }
+}

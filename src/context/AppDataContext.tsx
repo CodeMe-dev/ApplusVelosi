@@ -1,0 +1,440 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+} from 'firebase/firestore';
+import {
+  auth,
+  BOOTSTRAP_SUPER_ADMIN_EMAIL,
+  db,
+  formatFriendlyFirestoreError,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '../firebase';
+import {
+  ensureUserProfile,
+  mapActivityLogDoc,
+  mapCandidateDoc,
+  mapClosedDoc,
+  mapCriticalPositionDoc,
+  mapCVTrackerDoc,
+  mapImportJobDoc,
+  mapMasterDataDoc,
+  mapNewlyJoinedDoc,
+  mapUserDoc,
+} from '../services/firestoreService';
+import {
+  DEFAULT_SYSTEM_SETTINGS,
+  getRolePermissions,
+  type ActivityLogEntry,
+  type CandidateRecord,
+  type ClosedApplicantRecord,
+  type CriticalPositionRecord,
+  type CVTrackerRecord,
+  type ImportJobRecord,
+  type MasterDataCategory,
+  type MasterDataItem,
+  type NewlyJoinedRecord,
+  type RolePermissions,
+  type SystemSettings,
+  type UserProfile,
+} from '../types/mobilization';
+
+export const LOGIN_REQUIRED = false;
+
+const DEFAULT_OPEN_PROFILE: UserProfile = {
+  id: 'open_super_admin',
+  uid: 'open_super_admin',
+  email: BOOTSTRAP_SUPER_ADMIN_EMAIL,
+  displayName: 'HR Operations Admin',
+  role: 'Super Admin',
+  status: 'Active',
+  department: 'HR & Mobilization',
+};
+
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
+
+interface AppDataContextValue {
+  loginRequired: boolean;
+  authReady: boolean;
+  firebaseUser: User | null;
+  profile: UserProfile | null;
+  permissions: RolePermissions;
+  dataLoading: boolean;
+  connectionError: string | null;
+  cvTracker: CVTrackerRecord[];
+  candidates: CandidateRecord[];
+  activeUnderprocess: CandidateRecord[];
+  newlyJoined: NewlyJoinedRecord[];
+  closedApplicants: ClosedApplicantRecord[];
+  criticalPositions: CriticalPositionRecord[];
+  masterData: MasterDataItem[];
+  activityLogs: ActivityLogEntry[];
+  importJobs: ImportJobRecord[];
+  usersList: UserProfile[];
+  settings: SystemSettings;
+  toasts: ToastMessage[];
+  notify: (type: ToastMessage['type'], message: string) => void;
+  dismissToast: (id: string) => void;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  getDropdownOptions: (category: MasterDataCategory, preserveValue?: string) => string[];
+}
+
+const AppDataContext = createContext<AppDataContextValue | null>(null);
+
+export function AppDataProvider({ children }: { children: ReactNode }) {
+  const [authReady, setAuthReady] = useState(!LOGIN_REQUIRED);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(
+    LOGIN_REQUIRED ? null : DEFAULT_OPEN_PROFILE
+  );
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+
+  const [cvTracker, setCvTracker] = useState<CVTrackerRecord[]>([]);
+  const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
+  const [newlyJoined, setNewlyJoined] = useState<NewlyJoinedRecord[]>([]);
+  const [closedApplicants, setClosedApplicants] = useState<ClosedApplicantRecord[]>([]);
+  const [criticalPositions, setCriticalPositions] = useState<CriticalPositionRecord[]>([]);
+  const [masterData, setMasterData] = useState<MasterDataItem[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+  const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
+  const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const notify = useCallback((type: ToastMessage['type'], message: string) => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Validate Firestore connectivity once on boot
+  useEffect(() => {
+    testConnection().then((res) => {
+      if (!res.ok && res.message) {
+        setConnectionError(res.message);
+      }
+    });
+  }, []);
+
+  // Firebase Auth listener + profile hydration
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (!fbUser) {
+        if (LOGIN_REQUIRED) {
+          setProfile(null);
+          setCvTracker([]);
+          setCandidates([]);
+          setNewlyJoined([]);
+          setClosedApplicants([]);
+          setCriticalPositions([]);
+          setMasterData([]);
+          setActivityLogs([]);
+          setImportJobs([]);
+          setUsersList([]);
+        } else {
+          setProfile(DEFAULT_OPEN_PROFILE);
+        }
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const userProf = await ensureUserProfile({
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+          emailVerified: fbUser.emailVerified,
+        });
+        setProfile(userProf);
+      } catch (err) {
+        notify('error', formatFriendlyFirestoreError(err));
+        if (!LOGIN_REQUIRED) {
+          setProfile(DEFAULT_OPEN_PROFILE);
+        }
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, [notify]);
+
+  // Listen to own user profile changes in real time when signed in
+  const uid = firebaseUser?.uid;
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (snap.exists()) {
+          setProfile(mapUserDoc(snap.id, snap.data() as Record<string, unknown>));
+        }
+      },
+      (err) => {
+        console.error('User profile listener error:', err);
+      }
+    );
+    return unsub;
+  }, [authReady, uid]);
+
+  const effectiveProfile = profile ?? (LOGIN_REQUIRED ? null : DEFAULT_OPEN_PROFILE);
+  const permissions = useMemo(
+    () => getRolePermissions(effectiveProfile?.role),
+    [effectiveProfile?.role]
+  );
+  const isAuthorizedActive = Boolean(
+    authReady &&
+      (!LOGIN_REQUIRED || (uid && effectiveProfile && effectiveProfile.status === 'Active'))
+  );
+
+  // Attach bounded real-time Firestore listeners when authorized or in open-access mode
+  useEffect(() => {
+    if (!isAuthorizedActive) {
+      setDataLoading(false);
+      return;
+    }
+
+    setDataLoading(true);
+    const unsubs: Array<() => void> = [];
+
+    const onErr = (path: string) => (err: unknown) => {
+      notify('error', formatFriendlyFirestoreError(err));
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch {
+        // Logged by handleFirestoreError
+      }
+    };
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'cv_tracker'), orderBy('srNo', 'desc'), limit(3000)),
+        (snap) => {
+          setCvTracker(snap.docs.map((d) => mapCVTrackerDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('cv_tracker')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'candidates'), orderBy('srNo', 'asc'), limit(1500)),
+        (snap) => {
+          setCandidates(snap.docs.map((d) => mapCandidateDoc(d.id, d.data() as Record<string, unknown>)));
+          setDataLoading(false);
+        },
+        onErr('candidates')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'newly_joined'), orderBy('srNo', 'desc'), limit(1500)),
+        (snap) => {
+          setNewlyJoined(snap.docs.map((d) => mapNewlyJoinedDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('newly_joined')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'closed_applicants'), orderBy('updatedAt', 'desc'), limit(1500)),
+        (snap) => {
+          setClosedApplicants(snap.docs.map((d) => mapClosedDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('closed_applicants')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500)),
+        (snap) => {
+          setCriticalPositions(snap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('critical_positions')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'master_data'), limit(500)),
+        (snap) => {
+          const items = snap.docs
+            .map((d) => mapMasterDataDoc(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.value.localeCompare(b.value));
+          setMasterData(items);
+        },
+        onErr('master_data')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(150)),
+        (snap) => {
+          setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('activity_logs')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'import_jobs'), orderBy('createdAt', 'desc'), limit(40)),
+        (snap) => {
+          setImportJobs(snap.docs.map((d) => mapImportJobDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        onErr('import_jobs')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'system_settings', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() as Partial<SystemSettings>;
+            setSettings({
+              organizationName: d.organizationName || DEFAULT_SYSTEM_SETTINGS.organizationName,
+              overdueDaysThreshold:
+                typeof d.overdueDaysThreshold === 'number'
+                  ? d.overdueDaysThreshold
+                  : DEFAULT_SYSTEM_SETTINGS.overdueDaysThreshold,
+              duplicateMatchRule: d.duplicateMatchRule || DEFAULT_SYSTEM_SETTINGS.duplicateMatchRule,
+              balanceFormula: d.balanceFormula || DEFAULT_SYSTEM_SETTINGS.balanceFormula,
+              allowNegativeBalanceDefault: Boolean(d.allowNegativeBalanceDefault),
+            });
+          } else {
+            setSettings(DEFAULT_SYSTEM_SETTINGS);
+          }
+        },
+        onErr('system_settings/global')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [isAuthorizedActive, notify]);
+
+  // Users directory subscription strictly for Admins / Super Admins
+  useEffect(() => {
+    if (!isAuthorizedActive || !permissions.canManageUsers) {
+      setUsersList([]);
+      return;
+    }
+    const unsub = onSnapshot(
+      query(collection(db, 'users'), limit(200)),
+      (snap) => {
+        setUsersList(
+          snap.docs
+            .map((d) => mapUserDoc(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => a.email.localeCompare(b.email))
+        );
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    return unsub;
+  }, [isAuthorizedActive, permissions.canManageUsers, notify]);
+
+  const activeUnderprocess = useMemo(
+    () => candidates.filter((c) => c.recordStatus === 'Underprocess'),
+    [candidates]
+  );
+
+  const getDropdownOptions = useCallback(
+    (category: MasterDataCategory, preserveValue?: string): string[] => {
+      const activeVals = masterData
+        .filter((m) => m.category === category && m.active)
+        .map((m) => m.value);
+
+      if (preserveValue && preserveValue.trim() && !activeVals.includes(preserveValue.trim())) {
+        return [preserveValue.trim(), ...activeVals];
+      }
+      return activeVals;
+    },
+    [masterData]
+  );
+
+  const signInWithGoogle = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (!message.includes('popup-closed-by-user')) {
+        notify('error', message);
+      }
+    }
+  }, [notify]);
+
+  const signOutUser = useCallback(async () => {
+    await signOut(auth);
+  }, []);
+
+  const value: AppDataContextValue = {
+    loginRequired: LOGIN_REQUIRED,
+    authReady,
+    firebaseUser,
+    profile: effectiveProfile,
+    permissions,
+    dataLoading,
+    connectionError,
+    cvTracker,
+    candidates,
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    masterData,
+    activityLogs,
+    importJobs,
+    usersList,
+    settings,
+    toasts,
+    notify,
+    dismissToast,
+    signInWithGoogle,
+    signOutUser,
+    getDropdownOptions,
+  };
+
+  return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
+}
+
+export function useAppData(): AppDataContextValue {
+  const ctx = useContext(AppDataContext);
+  if (!ctx) throw new Error('useAppData must be used inside AppDataProvider');
+  return ctx;
+}

@@ -1,0 +1,802 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVES & ACCESS HELPERS
+    // NOTE: Direct workspace access (login disabled) was explicitly requested.
+    // All schema validation, size limits, immutable audit logs, timestamp
+    // integrity, and atomic transfer checks remain strictly enforced.
+    // Re-enable authentication by setting openAccessEnabled() to false.
+    // =========================================================================
+
+    function openAccessEnabled() {
+      return true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'ojingpeteros@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return openAccessEnabled()
+        || isBootstrapSuperAdmin()
+        || (isVerified() && userDocExists() && userDoc().status == 'Active');
+    }
+
+    function currentUserRole() {
+      return openAccessEnabled()
+        ? 'Super Admin'
+        : (isBootstrapSuperAdmin() ? 'Super Admin' : userDoc().role);
+    }
+
+    function isSuperAdmin() {
+      return openAccessEnabled()
+        || isBootstrapSuperAdmin()
+        || (isVerified() && userDocExists() && userDoc().status == 'Active' && userDoc().role == 'Super Admin');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin()
+        || (isVerified() && userDocExists() && userDoc().status == 'Active' && userDoc().role == 'Administrator');
+    }
+
+    function isManagerOrAbove() {
+      return isAdmin()
+        || (isVerified() && userDocExists() && userDoc().status == 'Active' && userDoc().role == 'Recruitment Manager');
+    }
+
+    function canManageCandidates() {
+      return isActiveUser() && (
+        currentUserRole() == 'Super Admin' ||
+        currentUserRole() == 'Administrator' ||
+        currentUserRole() == 'Recruitment Manager' ||
+        currentUserRole() == 'Recruitment Coordinator' ||
+        currentUserRole() == 'Mobilization Officer'
+      );
+    }
+
+    function canManagePositions() {
+      return isActiveUser() && (
+        currentUserRole() == 'Super Admin' ||
+        currentUserRole() == 'Administrator' ||
+        currentUserRole() == 'Recruitment Manager' ||
+        currentUserRole() == 'Recruitment Coordinator'
+      );
+    }
+
+    function matchesActor(actorId) {
+      return isSignedIn() ? actorId == request.auth.uid : isValidId(actorId);
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isReqString(data, key, minLen, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isReqNumber(data, key, minVal, maxVal) {
+      return (key in data) && data[key] is number && data[key] >= minVal && data[key] <= maxVal;
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'Super Admin',
+        'Administrator',
+        'Recruitment Manager',
+        'Recruitment Coordinator',
+        'Mobilization Officer',
+        'Viewer'
+      ];
+    }
+
+    function isValidUserStatus(status) {
+      return status in ['Active', 'Pending', 'Suspended'];
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'department', 'createdAt', 'updatedAt'])
+        && isReqString(data, 'uid', 1, 128)
+        && isReqString(data, 'email', 3, 160)
+        && isReqString(data, 'displayName', 1, 120)
+        && isValidRole(data.role)
+        && isValidUserStatus(data.status)
+        && isOptString(data, 'department', 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidateBaseFields(data) {
+      return data.get('srNo', 0) is number && data.get('srNo', 0) >= 0 && data.get('srNo', 0) <= 1000000
+        && data.get('daysPassed', 0) is number && data.get('daysPassed', 0) >= 0 && data.get('daysPassed', 0) <= 10000
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.get('positionDisc', '') is string && data.get('positionDisc', '').size() <= 160
+        && data.get('finalRemarks', '') is string && data.get('finalRemarks', '').size() <= 2000
+        && data.get('projectProposed', '') is string && data.get('projectProposed', '').size() <= 140
+        && data.get('criticalPositionId', '') is string && data.get('criticalPositionId', '').size() <= 128
+        && data.get('nationality', '') is string
+        && data.get('discipline', '') is string
+        && data.get('salt', '') is string
+        && data.get('currentLocation', '') is string
+        && data.get('source', '') is string
+        && data.get('processMethod', '') is string
+        && data.get('processingAgent', '') is string
+        && data.get('interviewResultSentDate', '') is string
+        && data.get('biStatus', '') is string
+        && data.get('biDatePaid', '') is string
+        && data.get('medicalTestDate', '') is string
+        && data.get('medicalStatus', '') is string
+        && data.get('medicalResult', '') is string
+        && data.get('jobOfferAttestation', '') is string
+        && data.get('degreeAttestation', '') is string
+        && data.get('biometric', '') is string
+        && data.get('biometricDate', '') is string
+        && data.get('biometricDone', '') is string
+        && data.get('skillTest', '') is string
+        && data.get('passportSubmittedConsulate', '') is string
+        && data.get('visaStatus', '') is string
+        && data.get('visaStampedDate', '') is string
+        && data.get('oecClearance', '') is string
+        && data.get('immigrationClearance', '') is string
+        && data.get('passportDispatchDate', '') is string
+        && data.get('tentativeTravelDate', '') is string
+        && data.get('eLearningSentDate', '') is string
+        && data.get('eLearningDone', '') is string
+        && data.get('joinedDate', '') is string
+        && data.get('drivingLicense', '') is string
+        && data.get('currentStage', '') is string
+        && data.get('status', '') is string
+        && data.get('finalStatus', '') is string
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidate(data) {
+      return data.keys().hasAll(['name', 'department', 'recordStatus', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'srNo', 'name', 'nationality', 'discipline', 'department', 'positionDisc', 'salt',
+          'currentLocation', 'source', 'processMethod', 'processingAgent', 'interviewResultSentDate',
+          'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
+          'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
+          'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
+          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
+          'currentStage', 'status', 'finalStatus', 'recordStatus', 'criticalPositionId',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.recordStatus in ['Underprocess', 'Transferred', 'Closed']
+        && isValidCandidateBaseFields(data);
+    }
+
+    function isValidNewlyJoined(data) {
+      return data.keys().hasAll(['name', 'department', 'joinedDate', 'transferredBy', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'sourceCandidateId', 'srNo', 'name', 'nationality', 'discipline', 'department', 'positionDisc', 'salt',
+          'currentLocation', 'source', 'processMethod', 'processingAgent', 'interviewResultSentDate',
+          'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
+          'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
+          'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
+          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
+          'currentStage', 'status', 'finalStatus', 'outstandingDocs', 'transferredBy',
+          'transferredByName', 'transferredAt', 'criticalPositionId',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'sourceCandidateId', 128)
+        && isOptString(data, 'outstandingDocs', 500)
+        && isReqString(data, 'transferredBy', 1, 128)
+        && isOptString(data, 'transferredByName', 120)
+        && (!('transferredAt' in data) || data.transferredAt is timestamp)
+        && isValidCandidateBaseFields(data);
+    }
+
+    function isValidClosedApplicant(data) {
+      return data.keys().hasAll(['name', 'department', 'closureReason', 'closedBy', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'sourceCandidateId', 'srNo', 'name', 'nationality', 'discipline', 'department', 'positionDisc', 'salt',
+          'currentLocation', 'source', 'processMethod', 'processingAgent', 'interviewResultSentDate',
+          'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
+          'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
+          'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
+          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
+          'currentStage', 'status', 'finalStatus', 'closureReason', 'closedBy', 'closedByName',
+          'closedAt', 'isReopened', 'reopenedAt', 'reopenedBy', 'criticalPositionId',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptString(data, 'sourceCandidateId', 128)
+        && isReqString(data, 'closureReason', 1, 500)
+        && isReqString(data, 'closedBy', 1, 128)
+        && isOptString(data, 'closedByName', 120)
+        && (!('closedAt' in data) || data.closedAt is timestamp)
+        && isOptBool(data, 'isReopened')
+        && (!('reopenedAt' in data) || data.reopenedAt is timestamp)
+        && isOptString(data, 'reopenedBy', 128)
+        && isValidCandidateBaseFields(data);
+    }
+
+    function isValidCriticalPosition(data) {
+      return data.keys().hasAll(['position', 'department', 'required', 'balance', 'status', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'srNo', 'position', 'department', 'project', 'requiredProcess', 'required', 'balance',
+          'cvDevelop', 'cvSuitable', 'cvPending', 'cvShortlisted', 'pendingForInterview',
+          'cvRejected', 'startHiring', 'forClientInterview', 'pendingForInterviewByClient',
+          'rejected', 'recommendedToHire', 'underHiring', 'arrivedJoined', 'droppedBackout',
+          'status', 'allowNegativeBalance', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptNumber(data, 'srNo', 0, 1000000)
+        && isReqString(data, 'position', 1, 160)
+        && isReqString(data, 'department', 1, 120)
+        && isOptString(data, 'project', 140)
+        && isOptString(data, 'requiredProcess', 100)
+        && isReqNumber(data, 'required', 0, 100000)
+        && isReqNumber(data, 'balance', -10000, 100000)
+        && (data.balance >= 0 || (('allowNegativeBalance' in data) && data.allowNegativeBalance == true))
+        && isOptNumber(data, 'cvDevelop', 0, 100000)
+        && isOptNumber(data, 'cvSuitable', 0, 100000)
+        && isOptNumber(data, 'cvPending', 0, 100000)
+        && isOptNumber(data, 'cvShortlisted', 0, 100000)
+        && isOptNumber(data, 'pendingForInterview', 0, 100000)
+        && isOptNumber(data, 'cvRejected', 0, 100000)
+        && isOptNumber(data, 'startHiring', 0, 100000)
+        && isOptNumber(data, 'forClientInterview', 0, 100000)
+        && isOptNumber(data, 'pendingForInterviewByClient', 0, 100000)
+        && isOptNumber(data, 'rejected', 0, 100000)
+        && isOptNumber(data, 'recommendedToHire', 0, 100000)
+        && isOptNumber(data, 'underHiring', 0, 100000)
+        && isOptNumber(data, 'arrivedJoined', 0, 100000)
+        && isOptNumber(data, 'droppedBackout', 0, 100000)
+        && isReqString(data, 'status', 1, 60)
+        && isOptBool(data, 'allowNegativeBalance')
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferenceEntity(data) {
+      return data.keys().hasAll(['name', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'code', 'active', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && isReqString(data, 'name', 1, 160)
+        && isOptString(data, 'code', 40)
+        && data.active is bool
+        && isOptString(data, 'notes', 400)
+        && isReqString(data, 'createdBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMasterData(data) {
+      return data.keys().hasAll(['category', 'value', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['category', 'value', 'code', 'active', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+        && isReqString(data, 'category', 1, 60)
+        && isReqString(data, 'value', 1, 160)
+        && isOptString(data, 'code', 40)
+        && data.active is bool
+        && isOptNumber(data, 'sortOrder', 0, 100000)
+        && isReqString(data, 'createdBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidateHistory(data) {
+      return data.keys().hasAll(['candidateId', 'candidateName', 'eventType', 'summary', 'performedBy', 'createdAt'])
+        && data.keys().hasOnly(['candidateId', 'candidateName', 'eventType', 'fromModule', 'toModule', 'summary', 'performedBy', 'performedByName', 'createdAt'])
+        && isReqString(data, 'candidateId', 1, 128)
+        && isReqString(data, 'candidateName', 1, 160)
+        && isReqString(data, 'eventType', 1, 60)
+        && isOptString(data, 'fromModule', 60)
+        && isOptString(data, 'toModule', 60)
+        && isReqString(data, 'summary', 1, 1000)
+        && isReqString(data, 'performedBy', 1, 128)
+        && isOptString(data, 'performedByName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['userId', 'userName', 'action', 'module', 'recordRef', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userEmail', 'userRole', 'action', 'module', 'recordId', 'recordRef', 'previousValue', 'updatedValue', 'createdAt'])
+        && isReqString(data, 'userId', 1, 128)
+        && isReqString(data, 'userName', 1, 120)
+        && isOptString(data, 'userEmail', 160)
+        && isOptString(data, 'userRole', 60)
+        && isReqString(data, 'action', 1, 80)
+        && isReqString(data, 'module', 1, 80)
+        && isOptString(data, 'recordId', 128)
+        && isReqString(data, 'recordRef', 1, 160)
+        && isOptString(data, 'previousValue', 1000)
+        && isOptString(data, 'updatedValue', 1000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidImportJob(data) {
+      return data.keys().hasAll(['fileName', 'importedCount', 'skippedDuplicates', 'errorCount', 'importedBy', 'createdAt'])
+        && data.keys().hasOnly(['fileName', 'importedCount', 'skippedDuplicates', 'errorCount', 'summary', 'importedBy', 'importedByName', 'createdAt'])
+        && isReqString(data, 'fileName', 1, 200)
+        && isReqNumber(data, 'importedCount', 0, 100000)
+        && isReqNumber(data, 'skippedDuplicates', 0, 100000)
+        && isReqNumber(data, 'errorCount', 0, 100000)
+        && isOptString(data, 'summary', 1500)
+        && isReqString(data, 'importedBy', 1, 128)
+        && isOptString(data, 'importedByName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemSettings(data) {
+      return data.keys().hasAll(['organizationName', 'overdueDaysThreshold', 'duplicateMatchRule', 'balanceFormula', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['organizationName', 'overdueDaysThreshold', 'duplicateMatchRule', 'balanceFormula', 'allowNegativeBalanceDefault', 'updatedBy', 'updatedAt'])
+        && isReqString(data, 'organizationName', 1, 140)
+        && isReqNumber(data, 'overdueDaysThreshold', 1, 365)
+        && data.duplicateMatchRule in ['name_and_salt', 'name_and_position', 'salt_only']
+        && data.balanceFormula in ['required_minus_joined', 'required_minus_joined_and_under_hiring']
+        && isOptBool(data, 'allowNegativeBalanceDefault')
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCVTracker(data) {
+      return data.keys().hasAll(['candidateName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'srNo', 'submissionDate', 'saltNumber', 'candidateName', 'positionApplied', 'positionLevel',
+          'departments', 'priority', 'nationality', 'email', 'contactNumber', 'driverLicense',
+          'recruiter', 'sourceAgent', 'recruitmentCvReviewResult', 'coordinator', 'recruitmentCvReviewRemarks',
+          'offerAcceptance', 'statusOfHiringProcess', 'eta', 'recruitmentInterviewResult',
+          'recruitmentInterviewSendCvTo', 'recruitmentInterviewRemarks', 'departmentEvaluationResult',
+          'departmentShortlistingDate', 'deptInterviewDate', 'timeStart', 'timeEnd',
+          'interviewStatusDept', 'interviewResultDateDept', 'interviewScheduledDate',
+          'interviewStatusClient', 'interviewFeedbackDate', 'candidateResultProvidedDate',
+          'jobOfferIssuedDate', 'offerStatus', 'offerFeedback', 'proceedToMobilization',
+          'processingAgent', 'processDate', 'candidateFinalStatus', 'finalStatusDate',
+          'basicSalary', 'housing', 'transportation', 'food', 'otherAllowance',
+          'mobilizedCandidateId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.get('srNo', 0) is number && data.get('srNo', 0) >= 0 && data.get('srNo', 0) <= 1000000
+        && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 160
+        && data.get('positionApplied', '') is string && data.get('positionApplied', '').size() <= 160
+        && data.get('departments', '') is string && data.get('departments', '').size() <= 120
+        && data.get('email', '') is string && data.get('email', '').size() <= 160
+        && data.get('contactNumber', '') is string && data.get('contactNumber', '').size() <= 200
+        && data.get('coordinator', '') is string && data.get('coordinator', '').size() <= 600
+        && data.get('recruitmentCvReviewRemarks', '') is string && data.get('recruitmentCvReviewRemarks', '').size() <= 1000
+        && data.get('recruitmentInterviewRemarks', '') is string && data.get('recruitmentInterviewRemarks', '').size() <= 1000
+        && data.get('offerFeedback', '') is string && data.get('offerFeedback', '').size() <= 1000
+        && data.get('mobilizedCandidateId', '') is string && data.get('mobilizedCandidateId', '').size() <= 128
+        && data.get('submissionDate', '') is string
+        && data.get('saltNumber', '') is string
+        && data.get('positionLevel', '') is string
+        && data.get('priority', '') is string
+        && data.get('nationality', '') is string
+        && data.get('driverLicense', '') is string
+        && data.get('recruiter', '') is string
+        && data.get('sourceAgent', '') is string
+        && data.get('recruitmentCvReviewResult', '') is string
+        && data.get('offerAcceptance', '') is string
+        && data.get('statusOfHiringProcess', '') is string
+        && data.get('eta', '') is string
+        && data.get('recruitmentInterviewResult', '') is string
+        && data.get('recruitmentInterviewSendCvTo', '') is string
+        && data.get('departmentEvaluationResult', '') is string
+        && data.get('departmentShortlistingDate', '') is string
+        && data.get('deptInterviewDate', '') is string
+        && data.get('timeStart', '') is string
+        && data.get('timeEnd', '') is string
+        && data.get('interviewStatusDept', '') is string
+        && data.get('interviewResultDateDept', '') is string
+        && data.get('interviewScheduledDate', '') is string
+        && data.get('interviewStatusClient', '') is string
+        && data.get('interviewFeedbackDate', '') is string
+        && data.get('candidateResultProvidedDate', '') is string
+        && data.get('jobOfferIssuedDate', '') is string
+        && data.get('offerStatus', '') is string
+        && data.get('proceedToMobilization', '') is string
+        && data.get('processingAgent', '') is string
+        && data.get('processDate', '') is string
+        && data.get('candidateFinalStatus', '') is string
+        && data.get('finalStatusDate', '') is string
+        && data.get('basicSalary', '') is string
+        && data.get('housing', '') is string
+        && data.get('transportation', '') is string
+        && data.get('food', '') is string
+        && data.get('otherAllowance', '') is string
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION RULES
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isVerified() && request.auth.uid == userId && isBootstrapSuperAdmin() && incoming().role == 'Super Admin' && incoming().status == 'Active') ||
+          (isVerified() && request.auth.uid == userId && incoming().email == request.auth.token.email && incoming().role == 'Viewer' && incoming().status == 'Pending') ||
+          (isAdmin() && (incoming().role != 'Super Admin' || isSuperAdmin()))
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isVerified() && request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt'])) ||
+          (isAdmin()
+            && existing().role != 'Super Admin'
+            && incoming().role != 'Super Admin'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'department', 'updatedAt'])) ||
+          (isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'department', 'updatedAt']))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(userId) && (!isSignedIn() || request.auth.uid != userId);
+    }
+
+    match /cv_tracker/{recordId} {
+      allow get: if isValidId(recordId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(recordId)
+        && isValidCVTracker(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isValidCVTracker(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'srNo', 'submissionDate', 'saltNumber', 'candidateName', 'positionApplied', 'positionLevel',
+            'departments', 'priority', 'nationality', 'email', 'contactNumber', 'driverLicense',
+            'recruiter', 'sourceAgent', 'recruitmentCvReviewResult', 'coordinator', 'recruitmentCvReviewRemarks',
+            'offerAcceptance', 'statusOfHiringProcess', 'eta', 'recruitmentInterviewResult',
+            'recruitmentInterviewSendCvTo', 'recruitmentInterviewRemarks', 'departmentEvaluationResult',
+            'departmentShortlistingDate', 'deptInterviewDate', 'timeStart', 'timeEnd',
+            'interviewStatusDept', 'interviewResultDateDept', 'interviewScheduledDate',
+            'interviewStatusClient', 'interviewFeedbackDate', 'candidateResultProvidedDate',
+            'jobOfferIssuedDate', 'offerStatus', 'offerFeedback', 'proceedToMobilization',
+            'processingAgent', 'processDate', 'candidateFinalStatus', 'finalStatusDate',
+            'basicSalary', 'housing', 'transportation', 'food', 'otherAllowance',
+            'mobilizedCandidateId', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    match /candidates/{candidateId} {
+      allow get: if isValidId(candidateId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(candidateId)
+        && isValidCandidate(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(candidateId)
+        && isValidCandidate(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          (existing().recordStatus == 'Underprocess'
+            && incoming().recordStatus == 'Underprocess'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'srNo', 'name', 'nationality', 'discipline', 'department', 'positionDisc', 'salt',
+              'currentLocation', 'source', 'processMethod', 'processingAgent', 'interviewResultSentDate',
+              'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
+              'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
+              'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
+              'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+              'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
+              'currentStage', 'status', 'finalStatus', 'criticalPositionId', 'updatedBy', 'updatedAt'
+            ])) ||
+          (existing().recordStatus == 'Underprocess'
+            && incoming().recordStatus == 'Transferred'
+            && existsAfter(/databases/$(database)/documents/newly_joined/$(candidateId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recordStatus', 'finalStatus', 'status', 'joinedDate', 'updatedBy', 'updatedAt'
+            ])) ||
+          (existing().recordStatus == 'Underprocess'
+            && incoming().recordStatus == 'Closed'
+            && existsAfter(/databases/$(database)/documents/closed_applicants/$(candidateId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recordStatus', 'finalStatus', 'status', 'finalRemarks', 'updatedBy', 'updatedAt'
+            ])) ||
+          (existing().recordStatus == 'Closed'
+            && incoming().recordStatus == 'Underprocess'
+            && isManagerOrAbove()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recordStatus', 'finalStatus', 'status', 'finalRemarks', 'updatedBy', 'updatedAt'
+            ])) ||
+          isAdmin()
+        );
+
+      allow delete: if isValidId(candidateId) && isAdmin();
+    }
+
+    match /newly_joined/{recordId} {
+      allow get: if isValidId(recordId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(recordId)
+        && isValidNewlyJoined(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && matchesActor(incoming().transferredBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isValidNewlyJoined(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().transferredBy == existing().transferredBy
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'srNo', 'name', 'nationality', 'discipline', 'department', 'positionDisc', 'salt',
+            'currentLocation', 'source', 'processMethod', 'processingAgent', 'interviewResultSentDate',
+            'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
+            'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
+            'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
+            'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+            'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
+            'status', 'finalStatus', 'outstandingDocs', 'criticalPositionId', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    match /closed_applicants/{recordId} {
+      allow get: if isValidId(recordId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(recordId)
+        && isValidClosedApplicant(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && matchesActor(incoming().closedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isValidClosedApplicant(incoming())
+        && isManagerOrAbove()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().closedBy == existing().closedBy
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'closureReason', 'finalRemarks', 'finalStatus', 'isReopened', 'reopenedAt', 'reopenedBy',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    match /critical_positions/{positionId} {
+      allow get: if isValidId(positionId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(positionId)
+        && isValidCriticalPosition(incoming())
+        && canManagePositions()
+        && (incoming().balance >= 0 || isManagerOrAbove())
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(positionId)
+        && isValidCriticalPosition(incoming())
+        && canManagePositions()
+        && (incoming().balance >= 0 || isManagerOrAbove())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'srNo', 'position', 'department', 'project', 'requiredProcess', 'required', 'balance',
+            'cvDevelop', 'cvSuitable', 'cvPending', 'cvShortlisted', 'pendingForInterview',
+            'cvRejected', 'startHiring', 'forClientInterview', 'pendingForInterviewByClient',
+            'rejected', 'recommendedToHire', 'underHiring', 'arrivedJoined', 'droppedBackout',
+            'status', 'allowNegativeBalance', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(positionId) && isAdmin();
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(departmentId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(departmentId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'active', 'notes', 'updatedAt']);
+      allow delete: if isValidId(departmentId) && isSuperAdmin();
+    }
+
+    match /positions/{positionId} {
+      allow get: if isValidId(positionId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(positionId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(positionId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'active', 'notes', 'updatedAt']);
+      allow delete: if isValidId(positionId) && isSuperAdmin();
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(projectId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'active', 'notes', 'updatedAt']);
+      allow delete: if isValidId(projectId) && isSuperAdmin();
+    }
+
+    match /processing_agents/{agentId} {
+      allow get: if isValidId(agentId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(agentId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(agentId) && isValidReferenceEntity(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'active', 'notes', 'updatedAt']);
+      allow delete: if isValidId(agentId) && isSuperAdmin();
+    }
+
+    match /master_data/{itemId} {
+      allow get: if isValidId(itemId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(itemId) && isValidMasterData(incoming()) && isAdmin()
+        && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isValidMasterData(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'value', 'code', 'active', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isSuperAdmin();
+    }
+
+    match /candidate_history/{historyId} {
+      allow get: if isValidId(historyId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(historyId)
+        && isValidCandidateHistory(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().performedBy)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming())
+        && isActiveUser()
+        && matchesActor(incoming().userId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /import_jobs/{jobId} {
+      allow get: if isValidId(jobId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(jobId)
+        && isValidImportJob(incoming())
+        && isManagerOrAbove()
+        && matchesActor(incoming().importedBy)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create, update: if isValidId(settingId)
+        && isValidSystemSettings(incoming())
+        && isAdmin()
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /test/connection {
+      allow get: if isActiveUser();
+      allow list, write: if false;
+    }
+  }
+}

@@ -1,0 +1,1768 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  BOOTSTRAP_SUPER_ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
+  computeDaysPassed,
+  DEFAULT_SYSTEM_SETTINGS,
+  deriveMobilizationStage,
+  EMPTY_CANDIDATE_FIELDS,
+  EMPTY_CV_TRACKER_FIELDS,
+  type ActivityLogEntry,
+  type CandidateBaseFields,
+  type CandidateHistoryEntry,
+  type CandidateRecord,
+  type ClosedApplicantRecord,
+  type CriticalPositionRecord,
+  type CVTrackerBaseFields,
+  type CVTrackerRecord,
+  type ImportJobRecord,
+  type MasterDataCategory,
+  type MasterDataItem,
+  type NewlyJoinedRecord,
+  type SystemSettings,
+  type UserProfile,
+  type UserRole,
+  type UserStatus,
+} from '../types/mobilization';
+
+function tsToIso(val: unknown): string {
+  if (!val) return '';
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') return val;
+  return '';
+}
+
+function clampStr(value: unknown, maxLen: number): string {
+  if (value === null || value === undefined) return '';
+  return String(value).trim().slice(0, maxLen);
+}
+
+function clampNum(value: unknown, min: number, max: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function generateDocId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function sanitizeCandidateBase(input: Partial<CandidateBaseFields>): CandidateBaseFields {
+  const merged = { ...EMPTY_CANDIDATE_FIELDS, ...input };
+  const interviewDate = clampStr(merged.interviewResultSentDate, 40);
+  const computedDays = interviewDate
+    ? computeDaysPassed(interviewDate, clampNum(merged.daysPassed, 0, 10000))
+    : clampNum(merged.daysPassed, 0, 10000);
+
+  const sanitized: CandidateBaseFields = {
+    srNo: clampNum(merged.srNo, 0, 1000000),
+    name: clampStr(merged.name, 160),
+    nationality: clampStr(merged.nationality, 80),
+    discipline: clampStr(merged.discipline, 120),
+    department: clampStr(merged.department, 120),
+    positionDisc: clampStr(merged.positionDisc, 160),
+    salt: clampStr(merged.salt, 80),
+    currentLocation: clampStr(merged.currentLocation, 120),
+    source: clampStr(merged.source, 100),
+    processMethod: clampStr(merged.processMethod, 100),
+    processingAgent: clampStr(merged.processingAgent, 120),
+    interviewResultSentDate: interviewDate,
+    daysPassed: computedDays,
+    biStatus: clampStr(merged.biStatus, 80),
+    biDatePaid: clampStr(merged.biDatePaid, 40),
+    medicalTestDate: clampStr(merged.medicalTestDate, 40),
+    medicalStatus: clampStr(merged.medicalStatus, 80),
+    medicalResult: clampStr(merged.medicalResult, 80),
+    jobOfferAttestation: clampStr(merged.jobOfferAttestation, 80),
+    degreeAttestation: clampStr(merged.degreeAttestation, 80),
+    biometric: clampStr(merged.biometric, 80),
+    biometricDate: clampStr(merged.biometricDate, 40),
+    biometricDone: clampStr(merged.biometricDone, 80),
+    skillTest: clampStr(merged.skillTest, 80),
+    passportSubmittedConsulate: clampStr(merged.passportSubmittedConsulate, 80),
+    visaStatus: clampStr(merged.visaStatus, 80),
+    visaStampedDate: clampStr(merged.visaStampedDate, 40),
+    oecClearance: clampStr(merged.oecClearance, 80),
+    immigrationClearance: clampStr(merged.immigrationClearance, 80),
+    passportDispatchDate: clampStr(merged.passportDispatchDate, 40),
+    tentativeTravelDate: clampStr(merged.tentativeTravelDate, 40),
+    finalRemarks: clampStr(merged.finalRemarks, 2000),
+    eLearningSentDate: clampStr(merged.eLearningSentDate, 40),
+    eLearningDone: clampStr(merged.eLearningDone, 80),
+    joinedDate: clampStr(merged.joinedDate, 40),
+    drivingLicense: clampStr(merged.drivingLicense, 80),
+    projectProposed: clampStr(merged.projectProposed, 140),
+    currentStage: '',
+    status: clampStr(merged.status || 'Active', 80),
+    finalStatus: clampStr(merged.finalStatus || 'Underprocess', 80),
+    criticalPositionId: clampStr(merged.criticalPositionId, 128),
+  };
+
+  sanitized.currentStage = clampStr(
+    input.currentStage || deriveMobilizationStage(sanitized),
+    80
+  );
+  return sanitized;
+}
+
+export function mapCandidateDoc(id: string, data: Record<string, unknown>): CandidateRecord {
+  const base = sanitizeCandidateBase(data as Partial<CandidateBaseFields>);
+  return {
+    id,
+    ...base,
+    recordStatus: (data.recordStatus as CandidateRecord['recordStatus']) || 'Underprocess',
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapNewlyJoinedDoc(id: string, data: Record<string, unknown>): NewlyJoinedRecord {
+  const base = sanitizeCandidateBase(data as Partial<CandidateBaseFields>);
+  return {
+    id,
+    ...base,
+    sourceCandidateId: String(data.sourceCandidateId ?? id),
+    outstandingDocs: String(data.outstandingDocs ?? ''),
+    transferredBy: String(data.transferredBy ?? ''),
+    transferredByName: String(data.transferredByName ?? ''),
+    transferredAt: tsToIso(data.transferredAt),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapClosedDoc(id: string, data: Record<string, unknown>): ClosedApplicantRecord {
+  const base = sanitizeCandidateBase(data as Partial<CandidateBaseFields>);
+  return {
+    id,
+    ...base,
+    sourceCandidateId: String(data.sourceCandidateId ?? id),
+    closureReason: String(data.closureReason ?? ''),
+    closedBy: String(data.closedBy ?? ''),
+    closedByName: String(data.closedByName ?? ''),
+    closedAt: tsToIso(data.closedAt),
+    isReopened: Boolean(data.isReopened),
+    reopenedAt: tsToIso(data.reopenedAt) || undefined,
+    reopenedBy: data.reopenedBy ? String(data.reopenedBy) : undefined,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapCriticalPositionDoc(
+  id: string,
+  data: Record<string, unknown>
+): CriticalPositionRecord {
+  return {
+    id,
+    srNo: clampNum(data.srNo, 0, 1000000),
+    position: clampStr(data.position, 160),
+    department: clampStr(data.department, 120),
+    project: clampStr(data.project, 140),
+    requiredProcess: clampStr(data.requiredProcess, 100),
+    required: clampNum(data.required, 0, 100000),
+    balance: clampNum(data.balance, -10000, 100000),
+    cvDevelop: clampNum(data.cvDevelop, 0, 100000),
+    cvSuitable: clampNum(data.cvSuitable, 0, 100000),
+    cvPending: clampNum(data.cvPending, 0, 100000),
+    cvShortlisted: clampNum(data.cvShortlisted, 0, 100000),
+    pendingForInterview: clampNum(data.pendingForInterview, 0, 100000),
+    cvRejected: clampNum(data.cvRejected, 0, 100000),
+    startHiring: clampNum(data.startHiring, 0, 100000),
+    forClientInterview: clampNum(data.forClientInterview, 0, 100000),
+    pendingForInterviewByClient: clampNum(data.pendingForInterviewByClient, 0, 100000),
+    rejected: clampNum(data.rejected, 0, 100000),
+    recommendedToHire: clampNum(data.recommendedToHire, 0, 100000),
+    underHiring: clampNum(data.underHiring, 0, 100000),
+    arrivedJoined: clampNum(data.arrivedJoined, 0, 100000),
+    droppedBackout: clampNum(data.droppedBackout, 0, 100000),
+    status: clampStr(data.status || 'Open', 60),
+    allowNegativeBalance: Boolean(data.allowNegativeBalance),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapUserDoc(id: string, data: Record<string, unknown>): UserProfile {
+  return {
+    id,
+    uid: String(data.uid ?? id),
+    email: String(data.email ?? ''),
+    displayName: String(data.displayName ?? ''),
+    role: (data.role as UserRole) || 'Viewer',
+    status: (data.status as UserStatus) || 'Pending',
+    department: String(data.department ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapMasterDataDoc(id: string, data: Record<string, unknown>): MasterDataItem {
+  return {
+    id,
+    category: (data.category as MasterDataCategory) || 'departments',
+    value: String(data.value ?? ''),
+    code: String(data.code ?? ''),
+    active: data.active !== false,
+    sortOrder: clampNum(data.sortOrder, 0, 100000),
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapActivityLogDoc(id: string, data: Record<string, unknown>): ActivityLogEntry {
+  return {
+    id,
+    userId: String(data.userId ?? ''),
+    userName: String(data.userName ?? ''),
+    userEmail: String(data.userEmail ?? ''),
+    userRole: String(data.userRole ?? ''),
+    action: String(data.action ?? ''),
+    module: String(data.module ?? ''),
+    recordId: String(data.recordId ?? ''),
+    recordRef: String(data.recordRef ?? ''),
+    previousValue: String(data.previousValue ?? ''),
+    updatedValue: String(data.updatedValue ?? ''),
+    createdAt: tsToIso(data.createdAt),
+  };
+}
+
+export function mapHistoryDoc(id: string, data: Record<string, unknown>): CandidateHistoryEntry {
+  return {
+    id,
+    candidateId: String(data.candidateId ?? ''),
+    candidateName: String(data.candidateName ?? ''),
+    eventType: String(data.eventType ?? ''),
+    fromModule: String(data.fromModule ?? ''),
+    toModule: String(data.toModule ?? ''),
+    summary: String(data.summary ?? ''),
+    performedBy: String(data.performedBy ?? ''),
+    performedByName: String(data.performedByName ?? ''),
+    createdAt: tsToIso(data.createdAt),
+  };
+}
+
+export function mapImportJobDoc(id: string, data: Record<string, unknown>): ImportJobRecord {
+  return {
+    id,
+    fileName: String(data.fileName ?? ''),
+    importedCount: clampNum(data.importedCount, 0, 100000),
+    skippedDuplicates: clampNum(data.skippedDuplicates, 0, 100000),
+    errorCount: clampNum(data.errorCount, 0, 100000),
+    summary: String(data.summary ?? ''),
+    importedBy: String(data.importedBy ?? ''),
+    importedByName: String(data.importedByName ?? ''),
+    createdAt: tsToIso(data.createdAt),
+  };
+}
+
+// =========================================================================
+// USER PROFILE BOOTSTRAP & MANAGEMENT
+// =========================================================================
+
+export async function ensureUserProfile(firebaseUser: {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  emailVerified: boolean;
+}): Promise<UserProfile> {
+  const ref = doc(db, 'users', firebaseUser.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
+    }
+
+    const email = (firebaseUser.email || '').toLowerCase();
+    const isBootstrap =
+      firebaseUser.emailVerified && email === BOOTSTRAP_SUPER_ADMIN_EMAIL.toLowerCase();
+
+    const payload = {
+      uid: firebaseUser.uid,
+      email: clampStr(email, 160),
+      displayName: clampStr(firebaseUser.displayName || email.split('@')[0] || 'User', 120),
+      role: (isBootstrap ? 'Super Admin' : 'Viewer') as UserRole,
+      status: (isBootstrap ? 'Active' : 'Pending') as UserStatus,
+      department: isBootstrap ? 'HR & Mobilization' : '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(ref, payload);
+    return {
+      id: firebaseUser.uid,
+      uid: payload.uid,
+      email: payload.email,
+      displayName: payload.displayName,
+      role: payload.role,
+      status: payload.status,
+      department: payload.department,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
+  }
+}
+
+export async function updateUserRoleAndStatus(
+  actor: UserProfile,
+  targetUser: UserProfile,
+  updates: { role: UserRole; status: UserStatus; department: string; displayName: string }
+): Promise<void> {
+  const path = `users/${targetUser.uid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', targetUser.uid), {
+      displayName: clampStr(updates.displayName, 120),
+      role: updates.role,
+      status: updates.status,
+      department: clampStr(updates.department, 100),
+      updatedAt: serverTimestamp(),
+    });
+    const logId = generateDocId('log');
+    batch.set(doc(db, 'activity_logs', logId), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'User Permission Updated',
+      module: 'User Management',
+      recordId: targetUser.uid,
+      recordRef: clampStr(targetUser.email, 160),
+      previousValue: clampStr(`Role: ${targetUser.role}, Status: ${targetUser.status}`, 1000),
+      updatedValue: clampStr(`Role: ${updates.role}, Status: ${updates.status}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// =========================================================================
+// ACTIVITY LOG HELPER
+// =========================================================================
+
+export async function recordActivityLog(
+  actor: UserProfile,
+  entry: {
+    action: string;
+    module: string;
+    recordId?: string;
+    recordRef: string;
+    previousValue?: string;
+    updatedValue?: string;
+  }
+): Promise<void> {
+  const logId = generateDocId('log');
+  try {
+    await setDoc(doc(db, 'activity_logs', logId), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: clampStr(entry.action, 80),
+      module: clampStr(entry.module, 80),
+      recordId: clampStr(entry.recordId ?? '', 128),
+      recordRef: clampStr(entry.recordRef, 160),
+      previousValue: clampStr(entry.previousValue ?? '', 1000),
+      updatedValue: clampStr(entry.updatedValue ?? '', 1000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `activity_logs/${logId}`);
+  }
+}
+
+// =========================================================================
+// UNDERPROCESS CANDIDATE OPERATIONS
+// =========================================================================
+
+export async function createCandidate(
+  actor: UserProfile,
+  input: Partial<CandidateBaseFields>
+): Promise<string> {
+  const id = generateDocId('cand');
+  const base = sanitizeCandidateBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'candidates', id), {
+      ...base,
+      recordStatus: 'Underprocess',
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const histId = generateDocId('hist');
+    batch.set(doc(db, 'candidate_history', histId), {
+      candidateId: id,
+      candidateName: base.name,
+      eventType: 'Registered',
+      fromModule: 'Registration',
+      toModule: 'Underprocess',
+      summary: clampStr(
+        `Registered in Underprocess (${base.department} — ${base.positionDisc || 'General'})`,
+        1000
+      ),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    const logId = generateDocId('log');
+    batch.set(doc(db, 'activity_logs', logId), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Candidate Created',
+      module: 'Underprocess',
+      recordId: id,
+      recordRef: clampStr(`${base.name}${base.salt ? ` (${base.salt})` : ''}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(`Dept: ${base.department}, Stage: ${base.currentStage}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `candidates/${id}`);
+  }
+}
+
+export async function updateCandidate(
+  actor: UserProfile,
+  existing: CandidateRecord,
+  updates: Partial<CandidateBaseFields>
+): Promise<void> {
+  const base = sanitizeCandidateBase({ ...existing, ...updates });
+  const changedFields: string[] = [];
+  const trackKeys: Array<keyof CandidateBaseFields> = [
+    'biStatus',
+    'medicalStatus',
+    'medicalResult',
+    'biometricDone',
+    'visaStatus',
+    'oecClearance',
+    'immigrationClearance',
+    'tentativeTravelDate',
+    'joinedDate',
+    'finalStatus',
+    'processingAgent',
+    'department',
+  ];
+  for (const key of trackKeys) {
+    if (String(existing[key] ?? '') !== String(base[key] ?? '')) {
+      changedFields.push(`${key}: ${existing[key] || '—'} → ${base[key] || '—'}`);
+    }
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'candidates', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    const summary =
+      changedFields.length > 0
+        ? changedFields.join('; ')
+        : `Updated candidate profile details (${base.currentStage})`;
+
+    batch.set(doc(db, 'candidate_history', generateDocId('hist')), {
+      candidateId: existing.id,
+      candidateName: base.name,
+      eventType: 'Processing Update',
+      fromModule: 'Underprocess',
+      toModule: 'Underprocess',
+      summary: clampStr(summary, 1000),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Candidate Updated',
+      module: 'Underprocess',
+      recordId: existing.id,
+      recordRef: clampStr(`${base.name}${base.salt ? ` (${base.salt})` : ''}`, 160),
+      previousValue: clampStr(`Stage: ${existing.currentStage}, Status: ${existing.finalStatus}`, 1000),
+      updatedValue: clampStr(summary, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `candidates/${existing.id}`);
+  }
+}
+
+export async function transferCandidateToNewlyJoined(
+  actor: UserProfile,
+  candidate: CandidateRecord,
+  options: { joinedDate: string; outstandingDocs: string; finalStatus: string; status: string }
+): Promise<void> {
+  const joinedDate = clampStr(options.joinedDate, 40);
+  if (!joinedDate) {
+    throw new Error('Actual joining date is required before transferring to Newly Joined.');
+  }
+
+  // Duplicate guard using deterministic ID equal to candidate.id
+  const targetRef = doc(db, 'newly_joined', candidate.id);
+  try {
+    const existingJoined = await getDoc(targetRef);
+    if (existingJoined.exists()) {
+      throw new Error('This candidate has already been transferred to Newly Joined.');
+    }
+
+    const base = sanitizeCandidateBase({
+      ...candidate,
+      joinedDate,
+      status: clampStr(options.status || 'Joined', 80),
+      finalStatus: clampStr(options.finalStatus || 'Joined', 80),
+    });
+
+    const batch = writeBatch(db);
+    batch.set(targetRef, {
+      ...base,
+      sourceCandidateId: candidate.id,
+      outstandingDocs: clampStr(options.outstandingDocs, 500),
+      transferredBy: actor.uid,
+      transferredByName: clampStr(actor.displayName, 120),
+      transferredAt: serverTimestamp(),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'candidates', candidate.id), {
+      recordStatus: 'Transferred',
+      finalStatus: base.finalStatus,
+      status: base.status,
+      joinedDate: base.joinedDate,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'candidate_history', generateDocId('hist')), {
+      candidateId: candidate.id,
+      candidateName: base.name,
+      eventType: 'Transferred to Newly Joined',
+      fromModule: 'Underprocess',
+      toModule: 'Newly Joined',
+      summary: clampStr(
+        `Controlled transfer approved by ${actor.displayName}. Joined Date: ${joinedDate}.${
+          options.outstandingDocs ? ` Outstanding docs: ${options.outstandingDocs}` : ''
+        }`,
+        1000
+      ),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Candidate Transferred',
+      module: 'Newly Joined',
+      recordId: candidate.id,
+      recordRef: clampStr(base.name, 160),
+      previousValue: clampStr(`Underprocess (${candidate.finalStatus})`, 1000),
+      updatedValue: clampStr(`Newly Joined on ${joinedDate}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('already been transferred')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `newly_joined/${candidate.id}`);
+  }
+}
+
+export async function updateNewlyJoinedRecord(
+  actor: UserProfile,
+  existing: NewlyJoinedRecord,
+  updates: Partial<NewlyJoinedRecord>
+): Promise<void> {
+  const base = sanitizeCandidateBase({
+    ...existing,
+    ...updates,
+    currentStage: existing.currentStage,
+  });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'newly_joined', existing.id), {
+      ...base,
+      outstandingDocs: clampStr(updates.outstandingDocs ?? existing.outstandingDocs, 500),
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Newly Joined Updated',
+      module: 'Newly Joined',
+      recordId: existing.id,
+      recordRef: clampStr(base.name, 160),
+      previousValue: clampStr(`Joined: ${existing.joinedDate}, Docs: ${existing.outstandingDocs || 'None'}`, 1000),
+      updatedValue: clampStr(`Joined: ${base.joinedDate}, Docs: ${(updates.outstandingDocs ?? existing.outstandingDocs) || 'None'}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `newly_joined/${existing.id}`);
+  }
+}
+
+export async function closeCandidateApplicant(
+  actor: UserProfile,
+  candidate: CandidateRecord,
+  closureReason: string,
+  finalStatus: string
+): Promise<void> {
+  const reason = clampStr(closureReason, 500);
+  if (!reason) {
+    throw new Error('Please provide a closure reason.');
+  }
+
+  const targetRef = doc(db, 'closed_applicants', candidate.id);
+  const base = sanitizeCandidateBase({
+    ...candidate,
+    finalStatus: clampStr(finalStatus || 'Closed', 80),
+    status: 'Closed',
+    finalRemarks: candidate.finalRemarks
+      ? `${candidate.finalRemarks} | Closed: ${reason}`
+      : `Closed: ${reason}`,
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(targetRef, {
+      ...base,
+      sourceCandidateId: candidate.id,
+      closureReason: reason,
+      closedBy: actor.uid,
+      closedByName: clampStr(actor.displayName, 120),
+      closedAt: serverTimestamp(),
+      isReopened: false,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'candidates', candidate.id), {
+      recordStatus: 'Closed',
+      finalStatus: base.finalStatus,
+      status: 'Closed',
+      finalRemarks: base.finalRemarks,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'candidate_history', generateDocId('hist')), {
+      candidateId: candidate.id,
+      candidateName: base.name,
+      eventType: 'Applicant Closed',
+      fromModule: 'Underprocess',
+      toModule: 'Closed Applicant',
+      summary: clampStr(`Closed (${base.finalStatus}): ${reason}`, 1000),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Applicant Closed',
+      module: 'Closed Applicant',
+      recordId: candidate.id,
+      recordRef: clampStr(base.name, 160),
+      previousValue: clampStr(`Underprocess (${candidate.finalStatus})`, 1000),
+      updatedValue: clampStr(`Closed (${base.finalStatus}): ${reason}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `closed_applicants/${candidate.id}`);
+  }
+}
+
+export async function reopenClosedApplicant(
+  actor: UserProfile,
+  closedRecord: ClosedApplicantRecord,
+  reopenNote: string
+): Promise<void> {
+  const sourceId = closedRecord.sourceCandidateId || closedRecord.id;
+  try {
+    const sourceSnap = await getDoc(doc(db, 'candidates', sourceId));
+    const batch = writeBatch(db);
+    const updatedRemarks = closedRecord.finalRemarks
+      ? `${closedRecord.finalRemarks} | Reopened: ${reopenNote || 'Restored to Underprocess'}`
+      : `Reopened: ${reopenNote || 'Restored to Underprocess'}`;
+
+    if (sourceSnap.exists()) {
+      batch.update(doc(db, 'candidates', sourceId), {
+        recordStatus: 'Underprocess',
+        finalStatus: 'Underprocess',
+        status: 'Active',
+        finalRemarks: clampStr(updatedRemarks, 2000),
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const base = sanitizeCandidateBase({
+        ...closedRecord,
+        finalStatus: 'Underprocess',
+        status: 'Active',
+        finalRemarks: clampStr(updatedRemarks, 2000),
+      });
+      batch.set(doc(db, 'candidates', sourceId), {
+        ...base,
+        recordStatus: 'Underprocess',
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(doc(db, 'closed_applicants', closedRecord.id), {
+      isReopened: true,
+      reopenedAt: serverTimestamp(),
+      reopenedBy: actor.uid,
+      finalStatus: 'Reopened',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'candidate_history', generateDocId('hist')), {
+      candidateId: sourceId,
+      candidateName: closedRecord.name,
+      eventType: 'Applicant Reopened',
+      fromModule: 'Closed Applicant',
+      toModule: 'Underprocess',
+      summary: clampStr(
+        `Reopened by ${actor.displayName}. Note: ${reopenNote || 'Restored original processing data.'}`,
+        1000
+      ),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Applicant Reopened',
+      module: 'Closed Applicant',
+      recordId: sourceId,
+      recordRef: clampStr(closedRecord.name, 160),
+      previousValue: clampStr(`Closed (${closedRecord.closureReason})`, 1000),
+      updatedValue: clampStr(`Restored to Underprocess (${reopenNote || 'Authorized reopen'})`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `closed_applicants/${closedRecord.id}`);
+  }
+}
+
+export async function fetchCandidateHistory(candidateId: string): Promise<CandidateHistoryEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'candidate_history'),
+      where('candidateId', '==', candidateId),
+      orderBy('createdAt', 'desc'),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapHistoryDoc(d.id, d.data() as Record<string, unknown>));
+  } catch {
+    // Fallback without composite index if index is not yet built
+    try {
+      const q = query(
+        collection(db, 'candidate_history'),
+        where('candidateId', '==', candidateId),
+        limit(50)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapHistoryDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    } catch (innerErr) {
+      handleFirestoreError(innerErr, OperationType.LIST, 'candidate_history');
+    }
+  }
+}
+
+// =========================================================================
+// CRITICAL POSITIONS OPERATIONS
+// =========================================================================
+
+export function calculatePositionBalance(
+  input: { required: number; arrivedJoined: number; underHiring: number },
+  formula: SystemSettings['balanceFormula']
+): number {
+  if (formula === 'required_minus_joined_and_under_hiring') {
+    return input.required - (input.arrivedJoined + input.underHiring);
+  }
+  return input.required - input.arrivedJoined;
+}
+
+export async function saveCriticalPosition(
+  actor: UserProfile,
+  input: Omit<CriticalPositionRecord, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>,
+  existing?: CriticalPositionRecord | null
+): Promise<string> {
+  const id = existing ? existing.id : generateDocId('cpos');
+  const payload = {
+    srNo: clampNum(input.srNo, 0, 1000000),
+    position: clampStr(input.position, 160),
+    department: clampStr(input.department, 120),
+    project: clampStr(input.project, 140),
+    requiredProcess: clampStr(input.requiredProcess, 100),
+    required: clampNum(input.required, 0, 100000),
+    balance: clampNum(input.balance, -10000, 100000),
+    cvDevelop: clampNum(input.cvDevelop, 0, 100000),
+    cvSuitable: clampNum(input.cvSuitable, 0, 100000),
+    cvPending: clampNum(input.cvPending, 0, 100000),
+    cvShortlisted: clampNum(input.cvShortlisted, 0, 100000),
+    pendingForInterview: clampNum(input.pendingForInterview, 0, 100000),
+    cvRejected: clampNum(input.cvRejected, 0, 100000),
+    startHiring: clampNum(input.startHiring, 0, 100000),
+    forClientInterview: clampNum(input.forClientInterview, 0, 100000),
+    pendingForInterviewByClient: clampNum(input.pendingForInterviewByClient, 0, 100000),
+    rejected: clampNum(input.rejected, 0, 100000),
+    recommendedToHire: clampNum(input.recommendedToHire, 0, 100000),
+    underHiring: clampNum(input.underHiring, 0, 100000),
+    arrivedJoined: clampNum(input.arrivedJoined, 0, 100000),
+    droppedBackout: clampNum(input.droppedBackout, 0, 100000),
+    status: clampStr(input.status || 'Open', 60),
+    allowNegativeBalance: Boolean(input.allowNegativeBalance),
+  };
+
+  if (payload.balance < 0 && !payload.allowNegativeBalance) {
+    throw new Error(
+      'Remaining balance cannot be negative unless explicitly authorized by a Manager or Administrator.'
+    );
+  }
+
+  try {
+    const batch = writeBatch(db);
+    if (existing) {
+      batch.update(doc(db, 'critical_positions', id), {
+        ...payload,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'critical_positions', id), {
+        ...payload,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: existing ? 'Critical Position Updated' : 'Critical Position Created',
+      module: 'Critical Position',
+      recordId: id,
+      recordRef: clampStr(`${payload.position} (${payload.department})`, 160),
+      previousValue: existing
+        ? clampStr(`Req: ${existing.required}, Bal: ${existing.balance}, Status: ${existing.status}`, 1000)
+        : '',
+      updatedValue: clampStr(
+        `Req: ${payload.required}, Bal: ${payload.balance}, Joined: ${payload.arrivedJoined}, Status: ${payload.status}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existing ? OperationType.UPDATE : OperationType.CREATE,
+      `critical_positions/${id}`
+    );
+  }
+}
+
+export async function deleteCriticalPosition(
+  actor: UserProfile,
+  position: CriticalPositionRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'critical_positions', position.id));
+    await recordActivityLog(actor, {
+      action: 'Critical Position Deleted',
+      module: 'Critical Position',
+      recordId: position.id,
+      recordRef: `${position.position} (${position.department})`,
+      previousValue: `Required: ${position.required}, Balance: ${position.balance}`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `critical_positions/${position.id}`);
+  }
+}
+
+// =========================================================================
+// MASTER DATA & NORMALIZED REFERENCE COLLECTIONS
+// =========================================================================
+
+const CATEGORY_TO_REF_COLLECTION: Partial<Record<MasterDataCategory, string>> = {
+  departments: 'departments',
+  positions: 'positions',
+  projects: 'projects',
+  processing_agents: 'processing_agents',
+};
+
+export async function saveMasterDataItem(
+  actor: UserProfile,
+  input: {
+    id?: string;
+    category: MasterDataCategory;
+    value: string;
+    code?: string;
+    active: boolean;
+    sortOrder?: number;
+  }
+): Promise<string> {
+  const id = input.id || generateDocId('md');
+  const value = clampStr(input.value, 160);
+  const code = clampStr(input.code ?? '', 40);
+  const sortOrder = clampNum(input.sortOrder ?? 0, 0, 100000);
+
+  if (!value) {
+    throw new Error('Option value cannot be empty.');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    if (input.id) {
+      batch.update(doc(db, 'master_data', id), {
+        category: input.category,
+        value,
+        code,
+        active: input.active,
+        sortOrder,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'master_data', id), {
+        category: input.category,
+        value,
+        code,
+        active: input.active,
+        sortOrder,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Mirror into normalized reference collection when applicable
+    const refCol = CATEGORY_TO_REF_COLLECTION[input.category];
+    if (refCol) {
+      if (input.id) {
+        const refSnap = await getDoc(doc(db, refCol, id));
+        if (refSnap.exists()) {
+          batch.update(doc(db, refCol, id), {
+            name: value,
+            code,
+            active: input.active,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(doc(db, refCol, id), {
+            name: value,
+            code,
+            active: input.active,
+            notes: '',
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        batch.set(doc(db, refCol, id), {
+          name: value,
+          code,
+          active: input.active,
+          notes: '',
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: input.id ? 'Master Data Updated' : 'Master Data Added',
+      module: 'Master Data',
+      recordId: id,
+      recordRef: clampStr(`${input.category}: ${value}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(`Active: ${input.active ? 'Yes' : 'No'}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `master_data/${id}`);
+  }
+}
+
+export const STANDARD_MASTER_DATA_CATALOG: Record<MasterDataCategory, string[]> = {
+  departments: ['Energy & Industry', 'NDT & Inspection', 'QA/QC', 'Engineering', 'Laboratories', 'HSE', 'Operations', 'Corporate'],
+  positions: ['NDT Inspector', 'Welding Inspector', 'QA/QC Engineer', 'Electrical Inspector', 'Mechanical Inspector', 'Civil Inspector', 'HSE Officer', 'Project Engineer'],
+  disciplines: ['Mechanical', 'Electrical', 'Civil', 'Instrumentation', 'NDT', 'Welding', 'Piping', 'HSE'],
+  nationalities: ['India', 'Philippines', 'Pakistan', 'Egypt', 'Saudi Arabia', 'Jordan', 'United Kingdom', 'Spain', 'Nepal', 'Bangladesh'],
+  projects: ['Aramco Inspection Services', 'SABIC Turnaround', 'NEOM Infrastructure QA', 'Offshore Asset Integrity', 'Maaden Industrial'],
+  sources: ['Direct Application', 'Agency', 'Employee Referral', 'LinkedIn', 'SRACO', 'Internal Transfer'],
+  process_methods: ['Overseas Mobilization', 'Local Transfer (Iqama)', 'Business Visa', 'Direct Hire'],
+  processing_agents: ['Direct / Internal HR', 'SRACO', 'VFS / Enjaz Partner', 'Manila Recruitment Agency', 'Mumbai Mobilization Desk'],
+  bi_status: ['Not Started', 'Submitted', 'In Progress', 'Cleared', 'Hold', 'N/A'],
+  medical_status: ['Pending', 'Scheduled', 'Under Review', 'Completed', 'Re-Medical Required'],
+  medical_result: ['Pending', 'Fit', 'Unfit', 'Deferred'],
+  job_offer_attestation: ['Not Required', 'Pending', 'In Progress', 'Attested'],
+  apostille_status: ['Not Required', 'Pending', 'Submitted', 'Attested / Apostilled'],
+  biometric_status: ['Pending', 'Scheduled', 'Done', 'Exempted'],
+  skill_test: ['Not Required', 'Scheduled', 'Passed', 'Failed'],
+  visa_status: ['Not Started', 'Wakala Issued', 'Submitted to Consulate', 'Under Processing', 'Visa Stamped', 'Rejected'],
+  oec_clearance: ['Not Applicable', 'Pending', 'Submitted', 'Cleared'],
+  immigration_clearance: ['Not Applicable', 'Pending', 'Cleared'],
+  elearning_status: ['Not Sent', 'Sent', 'In Progress', 'Done'],
+  driving_license: ['None', 'Home Country Valid', 'GCC / Saudi Valid', 'International'],
+  final_status: ['Underprocess', 'Ready to Travel', 'Joined', 'On Hold', 'Backed Out', 'Rejected', 'Medical Unfit', 'Closed'],
+  critical_position_status: ['Open', 'In Progress', 'On Hold', 'Filled', 'Closed'],
+};
+
+export async function initializeStandardMasterData(
+  actor: UserProfile,
+  existingItems: MasterDataItem[]
+): Promise<number> {
+  const existingSet = new Set(
+    existingItems.map((i) => `${i.category}::${i.value.trim().toLowerCase()}`)
+  );
+
+  const toAdd: Array<{ category: MasterDataCategory; value: string; sortOrder: number }> = [];
+  for (const [cat, values] of Object.entries(STANDARD_MASTER_DATA_CATALOG)) {
+    values.forEach((value, idx) => {
+      const key = `${cat}::${value.toLowerCase()}`;
+      if (!existingSet.has(key)) {
+        toAdd.push({ category: cat as MasterDataCategory, value, sortOrder: idx + 1 });
+      }
+    });
+  }
+
+  if (toAdd.length === 0) return 0;
+
+  try {
+    // Commit in chunks of 200 to stay safely within Firestore 500-op batch limit
+    for (let i = 0; i < toAdd.length; i += 200) {
+      const chunk = toAdd.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const id = generateDocId('md');
+        batch.set(doc(db, 'master_data', id), {
+          category: item.category,
+          value: item.value,
+          code: '',
+          active: true,
+          sortOrder: item.sortOrder,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        const refCol = CATEGORY_TO_REF_COLLECTION[item.category];
+        if (refCol) {
+          batch.set(doc(db, refCol, id), {
+            name: item.value,
+            code: '',
+            active: true,
+            notes: '',
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Master Data Initialized',
+      module: 'Master Data',
+      recordRef: `${toAdd.length} standard dropdown values`,
+      updatedValue: 'Populated baseline recruitment & mobilization dropdown catalog',
+    });
+
+    return toAdd.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'master_data');
+  }
+}
+
+// =========================================================================
+// SYSTEM SETTINGS
+// =========================================================================
+
+export async function saveSystemSettings(
+  actor: UserProfile,
+  settings: SystemSettings
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'system_settings', 'global'), {
+      organizationName: clampStr(settings.organizationName || DEFAULT_SYSTEM_SETTINGS.organizationName, 140),
+      overdueDaysThreshold: clampNum(settings.overdueDaysThreshold, 1, 365),
+      duplicateMatchRule: settings.duplicateMatchRule,
+      balanceFormula: settings.balanceFormula,
+      allowNegativeBalanceDefault: Boolean(settings.allowNegativeBalanceDefault),
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await recordActivityLog(actor, {
+      action: 'System Settings Updated',
+      module: 'Settings',
+      recordId: 'global',
+      recordRef: 'Global Settings',
+      updatedValue: `Overdue: ${settings.overdueDaysThreshold}d, Duplicate Rule: ${settings.duplicateMatchRule}, Balance: ${settings.balanceFormula}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_settings/global');
+  }
+}
+
+// =========================================================================
+// CONFIRMED EXCEL IMPORT COMMIT
+// =========================================================================
+
+export interface ConfirmedImportPayload {
+  fileName: string;
+  cvTrackerRows?: Array<{
+    data: Partial<CVTrackerBaseFields>;
+    existingId?: string;
+    overwriteApproved?: boolean;
+  }>;
+  underprocessRows: Array<{
+    data: Partial<CandidateBaseFields>;
+    existingId?: string;
+    overwriteApproved?: boolean;
+  }>;
+  newlyJoinedRows: Array<{
+    data: Partial<CandidateBaseFields> & { outstandingDocs?: string };
+    existingId?: string;
+    overwriteApproved?: boolean;
+  }>;
+  closedRows: Array<{
+    data: Partial<CandidateBaseFields> & { closureReason?: string };
+    existingId?: string;
+    overwriteApproved?: boolean;
+  }>;
+  criticalPositionRows: Array<{
+    data: Omit<CriticalPositionRecord, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>;
+    existingId?: string;
+    overwriteApproved?: boolean;
+  }>;
+  masterDataRows: Array<{ category: MasterDataCategory; value: string }>;
+  skippedDuplicates: number;
+  errorCount: number;
+}
+
+export async function commitConfirmedExcelImport(
+  actor: UserProfile,
+  payload: ConfirmedImportPayload,
+  canImportMasterData: boolean
+): Promise<{ importedCount: number; updatedCount: number }> {
+  let importedCount = 0;
+  let updatedCount = 0;
+
+  type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: BatchOp[] = [];
+
+  for (const row of payload.cvTrackerRows || []) {
+    if (row.existingId && !row.overwriteApproved) continue;
+    const cleanCv = sanitizeCVTrackerBase(row.data);
+    if (!cleanCv.candidateName) continue;
+
+    if (row.existingId && row.overwriteApproved) {
+      const targetId = row.existingId;
+      ops.push((batch) => {
+        batch.update(doc(db, 'cv_tracker', targetId), {
+          ...cleanCv,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      updatedCount++;
+    } else {
+      const newId = generateDocId('cvt');
+      ops.push((batch) => {
+        batch.set(doc(db, 'cv_tracker', newId), {
+          ...cleanCv,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  for (const row of payload.underprocessRows) {
+    if (row.existingId && !row.overwriteApproved) continue;
+    const base = sanitizeCandidateBase(row.data);
+    if (!base.name || !base.department) continue;
+
+    if (row.existingId && row.overwriteApproved) {
+      const targetId = row.existingId;
+      ops.push((batch) => {
+        batch.update(doc(db, 'candidates', targetId), {
+          ...base,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      updatedCount++;
+    } else {
+      const newId = generateDocId('cand');
+      ops.push((batch) => {
+        batch.set(doc(db, 'candidates', newId), {
+          ...base,
+          recordStatus: 'Underprocess',
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  for (const row of payload.newlyJoinedRows) {
+    if (row.existingId && !row.overwriteApproved) continue;
+    const base = sanitizeCandidateBase({
+      ...row.data,
+      joinedDate: row.data.joinedDate || new Date().toISOString().slice(0, 10),
+      finalStatus: row.data.finalStatus || 'Joined',
+      status: row.data.status || 'Joined',
+    });
+    if (!base.name || !base.department) continue;
+
+    if (row.existingId && row.overwriteApproved) {
+      const targetId = row.existingId;
+      ops.push((batch) => {
+        batch.update(doc(db, 'newly_joined', targetId), {
+          ...base,
+          outstandingDocs: clampStr(row.data.outstandingDocs ?? '', 500),
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      updatedCount++;
+    } else {
+      const newId = generateDocId('nj');
+      ops.push((batch) => {
+        batch.set(doc(db, 'newly_joined', newId), {
+          ...base,
+          sourceCandidateId: newId,
+          outstandingDocs: clampStr(row.data.outstandingDocs ?? '', 500),
+          transferredBy: actor.uid,
+          transferredByName: clampStr(actor.displayName, 120),
+          transferredAt: serverTimestamp(),
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  for (const row of payload.closedRows) {
+    if (row.existingId && !row.overwriteApproved) continue;
+    const base = sanitizeCandidateBase({
+      ...row.data,
+      finalStatus: row.data.finalStatus || 'Closed',
+      status: 'Closed',
+    });
+    if (!base.name || !base.department) continue;
+    const closureReason = clampStr(
+      row.data.closureReason || row.data.finalStatus || row.data.finalRemarks || 'Imported Closed Applicant',
+      500
+    );
+
+    if (row.existingId && row.overwriteApproved) {
+      const targetId = row.existingId;
+      ops.push((batch) => {
+        batch.update(doc(db, 'closed_applicants', targetId), {
+          closureReason,
+          finalRemarks: base.finalRemarks,
+          finalStatus: base.finalStatus,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      updatedCount++;
+    } else {
+      const newId = generateDocId('cls');
+      ops.push((batch) => {
+        batch.set(doc(db, 'closed_applicants', newId), {
+          ...base,
+          sourceCandidateId: newId,
+          closureReason,
+          closedBy: actor.uid,
+          closedByName: clampStr(actor.displayName, 120),
+          closedAt: serverTimestamp(),
+          isReopened: false,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  for (const row of payload.criticalPositionRows) {
+    if (row.existingId && !row.overwriteApproved) continue;
+    const d = row.data;
+    if (!d.position || !d.department) continue;
+    const safeBalance = d.balance < 0 && !d.allowNegativeBalance ? 0 : d.balance;
+    const cleanPos = {
+      srNo: clampNum(d.srNo, 0, 1000000),
+      position: clampStr(d.position, 160),
+      department: clampStr(d.department, 120),
+      project: clampStr(d.project, 140),
+      requiredProcess: clampStr(d.requiredProcess, 100),
+      required: clampNum(d.required, 0, 100000),
+      balance: clampNum(safeBalance, -10000, 100000),
+      cvDevelop: clampNum(d.cvDevelop, 0, 100000),
+      cvSuitable: clampNum(d.cvSuitable, 0, 100000),
+      cvPending: clampNum(d.cvPending, 0, 100000),
+      cvShortlisted: clampNum(d.cvShortlisted, 0, 100000),
+      pendingForInterview: clampNum(d.pendingForInterview, 0, 100000),
+      cvRejected: clampNum(d.cvRejected, 0, 100000),
+      startHiring: clampNum(d.startHiring, 0, 100000),
+      forClientInterview: clampNum(d.forClientInterview, 0, 100000),
+      pendingForInterviewByClient: clampNum(d.pendingForInterviewByClient, 0, 100000),
+      rejected: clampNum(d.rejected, 0, 100000),
+      recommendedToHire: clampNum(d.recommendedToHire, 0, 100000),
+      underHiring: clampNum(d.underHiring, 0, 100000),
+      arrivedJoined: clampNum(d.arrivedJoined, 0, 100000),
+      droppedBackout: clampNum(d.droppedBackout, 0, 100000),
+      status: clampStr(d.status || 'Open', 60),
+      allowNegativeBalance: Boolean(d.allowNegativeBalance),
+    };
+
+    if (row.existingId && row.overwriteApproved) {
+      const targetId = row.existingId;
+      ops.push((batch) => {
+        batch.update(doc(db, 'critical_positions', targetId), {
+          ...cleanPos,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      updatedCount++;
+    } else {
+      const newId = generateDocId('cpos');
+      ops.push((batch) => {
+        batch.set(doc(db, 'critical_positions', newId), {
+          ...cleanPos,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  if (canImportMasterData) {
+    for (const md of payload.masterDataRows) {
+      const cleanVal = clampStr(md.value, 160);
+      if (!cleanVal) continue;
+      const newId = generateDocId('md');
+      ops.push((batch) => {
+        batch.set(doc(db, 'master_data', newId), {
+          category: md.category,
+          value: cleanVal,
+          code: '',
+          active: true,
+          sortOrder: 0,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      importedCount++;
+    }
+  }
+
+  try {
+    for (let i = 0; i < ops.length; i += 350) {
+      const slice = ops.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const fn of slice) {
+        fn(batch);
+      }
+      await batch.commit();
+    }
+
+    const summary = `Imported ${importedCount} new, updated ${updatedCount}, skipped ${payload.skippedDuplicates} duplicates, ${payload.errorCount} validation warnings.`;
+    const jobId = generateDocId('imp');
+    const logBatch = writeBatch(db);
+    logBatch.set(doc(db, 'import_jobs', jobId), {
+      fileName: clampStr(payload.fileName, 200),
+      importedCount: importedCount + updatedCount,
+      skippedDuplicates: clampNum(payload.skippedDuplicates, 0, 100000),
+      errorCount: clampNum(payload.errorCount, 0, 100000),
+      summary: clampStr(summary, 1500),
+      importedBy: actor.uid,
+      importedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+    logBatch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Excel Workbook Imported',
+      module: 'Excel Import',
+      recordId: jobId,
+      recordRef: clampStr(payload.fileName, 160),
+      previousValue: '',
+      updatedValue: clampStr(summary, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await logBatch.commit();
+
+    return { importedCount, updatedCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'import_jobs');
+  }
+}
+
+// =========================================================================
+// CV TRACKER OPERATIONS
+// =========================================================================
+
+function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBaseFields {
+  const m = { ...EMPTY_CV_TRACKER_FIELDS, ...input };
+  return {
+    srNo: clampNum(m.srNo, 0, 1000000),
+    submissionDate: clampStr(m.submissionDate, 40),
+    saltNumber: clampStr(m.saltNumber, 80),
+    candidateName: clampStr(m.candidateName, 160),
+    positionApplied: clampStr(m.positionApplied, 160),
+    positionLevel: clampStr(m.positionLevel, 80),
+    departments: clampStr(m.departments, 120),
+    priority: clampStr(m.priority, 60),
+    nationality: clampStr(m.nationality, 80),
+    email: clampStr(m.email, 160),
+    contactNumber: clampStr(m.contactNumber, 200),
+    driverLicense: clampStr(m.driverLicense, 80),
+    recruiter: clampStr(m.recruiter, 120),
+    sourceAgent: clampStr(m.sourceAgent, 120),
+    recruitmentCvReviewResult: clampStr(m.recruitmentCvReviewResult, 120),
+    coordinator: clampStr(m.coordinator, 600),
+    recruitmentCvReviewRemarks: clampStr(m.recruitmentCvReviewRemarks, 1000),
+    offerAcceptance: clampStr(m.offerAcceptance, 80),
+    statusOfHiringProcess: clampStr(m.statusOfHiringProcess, 120),
+    eta: clampStr(m.eta, 60),
+    recruitmentInterviewResult: clampStr(m.recruitmentInterviewResult, 120),
+    recruitmentInterviewSendCvTo: clampStr(m.recruitmentInterviewSendCvTo, 200),
+    recruitmentInterviewRemarks: clampStr(m.recruitmentInterviewRemarks, 1000),
+    departmentEvaluationResult: clampStr(m.departmentEvaluationResult, 120),
+    departmentShortlistingDate: clampStr(m.departmentShortlistingDate, 60),
+    deptInterviewDate: clampStr(m.deptInterviewDate, 60),
+    timeStart: clampStr(m.timeStart, 40),
+    timeEnd: clampStr(m.timeEnd, 40),
+    interviewStatusDept: clampStr(m.interviewStatusDept, 120),
+    interviewResultDateDept: clampStr(m.interviewResultDateDept, 200),
+    interviewScheduledDate: clampStr(m.interviewScheduledDate, 200),
+    interviewStatusClient: clampStr(m.interviewStatusClient, 120),
+    interviewFeedbackDate: clampStr(m.interviewFeedbackDate, 120),
+    candidateResultProvidedDate: clampStr(m.candidateResultProvidedDate, 60),
+    jobOfferIssuedDate: clampStr(m.jobOfferIssuedDate, 60),
+    offerStatus: clampStr(m.offerStatus, 100),
+    offerFeedback: clampStr(m.offerFeedback, 1000),
+    proceedToMobilization: clampStr(m.proceedToMobilization, 80),
+    processingAgent: clampStr(m.processingAgent, 120),
+    processDate: clampStr(m.processDate, 120),
+    candidateFinalStatus: clampStr(m.candidateFinalStatus, 100),
+    finalStatusDate: clampStr(m.finalStatusDate, 60),
+    basicSalary: clampStr(m.basicSalary, 40),
+    housing: clampStr(m.housing, 40),
+    transportation: clampStr(m.transportation, 40),
+    food: clampStr(m.food, 40),
+    otherAllowance: clampStr(m.otherAllowance, 40),
+    mobilizedCandidateId: clampStr(m.mobilizedCandidateId, 128),
+  };
+}
+
+export function mapCVTrackerDoc(id: string, data: Record<string, unknown>): CVTrackerRecord {
+  const base = sanitizeCVTrackerBase(data as Partial<CVTrackerBaseFields>);
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createCVTrackerRecord(
+  actor: UserProfile,
+  input: Partial<CVTrackerBaseFields>
+): Promise<string> {
+  const id = generateDocId('cvt');
+  const base = sanitizeCVTrackerBase(input);
+  if (!base.candidateName) {
+    throw new Error('Candidate Name is required.');
+  }
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'cv_tracker', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'CV Added',
+      module: 'CV Tracker',
+      recordId: id,
+      recordRef: clampStr(`${base.candidateName}${base.saltNumber ? ` (${base.saltNumber})` : ''}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(`Dept: ${base.departments || '—'}, Pos: ${base.positionApplied || '—'}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cv_tracker/${id}`);
+  }
+}
+
+export async function updateCVTrackerRecord(
+  actor: UserProfile,
+  existing: CVTrackerRecord,
+  updates: Partial<CVTrackerBaseFields>,
+  editSection?: string
+): Promise<void> {
+  const base = sanitizeCVTrackerBase({ ...existing, ...updates });
+  if (!base.candidateName) {
+    throw new Error('Candidate Name is required.');
+  }
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_tracker', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: editSection ? `CV Updated (${editSection})` : 'CV Updated',
+      module: 'CV Tracker',
+      recordId: existing.id,
+      recordRef: clampStr(`${base.candidateName}${base.saltNumber ? ` (${base.saltNumber})` : ''}`, 160),
+      previousValue: clampStr(`Hiring: ${existing.statusOfHiringProcess || '—'}, Final: ${existing.candidateFinalStatus || '—'}`, 1000),
+      updatedValue: clampStr(`Hiring: ${base.statusOfHiringProcess || '—'}, Offer: ${base.offerStatus || '—'}, Final: ${base.candidateFinalStatus || '—'}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${existing.id}`);
+  }
+}
+
+export async function deleteCVTrackerRecord(
+  actor: UserProfile,
+  record: CVTrackerRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'cv_tracker', record.id));
+    await recordActivityLog(actor, {
+      action: 'CV Record Deleted',
+      module: 'CV Tracker',
+      recordId: record.id,
+      recordRef: `${record.candidateName}${record.saltNumber ? ` (${record.saltNumber})` : ''}`,
+      previousValue: `Dept: ${record.departments}, Position: ${record.positionApplied}`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function mobilizeCVTrackerToUnderprocess(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  nextSrNo: number
+): Promise<string> {
+  if (record.mobilizedCandidateId) {
+    throw new Error('This CV Tracker candidate has already been mobilized to Underprocess.');
+  }
+  const candId = generateDocId('cand');
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const candidateBase = sanitizeCandidateBase({
+    srNo: nextSrNo,
+    name: record.candidateName,
+    nationality: record.nationality,
+    department: record.departments || 'General',
+    positionDisc: record.positionApplied,
+    salt: record.saltNumber,
+    source: record.sourceAgent,
+    processingAgent: record.processingAgent,
+    interviewResultSentDate: record.candidateResultProvidedDate || record.processDate || todayIso,
+    drivingLicense: record.driverLicense,
+    finalRemarks: [record.offerFeedback, record.recruitmentInterviewRemarks].filter(Boolean).join(' | '),
+    status: 'Active',
+    finalStatus: 'Underprocess',
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'candidates', candId), {
+      ...candidateBase,
+      recordStatus: 'Underprocess',
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      proceedToMobilization: record.proceedToMobilization || 'Yes',
+      processDate: record.processDate || todayIso,
+      mobilizedCandidateId: candId,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'candidate_history', generateDocId('hist')), {
+      candidateId: candId,
+      candidateName: candidateBase.name,
+      eventType: 'Mobilized from CV Tracker',
+      fromModule: 'CV Tracker',
+      toModule: 'Underprocess',
+      summary: clampStr(
+        `Mobilized from CV Tracker SR #${record.srNo || '—'} (${record.positionApplied || 'General'}) by ${actor.displayName}.`,
+        1000
+      ),
+      performedBy: actor.uid,
+      performedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Candidate Mobilized',
+      module: 'CV Tracker',
+      recordId: candId,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(`CV Tracker SR #${record.srNo || '—'}`, 1000),
+      updatedValue: clampStr(`Created in Underprocess (${candidateBase.department})`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return candId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `candidates/${candId}`);
+  }
+}
+
