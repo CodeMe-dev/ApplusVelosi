@@ -740,11 +740,7 @@ export function exportCandidatesToExcel(
   XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-export function exportCriticalPositionsToExcel(
-  positions: CriticalPositionRecord[],
-  fileName = 'critical-positions',
-  exactFileName = false
-): void {
+function buildCriticalPositionsWorkbook(positions: CriticalPositionRecord[]): XLSX.WorkBook {
   const formatted = positions.map((p, i) => ({
     'Sr. No': p.srNo || i + 1,
     Position: p.position,
@@ -772,6 +768,22 @@ export function exportCriticalPositionsToExcel(
   const ws = XLSX.utils.json_to_sheet(formatted);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Critical Position');
+  return wb;
+}
+
+export function buildCriticalPositionsWorkbookBase64(
+  positions: CriticalPositionRecord[]
+): string {
+  const wb = buildCriticalPositionsWorkbook(positions);
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }) as string;
+}
+
+export function exportCriticalPositionsToExcel(
+  positions: CriticalPositionRecord[],
+  fileName = 'critical-positions',
+  exactFileName = false
+): void {
+  const wb = buildCriticalPositionsWorkbook(positions);
   const outputName = exactFileName
     ? fileName.endsWith('.xlsx')
       ? fileName

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Calendar,
   Check,
@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   Trash2,
   Users,
   X,
@@ -114,10 +115,14 @@ export function CriticalPositionModule({
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [emailScope, setEmailScope] = useState<EmailScope>('filtered');
   const [emailRecipients, setEmailRecipients] = useState(URGENT_EMAIL_RECIPIENTS);
+  const [emailCc, setEmailCc] = useState('');
   const [emailSubject, setEmailSubject] = useState(
     () => `Top Urgent Position - ( Dated: ${formatDDMMMYYYY()} )`
   );
+  const [outlookLaunchNote, setOutlookLaunchNote] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const directMailtoRef = useRef<HTMLAnchorElement | null>(null);
+  const emailTableRef = useRef<HTMLTableElement | null>(null);
 
   const [form, setForm] = useState(EMPTY_POSITION);
   const [saving, setSaving] = useState(false);
@@ -455,53 +460,132 @@ export function CriticalPositionModule({
 
   const nextScheduledRun = useMemo(() => getNextScheduledRunLabel(), []);
 
-  async function handleCopyFormattedEmail() {
+  async function copyRichTableToClipboard(): Promise<boolean> {
     try {
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-        const htmlBlob = new Blob([emailDraft.htmlBody], { type: 'text/html' });
-        const textBlob = new Blob([emailDraft.plainTextBody], { type: 'text/plain' });
+        const htmlBlob = new Blob([emailDraft.htmlTable], { type: 'text/html' });
+        const textBlob = new Blob([emailDraft.plainTable], { type: 'text/plain' });
         await navigator.clipboard.write([
           new ClipboardItem({
             'text/html': htmlBlob,
             'text/plain': textBlob,
           }),
         ]);
-      } else {
-        await navigator.clipboard.writeText(emailDraft.plainTextBody);
-      }
-      setCopiedEmail(true);
-      setTimeout(() => setCopiedEmail(false), 2500);
-      notify('success', 'Copied formatted Urgent Position table for Outlook.');
-      if (profile) {
-        void recordActivityLog(profile, {
-          action: 'Urgent Position Email Copied',
-          module: 'Critical Position',
-          recordRef: emailSubject,
-          updatedValue: `Copied report (${emailRows.length} positions) for ${emailRecipients}`,
-        }).catch(() => {});
+        return true;
       }
     } catch {
+      // Fallback below for iframe clipboard permissions
+    }
+
+    try {
+      const tableEl = emailTableRef.current;
+      if (tableEl) {
+        const range = document.createRange();
+        range.selectNode(tableEl);
+        const selection = window.getSelection();
+        if (selection) {
+          selection.removeAllRanges();
+          selection.addRange(range);
+          const ok = document.execCommand('copy');
+          selection.removeAllRanges();
+          if (ok) return true;
+        }
+      }
+    } catch {
+      // Fall through to plain text clipboard
+    }
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(emailDraft.plainTable);
+        return true;
+      }
+    } catch {
+      // Clipboard blocked
+    }
+    return false;
+  }
+
+  async function handleCopyFormattedEmail() {
+    const ok = await copyRichTableToClipboard();
+    if (ok) {
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 2500);
+      notify('success', 'Copied formatted 22-column table for Classic Outlook.');
+      if (profile) {
+        void recordActivityLog(profile, {
+          action: 'Urgent Position Table Copied',
+          module: 'Critical Position',
+          recordRef: emailSubject,
+          updatedValue: `Copied formatted table (${emailRows.length} positions) for ${emailRecipients}`,
+        }).catch(() => {});
+      }
+    } else {
       notify('error', 'Clipboard access was blocked by the browser.');
     }
   }
 
-  const mailtoHref = useMemo(() => {
+  const classicOutlookMailtoHref = useMemo(() => {
     const cleanTo = emailRecipients
       .split(/[;,]/)
       .map((s) => s.trim())
       .filter(Boolean)
-      .join(',');
-    const bodyIntro = [
+      .join(';');
+    const cleanCc = emailCc
+      .split(/[;,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(';');
+    const bodyText = [
       'Dear Team,',
       '',
       'The below positions are urgent; please prioritize sourcing for these positions below.',
       '',
-      `[Paste the copied Urgent Position table here and attach "${emailDraft.fileName}"]`,
+      `[Press Ctrl + V here to paste the ${emailRows.length}-position table]`,
       '',
       'This is an automatically generated email. If you have any urgent positions that need support from the team, please feel free to share them so we can add them to our priority list.',
-    ].join('\n');
-    return `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(bodyIntro)}`;
-  }, [emailRecipients, emailSubject, emailDraft.fileName]);
+    ].join('\r\n');
+
+    const params: string[] = [];
+    if (cleanCc) params.push(`cc=${cleanCc}`);
+    if (emailSubject.trim()) params.push(`subject=${encodeURIComponent(emailSubject.trim())}`);
+    params.push(`body=${encodeURIComponent(bodyText)}`);
+    return `mailto:${cleanTo}?${params.join('&')}`;
+  }, [emailRecipients, emailCc, emailSubject, emailRows.length]);
+
+  async function handleOpenDirectInClassicOutlook() {
+    const copied = await copyRichTableToClipboard();
+
+    if (directMailtoRef.current) {
+      directMailtoRef.current.href = classicOutlookMailtoHref;
+      directMailtoRef.current.click();
+    }
+
+    setCopiedEmail(copied);
+    if (copied) {
+      setTimeout(() => setCopiedEmail(false), 3000);
+    }
+
+    const note = copied
+      ? 'Classic Outlook opened directly with To, CC, Subject, greeting, and footer filled (no file downloaded). Press Ctrl + V in place of the marker line to drop the formatted 22-column table right in.'
+      : 'Classic Outlook opened directly with To, CC, Subject, greeting, and footer filled. Click "Copy HTML Table" and press Ctrl + V inside Outlook.';
+    setOutlookLaunchNote(note);
+    notify(
+      'success',
+      copied
+        ? 'Opened Classic Outlook & copied 22-column table (press Ctrl + V).'
+        : 'Opened Classic Outlook compose window.'
+    );
+
+    if (profile) {
+      void recordActivityLog(profile, {
+        action: 'Classic Outlook Email Opened',
+        module: 'Critical Position',
+        recordRef: emailSubject,
+        updatedValue: `Opened Classic Outlook new email directly (${emailRows.length} positions) for ${emailRecipients}`,
+      }).catch(() => {});
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -543,12 +627,13 @@ export function CriticalPositionModule({
               disabled={criticalPositions.length === 0}
               onClick={() => {
                 setEmailSubject(`Top Urgent Position - ( Dated: ${formatDDMMMYYYY()} )`);
+                setOutlookLaunchNote(null);
                 setEmailModalOpen(true);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
             >
               <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" />
-              Urgent Position Email
+              Send via Classic Outlook
             </button>
             {permissions.canExportExcel && (
               <button
@@ -1471,16 +1556,68 @@ export function CriticalPositionModule({
             </div>
 
             <div className="p-6 overflow-y-auto space-y-4">
-              {/* Recipients, Subject & Scope */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              {outlookLaunchNote && (
+                <div className="flex items-start gap-2.5 p-3.5 bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg text-xs text-[#166534]">
+                  <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+                  <p className="font-medium leading-relaxed">{outlookLaunchNote}</p>
+                </div>
+              )}
+
+              <details className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg text-xs text-[#78350F]">
+                <summary className="px-3.5 py-2.5 font-semibold cursor-pointer flex items-center justify-between gap-2">
+                  <span>Opening New Outlook instead of Classic Outlook? (One-time Windows fix)</span>
+                  <span className="text-[11px] font-medium text-[#B45309]">Click for steps</span>
+                </summary>
+                <div className="px-3.5 pb-3 pt-1 border-t border-[#FDE68A] space-y-2 text-[11px] leading-relaxed">
+                  <p>
+                    Windows decides whether <code className="font-mono font-semibold">mailto:</code>{' '}
+                    opens <strong>Outlook (new)</strong> or <strong>Outlook (classic)</strong>. Set
+                    Classic Outlook as default once:
+                  </p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>
+                      Click{' '}
+                      <a
+                        href="ms-settings:defaultapps"
+                        className="font-semibold text-[#1D4ED8] underline"
+                      >
+                        Open Windows Default Apps
+                      </a>{' '}
+                      (or press <strong>Win + I → Apps → Default apps</strong>).
+                    </li>
+                    <li>
+                      Search <strong>Outlook</strong> and click <strong>Outlook (classic)</strong>.
+                    </li>
+                    <li>
+                      Click <strong>MAILTO</strong> (and <strong>.eml</strong>), select{' '}
+                      <strong>Outlook (classic)</strong>, and click <strong>Set default</strong>.
+                    </li>
+                  </ol>
+                </div>
+              </details>
+
+              {/* Recipients, CC, Subject & Scope */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                    Recipients (To)
+                    To (Classic Outlook Recipients)
                   </label>
                   <input
                     type="text"
                     value={emailRecipients}
                     onChange={(e) => setEmailRecipients(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                    CC (Optional, semicolon or comma separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={emailCc}
+                    onChange={(e) => setEmailCc(e.target.value)}
+                    placeholder="manager@applus.com; hr@applus.com"
                     className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
                   />
                 </div>
@@ -1517,8 +1654,8 @@ export function CriticalPositionModule({
                   <span className="font-semibold text-[#0F172A]">
                     Email Preview ({emailRows.length} positions)
                   </span>
-                  <span className="font-mono text-[11px] text-[#475569]">
-                    Attachment: {emailDraft.fileName}
+                  <span className="text-[11px] text-[#475569]">
+                    Table auto-copied on click — paste with Ctrl + V in Classic Outlook
                   </span>
                 </div>
                 <div className="p-4 space-y-3 text-xs text-[#0F172A]">
@@ -1528,7 +1665,7 @@ export function CriticalPositionModule({
                     below.
                   </p>
                   <div className="overflow-x-auto border border-[#CBD5E1] rounded">
-                    <table className="w-full text-[11px] border-collapse">
+                    <table ref={emailTableRef} className="w-full text-[11px] border-collapse">
                       <thead>
                         <tr className="bg-[#0F172A] text-white">
                           <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Sr. No</th>
@@ -1617,31 +1754,43 @@ export function CriticalPositionModule({
             </div>
 
             <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleExport(emailRows)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+              {/* Hidden mailto anchor used to launch Classic Outlook directly with zero file download */}
+              <a
+                ref={directMailtoRef}
+                href={classicOutlookMailtoHref}
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
               >
-                <Download className="w-3.5 h-3.5" />
-                Download {emailDraft.fileName}
-              </button>
+                Open Classic Outlook
+              </a>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleCopyFormattedEmail()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                  onClick={() => handleExport(emailRows)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
                 >
-                  {copiedEmail ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedEmail ? 'Copied for Outlook' : 'Copy Formatted Email (Outlook)'}
+                  <Download className="w-3.5 h-3.5" />
+                  Download Excel
                 </button>
-                <a
-                  href={mailtoHref}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg"
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFormattedEmail()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
                 >
-                  <Mail className="w-3.5 h-3.5" />
-                  Open in Mail App
-                </a>
+                  {copiedEmail ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedEmail ? 'Table Copied' : 'Copy HTML Table'}
+                </button>
               </div>
+              <button
+                type="button"
+                disabled={emailRows.length === 0}
+                onClick={() => void handleOpenDirectInClassicOutlook()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Open New Email in Classic Outlook
+              </button>
             </div>
           </div>
         </div>

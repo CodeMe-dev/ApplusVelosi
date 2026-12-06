@@ -476,7 +476,9 @@ export interface UrgentPositionEmailDraft {
   fileName: string;
   formattedDate: string;
   htmlBody: string;
+  htmlTable: string;
   plainTextBody: string;
+  plainTable: string;
 }
 
 const EMAIL_TABLE_HEADERS = [
@@ -616,21 +618,19 @@ export function buildUrgentPositionEmailDraft(
     <td style="border:1px solid #cbd5e1;padding:6px 7px;font-size:11px;text-align:center;"></td>
   </tr>`;
 
+  const htmlTable = `<table style="border-collapse:collapse;width:100%;font-family:Calibri,Arial,sans-serif;">
+    <thead><tr>${headerCells}</tr></thead>
+    <tbody>${bodyRows}${totalsRow}</tbody>
+  </table>`;
+
   const htmlBody = `<div style="font-family:Calibri,Arial,sans-serif;font-size:13px;color:#0f172a;line-height:1.5;">
   <p>Dear Team,</p>
   <p>The below positions are urgent; please prioritize sourcing for these positions below.</p>
-  <table style="border-collapse:collapse;width:100%;font-family:Calibri,Arial,sans-serif;">
-    <thead><tr>${headerCells}</tr></thead>
-    <tbody>${bodyRows}${totalsRow}</tbody>
-  </table>
+  ${htmlTable}
   <p style="margin-top:16px;"><strong>This is an automatically generated email. If you have any urgent positions that need support from the team, please feel free to share them so we can add them to our priority list.</strong></p>
 </div>`;
 
-  const plainLines = [
-    'Dear Team,',
-    '',
-    'The below positions are urgent; please prioritize sourcing for these positions below.',
-    '',
+  const plainTableLines = [
     EMAIL_TABLE_HEADERS.join('\t'),
     ...positions.map((p, idx) =>
       [
@@ -658,6 +658,16 @@ export function buildUrgentPositionEmailDraft(
         p.status,
       ].join('\t')
     ),
+  ];
+
+  const plainTable = plainTableLines.join('\n');
+
+  const plainLines = [
+    'Dear Team,',
+    '',
+    'The below positions are urgent; please prioritize sourcing for these positions below.',
+    '',
+    ...plainTableLines,
     '',
     'This is an automatically generated email. If you have any urgent positions that need support from the team, please feel free to share them so we can add them to our priority list.',
   ];
@@ -668,6 +678,160 @@ export function buildUrgentPositionEmailDraft(
     fileName,
     formattedDate,
     htmlBody,
+    htmlTable,
     plainTextBody: plainLines.join('\n'),
+    plainTable,
   };
 }
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function wrapBase64(b64: string, lineLength = 76): string {
+  const clean = b64.replace(/\r?\n/g, '');
+  const lines: string[] = [];
+  for (let i = 0; i < clean.length; i += lineLength) {
+    lines.push(clean.slice(i, i + lineLength));
+  }
+  return lines.join('\r\n');
+}
+
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function encodeSubjectHeader(subject: string): string {
+  const clean = sanitizeHeaderValue(subject);
+  if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${utf8ToBase64(clean)}?=`;
+}
+
+function formatAddressList(raw: string): string {
+  return raw
+    .split(/[;,]/)
+    .map((addr) => sanitizeHeaderValue(addr))
+    .filter(Boolean)
+    .join(', ');
+}
+
+export interface ClassicOutlookDraftOptions {
+  to: string;
+  cc?: string;
+  subject: string;
+  htmlBody: string;
+  plainTextBody: string;
+  attachmentFileName?: string;
+  attachmentBase64?: string;
+  draftFileName?: string;
+}
+
+/**
+ * Generates an RFC 5322 MIME .eml file with `X-Unsent: 1` so Classic Microsoft Outlook
+ * opens it directly in Compose/Send mode with To, CC, Subject, formatted HTML table,
+ * and the Excel workbook already attached.
+ */
+export function buildClassicOutlookDraftEml(options: ClassicOutlookDraftOptions): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  const mixedBoundary = `----=_NextPart_MIXED_${ts}`;
+  const altBoundary = `----=_NextPart_ALT_${ts}`;
+
+  const toHeader = formatAddressList(options.to);
+  const ccHeader = formatAddressList(options.cc ?? '');
+
+  const fullHtmlDoc = [
+    '<!DOCTYPE html>',
+    '<html>',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
+    '</head>',
+    '<body style="margin:0;padding:12px;font-family:Calibri,Arial,sans-serif;font-size:13px;color:#0f172a;">',
+    options.htmlBody,
+    '</body>',
+    '</html>',
+  ].join('\r\n');
+
+  const headers: string[] = [
+    `To: ${toHeader}`,
+    ...(ccHeader ? [`Cc: ${ccHeader}`] : []),
+    `Subject: ${encodeSubjectHeader(options.subject)}`,
+    'X-Unsent: 1',
+    'MIME-Version: 1.0',
+  ];
+
+  const hasAttachment = Boolean(options.attachmentBase64 && options.attachmentFileName);
+
+  const altBodyParts = [
+    `--${altBoundary}`,
+    'Content-Type: text/plain; charset="utf-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(utf8ToBase64(options.plainTextBody)),
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/html; charset="utf-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(utf8ToBase64(fullHtmlDoc)),
+    '',
+    `--${altBoundary}--`,
+  ];
+
+  if (!hasAttachment) {
+    return [
+      ...headers,
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      ...altBodyParts,
+      '',
+    ].join('\r\n');
+  }
+
+  const safeAttachmentName = sanitizeHeaderValue(options.attachmentFileName!).replace(/"/g, '');
+
+  return [
+    ...headers,
+    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+    '',
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    '',
+    ...altBodyParts,
+    '',
+    `--${mixedBoundary}`,
+    `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${safeAttachmentName}"`,
+    'Content-Transfer-Encoding: base64',
+    `Content-Disposition: attachment; filename="${safeAttachmentName}"`,
+    '',
+    wrapBase64(options.attachmentBase64!),
+    '',
+    `--${mixedBoundary}--`,
+    '',
+  ].join('\r\n');
+}
+
+export function downloadClassicOutlookDraftEml(options: ClassicOutlookDraftOptions): string {
+  const emlContent = buildClassicOutlookDraftEml(options);
+  const fileName =
+    options.draftFileName || `Top Urgent Position - ${formatDDMMMYYYY()}.eml`;
+
+  const blob = new Blob([emlContent], { type: 'message/rfc822;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return fileName;
+}
+
