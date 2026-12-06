@@ -973,6 +973,54 @@ export async function deleteCriticalPosition(
   }
 }
 
+export async function syncCriticalPositionsMetricsToFirestore(
+  actor: UserProfile,
+  computedPositions: CriticalPositionRecord[],
+  startDate: string
+): Promise<number> {
+  if (computedPositions.length === 0) return 0;
+
+  try {
+    for (let i = 0; i < computedPositions.length; i += 300) {
+      const slice = computedPositions.slice(i, i + 300);
+      const batch = writeBatch(db);
+      for (const pos of slice) {
+        batch.update(doc(db, 'critical_positions', pos.id), {
+          cvDevelop: clampNum(pos.cvDevelop, 0, 100000),
+          cvSuitable: clampNum(pos.cvSuitable, 0, 100000),
+          cvPending: clampNum(pos.cvPending, 0, 100000),
+          cvShortlisted: clampNum(pos.cvShortlisted, 0, 100000),
+          pendingForInterview: clampNum(pos.pendingForInterview, 0, 100000),
+          cvRejected: clampNum(pos.cvRejected, 0, 100000),
+          startHiring: clampNum(pos.startHiring, 0, 100000),
+          forClientInterview: clampNum(pos.forClientInterview, 0, 100000),
+          pendingForInterviewByClient: clampNum(pos.pendingForInterviewByClient, 0, 100000),
+          rejected: clampNum(pos.rejected, 0, 100000),
+          recommendedToHire: clampNum(pos.recommendedToHire, 0, 100000),
+          underHiring: clampNum(pos.underHiring, 0, 100000),
+          arrivedJoined: clampNum(pos.arrivedJoined, 0, 100000),
+          droppedBackout: clampNum(pos.droppedBackout, 0, 100000),
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Critical Positions Recalculated',
+      module: 'Critical Position',
+      recordRef: `${computedPositions.length} position(s)`,
+      previousValue: `CV Cutoff >= ${startDate} (Priority: Top)`,
+      updatedValue: `Synced 14 funnel counters from CV Tracker, Underprocess, Newly Joined & Closed Applicant`,
+    });
+
+    return computedPositions.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'critical_positions');
+  }
+}
+
 // =========================================================================
 // MASTER DATA & NORMALIZED REFERENCE COLLECTIONS
 // =========================================================================

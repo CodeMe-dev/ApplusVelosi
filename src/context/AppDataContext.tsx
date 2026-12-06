@@ -39,6 +39,10 @@ import {
   mapUserDoc,
 } from '../services/firestoreService';
 import {
+  applyLiveMetricsToPositions,
+  DEFAULT_CRITICAL_START_DATE,
+} from '../services/criticalPositionEngine';
+import {
   DEFAULT_SYSTEM_SETTINGS,
   getRolePermissions,
   type ActivityLogEntry,
@@ -87,6 +91,9 @@ interface AppDataContextValue {
   newlyJoined: NewlyJoinedRecord[];
   closedApplicants: ClosedApplicantRecord[];
   criticalPositions: CriticalPositionRecord[];
+  rawCriticalPositions: CriticalPositionRecord[];
+  criticalStartDate: string;
+  setCriticalStartDate: (dateStr: string) => void;
   masterData: MasterDataItem[];
   activityLogs: ActivityLogEntry[];
   importJobs: ImportJobRecord[];
@@ -115,7 +122,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [newlyJoined, setNewlyJoined] = useState<NewlyJoinedRecord[]>([]);
   const [closedApplicants, setClosedApplicants] = useState<ClosedApplicantRecord[]>([]);
-  const [criticalPositions, setCriticalPositions] = useState<CriticalPositionRecord[]>([]);
+  const [rawCriticalPositions, setRawCriticalPositions] = useState<CriticalPositionRecord[]>([]);
+  const [criticalStartDate, setCriticalStartDate] = useState<string>(DEFAULT_CRITICAL_START_DATE);
   const [masterData, setMasterData] = useState<MasterDataItem[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
@@ -155,7 +163,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setCandidates([]);
           setNewlyJoined([]);
           setClosedApplicants([]);
-          setCriticalPositions([]);
+          setRawCriticalPositions([]);
           setMasterData([]);
           setActivityLogs([]);
           setImportJobs([]);
@@ -279,7 +287,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       onSnapshot(
         query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500)),
         (snap) => {
-          setCriticalPositions(snap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>)));
+          setRawCriticalPositions(
+            snap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
+          );
         },
         onErr('critical_positions')
       )
@@ -374,6 +384,25 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [candidates]
   );
 
+  const criticalPositions = useMemo(
+    () =>
+      applyLiveMetricsToPositions(rawCriticalPositions, {
+        cvTracker,
+        activeUnderprocess,
+        newlyJoined,
+        closedApplicants,
+        startDate: criticalStartDate,
+      }),
+    [
+      rawCriticalPositions,
+      cvTracker,
+      activeUnderprocess,
+      newlyJoined,
+      closedApplicants,
+      criticalStartDate,
+    ]
+  );
+
   const getDropdownOptions = useCallback(
     (category: MasterDataCategory, preserveValue?: string): string[] => {
       const activeVals = masterData
@@ -417,6 +446,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     newlyJoined,
     closedApplicants,
     criticalPositions,
+    rawCriticalPositions,
+    criticalStartDate,
+    setCriticalStartDate,
     masterData,
     activityLogs,
     importJobs,

@@ -1,0 +1,853 @@
+Option Explicit
+
+Private Const RECIPIENT As String = "ali.alzaki@applus.com;Jebranuddin.N@e.applus.com;Abdulaziz Alherz <Abdulaziz.Alherz@applus.com>"
+Private Const SHEET_NAME As String = "Critical Position"
+Private Const SOURCE_SHEET As String = "CV Tracker"
+Private Const HEADER_ROW As Long = 2
+Private Const DATA_START_ROW As Long = 3
+
+Private NextScheduledRun As Date
+
+Public Sub ScheduleNextRun()
+
+    Dim nextRun As Date
+
+    nextRun = GetNextRunTime()
+
+    If nextRun = 0 Then Exit Sub
+
+    On Error Resume Next
+
+    If NextScheduledRun <> 0 Then
+        Application.OnTime _
+            EarliestTime:=NextScheduledRun, _
+            Procedure:="SendMobilizationEmail", _
+            Schedule:=False
+    End If
+
+    On Error GoTo 0
+
+    NextScheduledRun = nextRun
+
+    Application.OnTime _
+        EarliestTime:=NextScheduledRun, _
+        Procedure:="SendMobilizationEmail", _
+        Schedule:=True
+
+End Sub
+
+Private Function GetNextRunTime() As Date
+
+    Dim now1 As Date
+    Dim candidate As Date
+    Dim i As Long
+
+    now1 = Now
+
+    For i = 0 To 14
+
+        candidate = DateSerial( _
+            Year(now1), _
+            Month(now1), _
+            Day(now1) + i) + TimeSerial(9, 30, 0)
+
+        Select Case Weekday(candidate, vbSunday)
+
+            Case 1, 3, 5
+
+                If candidate > now1 Then
+                    GetNextRunTime = candidate
+                    Exit Function
+                End If
+
+        End Select
+
+    Next i
+
+End Function
+
+Private Function GetCVTrackerPath() As String
+
+    GetCVTrackerPath = Environ$("USERPROFILE") & _
+        "\ApplusGlobal\Recruitment Team - Documents\CV Tracker.xlsm"
+
+End Function
+
+Private Function FindHeaderColumn( _
+    ByVal ws As Worksheet, _
+    ByVal headerText As String, _
+    ByVal headerRow As Long) As Long
+
+    Dim lastCol As Long
+    Dim c As Long
+
+    lastCol = ws.Cells( _
+        headerRow, _
+        ws.columns.Count).End(xlToLeft).Column
+
+    For c = 1 To lastCol
+
+        If StrComp( _
+            Trim$(CStr(ws.Cells(headerRow, c).Value)), _
+            headerText, _
+            vbTextCompare) = 0 Then
+
+            FindHeaderColumn = c
+            Exit Function
+
+        End If
+
+    Next c
+
+    FindHeaderColumn = 0
+
+End Function
+
+Private Function GetCriticalPositionRange( _
+    ByVal ws As Worksheet) As Range
+
+    Dim lastCell As Range
+    Dim lastRow As Long
+    Dim lastCol As Long
+
+    Set lastCell = ws.Cells.Find( _
+        What:="*", _
+        LookIn:=xlFormulas, _
+        SearchOrder:=xlByRows, _
+        SearchDirection:=xlPrevious)
+
+    If lastCell Is Nothing Then Exit Function
+
+    lastRow = lastCell.Row
+
+    Set lastCell = ws.Cells.Find( _
+        What:="*", _
+        LookIn:=xlFormulas, _
+        SearchOrder:=xlByColumns, _
+        SearchDirection:=xlPrevious)
+
+    If lastCell Is Nothing Then Exit Function
+
+    lastCol = lastCell.Column
+
+    Set GetCriticalPositionRange = ws.Range( _
+        ws.Cells(1, 1), _
+        ws.Cells(lastRow, lastCol))
+
+End Function
+
+Private Function CreateCriticalPositionExcel( _
+    ByVal ws As Worksheet) As String
+
+    Dim wbExport As Workbook
+    Dim wsExport As Worksheet
+    Dim rngExport As Range
+    Dim exportPath As String
+    Dim exportFile As String
+    Dim fullPath As String
+
+    On Error GoTo ErrHandler
+
+    Set rngExport = GetCriticalPositionRange(ws)
+
+    If rngExport Is Nothing Then Exit Function
+
+    exportPath = Environ$("TEMP") & "\"
+    exportFile = "Critical Position - " & _
+                 Format(Date, "dd-mmm-yyyy") & ".xlsx"
+
+    fullPath = exportPath & exportFile
+
+    If Len(Dir$(fullPath)) > 0 Then
+        Kill fullPath
+    End If
+
+    Set wbExport = Workbooks.Add(xlWBATWorksheet)
+    Set wsExport = wbExport.Worksheets(1)
+
+    wsExport.Name = SHEET_NAME
+
+    rngExport.Copy
+
+    With wsExport.Range("A1")
+        .PasteSpecial Paste:=xlPasteAll
+        .PasteSpecial Paste:=xlPasteColumnWidths
+    End With
+
+    Application.CutCopyMode = False
+
+    With wsExport
+
+        .UsedRange.Rows.AutoFit
+        .UsedRange.columns.AutoFit
+
+        .Activate
+        .Range("A1").Select
+
+    End With
+
+    wbExport.SaveAs _
+        fileName:=fullPath, _
+        FileFormat:=xlOpenXMLWorkbook
+
+    wbExport.Close SaveChanges:=False
+
+    CreateCriticalPositionExcel = fullPath
+
+    Exit Function
+
+ErrHandler:
+
+    Application.CutCopyMode = False
+
+    On Error Resume Next
+
+    If Not wbExport Is Nothing Then
+        wbExport.Close SaveChanges:=False
+    End If
+
+    CreateCriticalPositionExcel = ""
+
+End Function
+
+Private Sub PasteCriticalPositionIntoEmail( _
+    ByVal OutMail As Object, _
+    ByVal ws As Worksheet)
+
+    Dim rngCritical As Range
+    Dim wdDoc As Object
+    Dim wdRange As Object
+
+    Set rngCritical = GetCriticalPositionRange(ws)
+
+    If rngCritical Is Nothing Then Exit Sub
+
+    rngCritical.Copy
+
+    OutMail.Display
+
+    Set wdDoc = OutMail.GetInspector.WordEditor
+
+    wdDoc.Content.Delete
+
+    Set wdRange = wdDoc.Range(0, 0)
+
+    wdRange.InsertAfter _
+        "Dear Team," & vbCrLf & vbCrLf & _
+        "The below positions are urgent; please prioritize sourcing for these positions below." & _
+        vbCrLf & vbCrLf
+
+    wdDoc.Range(5, 10).Bold = True
+
+    Set wdRange = wdDoc.Range( _
+        wdDoc.Content.End - 1, _
+        wdDoc.Content.End - 1)
+
+    wdRange.Paste
+
+    Application.CutCopyMode = False
+
+    Set wdRange = wdDoc.Range( _
+        wdDoc.Content.End - 1, _
+        wdDoc.Content.End - 1)
+
+    wdRange.InsertAfter _
+        vbCrLf & vbCrLf & _
+        "This is an automatically generated email. " & _
+        "If you have any urgent positions that need support from the team, please feel " & _
+        "free to share them so we can add them to our priority list."
+
+    wdRange.Bold = True
+
+End Sub
+
+
+Public Sub SendMobilizationEmail()
+
+    Dim wbSource As Workbook
+    Dim wsSource As Worksheet
+    Dim wsCritical As Worksheet
+    Dim wsUnderprocess As Worksheet
+    Dim wsNewlyJoined As Worksheet
+    Dim wsClosedApplicant As Worksheet
+
+    Dim colSourcePositionLevel As Long
+    Dim colSourceDepartment As Long
+    Dim colSourcePriority As Long
+    Dim colSourceCVReviewResult As Long
+    Dim colSourceDepartmentEvaluation As Long
+    Dim colSourceInterviewStatusDept As Long
+    Dim colSourceInterviewStatusClient As Long
+
+    Dim colDestPosition As Long
+    Dim colDestDepartment As Long
+    Dim colDestCVDevelop As Long
+    Dim colDestCVSuitable As Long
+    Dim colDestCVShortlisted As Long
+    Dim colDestCVPending As Long
+    Dim colDestPendingInterview As Long
+    Dim colDestStartHiring As Long
+    Dim colDestForClientInterview As Long
+    Dim colDestCVRejected As Long
+    Dim colDestRecommendedToHire As Long
+    Dim colDestRejected As Long
+    Dim colDestPendingClientInterview As Long
+    Dim colDestUnderHiring As Long
+    Dim colDestArrivedJoined As Long
+    Dim colDestDroppedBackout As Long
+
+    Dim colUnderDiscipline As Long
+    Dim colUnderDepartment As Long
+    Dim colJoinedDiscipline As Long
+    Dim colJoinedDepartment As Long
+    Dim colClosedDiscipline As Long
+    Dim colClosedDepartment As Long
+
+    Dim sourcePath As String
+    Dim excelAttachmentPath As String
+
+    Dim lastSourceRow As Long
+    Dim lastDestRow As Long
+    Dim lastUnderprocessRow As Long
+    Dim lastNewlyJoinedRow As Long
+    Dim lastClosedApplicantRow As Long
+
+    Dim i As Long
+    Dim r As Long
+
+    Dim cvDevelopCount As Long
+    Dim cvSuitableCount As Long
+    Dim cvShortlistedCount As Long
+    Dim cvPendingCount As Long
+    Dim pendingInterviewCount As Long
+    Dim startHiringCount As Long
+    Dim forClientInterviewCount As Long
+    Dim cvRejectedCount As Long
+    Dim recommendedToHireCount As Long
+    Dim rejectedCount As Long
+    Dim pendingClientInterviewCount As Long
+    Dim underHiringCount As Long
+    Dim arrivedJoinedCount As Long
+    Dim droppedBackoutCount As Long
+
+    Dim destPosition As String
+    Dim destDepartment As String
+
+    Dim sourcePositionLevel As String
+    Dim sourceDepartment As String
+    Dim sourcePriority As String
+    Dim sourceCVReviewResult As String
+    Dim sourceDepartmentEvaluation As String
+    Dim sourceInterviewStatusDept As String
+    Dim sourceInterviewStatusClient As String
+
+    Dim underDiscipline As String
+    Dim underDepartment As String
+    Dim joinedDiscipline As String
+    Dim joinedDepartment As String
+    Dim closedDiscipline As String
+    Dim closedDepartment As String
+
+    Dim sourceDate As Variant
+    Dim wasAlreadyOpen As Boolean
+
+    Dim OutApp As Object
+    Dim OutMail As Object
+
+    Dim previousScreenUpdating As Boolean
+    Dim previousEnableEvents As Boolean
+    Dim previousDisplayAlerts As Boolean
+
+    On Error GoTo ErrHandler
+
+    previousScreenUpdating = Application.ScreenUpdating
+    previousEnableEvents = Application.EnableEvents
+    previousDisplayAlerts = Application.DisplayAlerts
+
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.DisplayAlerts = False
+
+    Set wsCritical = ThisWorkbook.Worksheets(SHEET_NAME)
+    Set wsUnderprocess = ThisWorkbook.Worksheets("Underprocess")
+    Set wsNewlyJoined = ThisWorkbook.Worksheets("Newly Joined")
+    Set wsClosedApplicant = ThisWorkbook.Worksheets("Closed Applicant")
+
+If GetSetting( _
+    "ApplusMobilizationReport", _
+    "Execution", _
+    "LastRunDate", _
+    "") = Format$(Date, "yyyy-mm-dd") Then
+
+    ScheduleNextRun
+    Exit Sub
+
+End If
+
+
+
+    colUnderDiscipline = FindHeaderColumn( _
+        wsUnderprocess, "Position Disc", 13)
+
+    colUnderDepartment = FindHeaderColumn( _
+        wsUnderprocess, "Department", 13)
+
+    colJoinedDiscipline = FindHeaderColumn( _
+        wsNewlyJoined, "Position Disc", 1)
+
+    colJoinedDepartment = FindHeaderColumn( _
+        wsNewlyJoined, "Department", 1)
+
+    colClosedDiscipline = FindHeaderColumn( _
+        wsClosedApplicant, "Position Disc", 1)
+
+    colClosedDepartment = FindHeaderColumn( _
+        wsClosedApplicant, "Department", 1)
+
+    colDestUnderHiring = FindHeaderColumn( _
+        wsCritical, "Under Hiring", HEADER_ROW)
+
+    colDestArrivedJoined = FindHeaderColumn( _
+        wsCritical, "Arrived/Joined", HEADER_ROW)
+
+    colDestDroppedBackout = FindHeaderColumn( _
+        wsCritical, "Dropped/Backout", HEADER_ROW)
+
+    If colUnderDiscipline = 0 _
+        Or colUnderDepartment = 0 _
+        Or colJoinedDiscipline = 0 _
+        Or colJoinedDepartment = 0 _
+        Or colClosedDiscipline = 0 _
+        Or colClosedDepartment = 0 _
+        Or colDestUnderHiring = 0 _
+        Or colDestArrivedJoined = 0 _
+        Or colDestDroppedBackout = 0 Then
+
+        MsgBox "Missing header detected:" & vbCrLf & _
+            IIf(colUnderDiscipline = 0, "Underprocess - Discipline" & vbCrLf, "") & _
+            IIf(colUnderDepartment = 0, "Underprocess - Department" & vbCrLf, "") & _
+            IIf(colJoinedDiscipline = 0, "Newly Joined - Discipline" & vbCrLf, "") & _
+            IIf(colJoinedDepartment = 0, "Newly Joined - Department" & vbCrLf, "") & _
+            IIf(colClosedDiscipline = 0, "Closed Applicant - Discipline" & vbCrLf, "") & _
+            IIf(colClosedDepartment = 0, "Closed Applicant - Department" & vbCrLf, "") & _
+            IIf(colDestUnderHiring = 0, "Critical Position - Under Hiring" & vbCrLf, "") & _
+            IIf(colDestArrivedJoined = 0, "Critical Position - Arrived/Joined" & vbCrLf, "") & _
+            IIf(colDestDroppedBackout = 0, "Critical Position - Dropped/Backout" & vbCrLf, ""), _
+            vbExclamation
+
+        GoTo CleanExit
+
+    End If
+
+    sourcePath = GetCVTrackerPath()
+
+    On Error Resume Next
+    Set wbSource = Workbooks("CV Tracker.xlsm")
+    On Error GoTo ErrHandler
+
+    If wbSource Is Nothing Then
+
+        If Len(Dir$(sourcePath)) = 0 Then
+            MsgBox "CV Tracker.xlsm was not found:" & _
+                   vbCrLf & sourcePath, vbExclamation
+            GoTo CleanExit
+        End If
+
+        Set wbSource = Workbooks.Open( _
+            fileName:=sourcePath, _
+            ReadOnly:=True, _
+            UpdateLinks:=False)
+
+        wasAlreadyOpen = False
+
+    Else
+
+        wasAlreadyOpen = True
+
+    End If
+
+    Set wsSource = wbSource.Worksheets(SOURCE_SHEET)
+
+    colSourcePositionLevel = FindHeaderColumn( _
+        wsSource, "Position Level", HEADER_ROW)
+
+    colSourceDepartment = FindHeaderColumn( _
+        wsSource, "Departments", HEADER_ROW)
+
+    colSourcePriority = FindHeaderColumn( _
+        wsSource, "Priority", HEADER_ROW)
+
+    colSourceCVReviewResult = FindHeaderColumn( _
+        wsSource, "Recruitment CV review result", HEADER_ROW)
+
+    colSourceDepartmentEvaluation = FindHeaderColumn( _
+        wsSource, "Department Evaluation Result", HEADER_ROW)
+
+    colSourceInterviewStatusDept = FindHeaderColumn( _
+        wsSource, "Interview Status (Dept)", HEADER_ROW)
+
+    colSourceInterviewStatusClient = FindHeaderColumn( _
+        wsSource, "Interview Status (Client)", HEADER_ROW)
+
+    colDestPosition = FindHeaderColumn( _
+        wsCritical, "Position", HEADER_ROW)
+
+    colDestDepartment = FindHeaderColumn( _
+        wsCritical, "Department", HEADER_ROW)
+
+    colDestCVDevelop = FindHeaderColumn( _
+        wsCritical, "CV Develop", HEADER_ROW)
+
+    colDestCVSuitable = FindHeaderColumn( _
+        wsCritical, "CV Suitable", HEADER_ROW)
+
+    colDestCVShortlisted = FindHeaderColumn( _
+        wsCritical, "CV Shortlisted", HEADER_ROW)
+
+    colDestCVPending = FindHeaderColumn( _
+        wsCritical, "CV Pending", HEADER_ROW)
+
+    colDestPendingInterview = FindHeaderColumn( _
+        wsCritical, "Pending for Interview", HEADER_ROW)
+
+    colDestStartHiring = FindHeaderColumn( _
+        wsCritical, "Start Hiring", HEADER_ROW)
+
+    colDestForClientInterview = FindHeaderColumn( _
+        wsCritical, "For Client Interview", HEADER_ROW)
+
+    colDestCVRejected = FindHeaderColumn( _
+        wsCritical, "CV Rejected", HEADER_ROW)
+
+    colDestRecommendedToHire = FindHeaderColumn( _
+        wsCritical, "Recommended to Hire", HEADER_ROW)
+
+    colDestRejected = FindHeaderColumn( _
+        wsCritical, "Rejected", HEADER_ROW)
+
+    colDestPendingClientInterview = FindHeaderColumn( _
+        wsCritical, "Pending for Interview by Client", HEADER_ROW)
+
+    If colSourcePositionLevel = 0 _
+        Or colSourceDepartment = 0 _
+        Or colSourcePriority = 0 _
+        Or colSourceCVReviewResult = 0 _
+        Or colSourceDepartmentEvaluation = 0 _
+        Or colSourceInterviewStatusDept = 0 _
+        Or colSourceInterviewStatusClient = 0 _
+        Or colDestPosition = 0 _
+        Or colDestDepartment = 0 _
+        Or colDestCVDevelop = 0 _
+        Or colDestCVSuitable = 0 _
+        Or colDestCVShortlisted = 0 _
+        Or colDestCVPending = 0 _
+        Or colDestPendingInterview = 0 _
+        Or colDestStartHiring = 0 _
+        Or colDestForClientInterview = 0 _
+        Or colDestCVRejected = 0 _
+        Or colDestRecommendedToHire = 0 _
+        Or colDestRejected = 0 _
+        Or colDestPendingClientInterview = 0 Then
+
+        MsgBox "One or more required CV Tracker or Critical Position headers were not found.", _
+               vbExclamation
+
+        GoTo CleanExit
+
+    End If
+
+    lastSourceRow = wsSource.Cells( _
+        wsSource.Rows.Count, _
+        colSourcePositionLevel).End(xlUp).Row
+
+    lastDestRow = wsCritical.Cells( _
+        wsCritical.Rows.Count, _
+        colDestPosition).End(xlUp).Row
+
+    lastUnderprocessRow = wsUnderprocess.Cells( _
+        wsUnderprocess.Rows.Count, _
+        colUnderDiscipline).End(xlUp).Row
+
+    lastNewlyJoinedRow = wsNewlyJoined.Cells( _
+        wsNewlyJoined.Rows.Count, _
+        colJoinedDiscipline).End(xlUp).Row
+
+    lastClosedApplicantRow = wsClosedApplicant.Cells( _
+        wsClosedApplicant.Rows.Count, _
+        colClosedDiscipline).End(xlUp).Row
+
+    For i = DATA_START_ROW To lastDestRow
+
+        destPosition = Trim$(CStr( _
+            wsCritical.Cells(i, colDestPosition).Value))
+
+        destDepartment = Trim$(CStr( _
+            wsCritical.Cells(i, colDestDepartment).Value))
+
+        cvDevelopCount = 0
+        cvSuitableCount = 0
+        cvShortlistedCount = 0
+        cvPendingCount = 0
+        pendingInterviewCount = 0
+        startHiringCount = 0
+        forClientInterviewCount = 0
+        cvRejectedCount = 0
+        recommendedToHireCount = 0
+        rejectedCount = 0
+        pendingClientInterviewCount = 0
+        underHiringCount = 0
+        arrivedJoinedCount = 0
+        droppedBackoutCount = 0
+
+        If destPosition <> "" And destDepartment <> "" Then
+
+            For r = DATA_START_ROW To lastSourceRow
+
+                sourceDate = wsSource.Cells(r, 2).Value
+
+                sourcePositionLevel = Trim$(CStr( _
+                    wsSource.Cells(r, colSourcePositionLevel).Value))
+
+                sourceDepartment = Trim$(CStr( _
+                    wsSource.Cells(r, colSourceDepartment).Value))
+
+                sourcePriority = Trim$(CStr( _
+                    wsSource.Cells(r, colSourcePriority).Value))
+
+                sourceCVReviewResult = Trim$(CStr( _
+                    wsSource.Cells(r, colSourceCVReviewResult).Value))
+
+                sourceDepartmentEvaluation = Trim$(CStr( _
+                    wsSource.Cells(r, colSourceDepartmentEvaluation).Value))
+
+                sourceInterviewStatusDept = Trim$(CStr( _
+                    wsSource.Cells(r, colSourceInterviewStatusDept).Value))
+
+                sourceInterviewStatusClient = Trim$(CStr( _
+                    wsSource.Cells(r, colSourceInterviewStatusClient).Value))
+
+                If IsDate(sourceDate) _
+                    And CDate(sourceDate) >= DateSerial(2026, 6, 1) _
+                    And CDate(sourceDate) < Date + 1 _
+                    And StrComp(sourcePositionLevel, destPosition, vbTextCompare) = 0 _
+                    And StrComp(sourceDepartment, destDepartment, vbTextCompare) = 0 _
+                    And StrComp(sourcePriority, "Top", vbTextCompare) = 0 Then
+
+                    cvDevelopCount = cvDevelopCount + 1
+
+                    If StrComp(sourceCVReviewResult, _
+                               "CV is Suitable", vbTextCompare) = 0 Then
+
+                        cvSuitableCount = cvSuitableCount + 1
+
+                        If StrComp(sourceDepartmentEvaluation, _
+                            "Department Evaluation - Accepted", _
+                            vbTextCompare) = 0 Then
+
+                            cvShortlistedCount = cvShortlistedCount + 1
+
+                        End If
+
+                        If StrComp(sourceDepartmentEvaluation, _
+                            "Department Evaluation - Pending", _
+                            vbTextCompare) = 0 Then
+
+                            cvPendingCount = cvPendingCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusDept, _
+                            "Pending for Interview", _
+                            vbTextCompare) = 0 Then
+
+                            pendingInterviewCount = pendingInterviewCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusDept, _
+                            "Accepted for Mobilization", _
+                            vbTextCompare) = 0 Then
+
+                            startHiringCount = startHiringCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusDept, _
+                            "Accepted for Client Interview", _
+                            vbTextCompare) = 0 Then
+
+                            forClientInterviewCount = _
+                                forClientInterviewCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusDept, _
+                            "Rejected", vbTextCompare) = 0 Then
+
+                            cvRejectedCount = cvRejectedCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusClient, _
+                            "Recommended to Hire", _
+                            vbTextCompare) = 0 Then
+
+                            recommendedToHireCount = _
+                                recommendedToHireCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusClient, _
+                            "Rejected", vbTextCompare) = 0 Then
+
+                            rejectedCount = rejectedCount + 1
+
+                        End If
+
+                        If StrComp(sourceInterviewStatusClient, _
+                            "Pending for Interview", _
+                            vbTextCompare) = 0 Then
+
+                            pendingClientInterviewCount = _
+                                pendingClientInterviewCount + 1
+
+                        End If
+
+                    End If
+
+                End If
+
+            Next r
+
+            For r = 14 To lastUnderprocessRow
+
+                underDiscipline = Trim$(CStr( _
+                    wsUnderprocess.Cells(r, colUnderDiscipline).Value))
+
+                underDepartment = Trim$(CStr( _
+                    wsUnderprocess.Cells(r, colUnderDepartment).Value))
+
+                If StrComp(underDiscipline, destPosition, vbTextCompare) = 0 _
+                    And StrComp(underDepartment, destDepartment, vbTextCompare) = 0 Then
+
+                    underHiringCount = underHiringCount + 1
+
+                End If
+
+            Next r
+
+            For r = 14 To lastNewlyJoinedRow
+
+                joinedDiscipline = Trim$(CStr( _
+                    wsNewlyJoined.Cells(r, colJoinedDiscipline).Value))
+
+                joinedDepartment = Trim$(CStr( _
+                    wsNewlyJoined.Cells(r, colJoinedDepartment).Value))
+
+                If StrComp(joinedDiscipline, destPosition, vbTextCompare) = 0 _
+                    And StrComp(joinedDepartment, destDepartment, vbTextCompare) = 0 Then
+
+                    arrivedJoinedCount = arrivedJoinedCount + 1
+
+                End If
+
+            Next r
+
+            For r = 14 To lastClosedApplicantRow
+
+                closedDiscipline = Trim$(CStr( _
+                    wsClosedApplicant.Cells(r, colClosedDiscipline).Value))
+
+                closedDepartment = Trim$(CStr( _
+                    wsClosedApplicant.Cells(r, colClosedDepartment).Value))
+
+                If StrComp(closedDiscipline, destPosition, vbTextCompare) = 0 _
+                    And StrComp(closedDepartment, destDepartment, vbTextCompare) = 0 Then
+
+                    droppedBackoutCount = droppedBackoutCount + 1
+
+                End If
+
+            Next r
+
+        End If
+
+        wsCritical.Cells(i, colDestCVDevelop).Value = cvDevelopCount
+        wsCritical.Cells(i, colDestCVSuitable).Value = cvSuitableCount
+        wsCritical.Cells(i, colDestCVShortlisted).Value = cvShortlistedCount
+        wsCritical.Cells(i, colDestCVPending).Value = cvPendingCount
+        wsCritical.Cells(i, colDestPendingInterview).Value = pendingInterviewCount
+        wsCritical.Cells(i, colDestStartHiring).Value = startHiringCount
+        wsCritical.Cells(i, colDestForClientInterview).Value = forClientInterviewCount
+        wsCritical.Cells(i, colDestCVRejected).Value = cvRejectedCount
+        wsCritical.Cells(i, colDestRecommendedToHire).Value = recommendedToHireCount
+        wsCritical.Cells(i, colDestRejected).Value = rejectedCount
+        wsCritical.Cells(i, colDestPendingClientInterview).Value = pendingClientInterviewCount
+        wsCritical.Cells(i, colDestUnderHiring).Value = underHiringCount
+        wsCritical.Cells(i, colDestArrivedJoined).Value = arrivedJoinedCount
+        wsCritical.Cells(i, colDestDroppedBackout).Value = droppedBackoutCount
+
+    Next i
+
+    excelAttachmentPath = CreateCriticalPositionExcel(wsCritical)
+
+    Set OutApp = CreateObject("Outlook.Application")
+    Set OutMail = OutApp.CreateItem(0)
+
+    With OutMail
+
+        .To = RECIPIENT
+
+        .Subject = "Top Urgent Position - ( Dated: " & _
+                   Format(Now, "dd-mmm-yyyy") & " )"
+
+        .BodyFormat = 2
+
+        If excelAttachmentPath <> "" Then
+            .Attachments.Add excelAttachmentPath
+        Else
+            MsgBox "The Excel attachment could not be created. " & _
+                   "The email will be displayed without the attachment.", _
+                   vbExclamation
+        End If
+
+    End With
+
+    PasteCriticalPositionIntoEmail OutMail, wsCritical
+
+    Set OutMail = Nothing
+    Set OutApp = Nothing
+SaveSetting _
+    "ApplusMobilizationReport", _
+    "Execution", _
+    "LastRunDate", _
+    Format$(Date, "yyyy-mm-dd")
+CleanExit:
+
+    On Error Resume Next
+
+    If Not wbSource Is Nothing Then
+        If Not wasAlreadyOpen Then
+            wbSource.Close SaveChanges:=False
+        End If
+    End If
+
+    Application.CutCopyMode = False
+    Application.ScreenUpdating = previousScreenUpdating
+    Application.EnableEvents = previousEnableEvents
+    Application.DisplayAlerts = previousDisplayAlerts
+
+    ScheduleNextRun
+
+    Exit Sub
+
+ErrHandler:
+
+    MsgBox "Error: " & Err.Description, vbExclamation
+    Resume CleanExit
+
+End Sub
+
+
+
+

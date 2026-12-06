@@ -742,7 +742,8 @@ export function exportCandidatesToExcel(
 
 export function exportCriticalPositionsToExcel(
   positions: CriticalPositionRecord[],
-  fileName = 'critical-positions'
+  fileName = 'critical-positions',
+  exactFileName = false
 ): void {
   const formatted = positions.map((p, i) => ({
     'Sr. No': p.srNo || i + 1,
@@ -771,7 +772,12 @@ export function exportCriticalPositionsToExcel(
   const ws = XLSX.utils.json_to_sheet(formatted);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Critical Position');
-  XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const outputName = exactFileName
+    ? fileName.endsWith('.xlsx')
+      ? fileName
+      : `${fileName}.xlsx`
+    : `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  XLSX.writeFile(wb, outputName);
 }
 
 export function exportGenericReportToExcel(
