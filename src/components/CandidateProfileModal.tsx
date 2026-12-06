@@ -1,8 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRightCircle,
+  Check,
   Clock,
+  Copy,
+  ExternalLink,
+  FolderOpen,
   Save,
   UserMinus,
   X,
@@ -27,6 +31,11 @@ import {
   type CandidateRecord,
   type MasterDataCategory,
 } from '../types/mobilization';
+import {
+  buildCandidateFolderPath,
+  buildCandidateFolderProtocolUrl,
+  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
+} from '../utils/candidateFolder';
 
 interface CandidateProfileModalProps {
   candidate: CandidateRecord | null; // null = Add new candidate
@@ -72,6 +81,43 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
   const [closureReason, setClosureReason] = useState('');
   const [closureFinalStatus, setClosureFinalStatus] = useState('Backed Out');
   const [closing, setClosing] = useState(false);
+  const [copiedFolderPath, setCopiedFolderPath] = useState(false);
+  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
+
+  const candidateFolderPath = useMemo(
+    () => buildCandidateFolderPath(form.department, form.name),
+    [form.department, form.name]
+  );
+
+  const candidateFolderProtocolUrl = useMemo(
+    () => buildCandidateFolderProtocolUrl(candidateFolderPath),
+    [candidateFolderPath]
+  );
+
+  async function handleCopyFolderPath() {
+    try {
+      await navigator.clipboard.writeText(candidateFolderPath);
+      setCopiedFolderPath(true);
+      setTimeout(() => setCopiedFolderPath(false), 2000);
+      notify('success', `Copied path: ${candidateFolderPath}`);
+    } catch {
+      notify('error', `Clipboard blocked. Path: ${candidateFolderPath}`);
+    }
+  }
+
+  async function handleCopySetupCommand() {
+    try {
+      await navigator.clipboard.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND);
+      setCopiedSetupCmd(true);
+      setTimeout(() => setCopiedSetupCmd(false), 2500);
+      notify(
+        'success',
+        'Copied 1-time Folder Opener setup! Paste once in Windows PowerShell (Win + X → Terminal / PowerShell).'
+      );
+    } catch {
+      notify('error', 'Clipboard access was blocked by the browser.');
+    }
+  }
 
   useEffect(() => {
     if (!candidate) return;
@@ -289,6 +335,46 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             </span>
           </div>
         )}
+
+        {/* Candidate HR Folder Location Strip */}
+        <div className="px-6 py-2.5 bg-[#EFF6FF]/70 border-b border-[#BFDBFE] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <FolderOpen className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+            <span className="font-semibold text-[#1E3A8A] shrink-0">Candidate Folder:</span>
+            <code
+              title={candidateFolderPath}
+              className="px-2 py-0.5 bg-white border border-[#BFDBFE] rounded font-mono text-[11px] text-[#0F172A] truncate max-w-[460px]"
+            >
+              {candidateFolderPath}
+            </code>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <a
+              href={candidateFolderProtocolUrl}
+              className="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded"
+              title={`Open directly in Windows File Explorer: ${candidateFolderPath}`}
+            >
+              <ExternalLink className="w-3 h-3" />
+              Open Folder
+            </a>
+            <button
+              type="button"
+              onClick={() => void handleCopyFolderPath()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded cursor-pointer"
+            >
+              {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+              {copiedFolderPath ? 'Copied' : 'Copy Path'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopySetupCommand()}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+              title="Run once in Windows PowerShell (no admin needed) so Open Folder launches Windows File Explorer in 1 click"
+            >
+              {copiedSetupCmd ? 'Setup Copied (Paste in PowerShell)' : 'First time? Enable 1-Click Open'}
+            </button>
+          </div>
+        </div>
 
         {/* Tabs */}
         <div className="px-6 py-2.5 bg-[#F8FAFC] border-b border-[#DCE2EC] flex items-center gap-1.5 overflow-x-auto">

@@ -203,9 +203,9 @@ export function AppShell({
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
           {!collapsed && (
-            <div className="min-w-0">
+            <div className="min-w-0 pr-2">
               <p className="font-display text-sm font-extrabold tracking-tight text-white truncate">
-                RMS Enterprise
+                Applus Velosi
               </p>
               <p className="text-[11px] text-slate-400 truncate">
                 Recruitment & Mobilization
@@ -270,7 +270,9 @@ export function AppShell({
           />
           <aside className="relative z-10 w-64 bg-[#0B1629] text-white flex flex-col h-full">
             <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
-              <span className="font-display text-sm font-extrabold">RMS Enterprise</span>
+              <span className="font-display text-sm font-extrabold truncate pr-2">
+                Applus Velosi
+              </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -322,13 +324,13 @@ export function AppShell({
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-[#64748B] whitespace-nowrap">
-                Mobilization Suite
+              <span className="hidden sm:inline font-display font-bold text-[#0F172A] truncate">
+                Recruitment & Mobilization Management System
               </span>
-              <span className="hidden sm:inline text-[#CBD5E1]" aria-hidden="true">
+              <span className="hidden sm:inline text-[#CBD5E1] shrink-0" aria-hidden="true">
                 /
               </span>
-              <h1 className="font-display font-bold text-[#0F172A] truncate">
+              <h1 className="font-display font-semibold text-[#475569] sm:text-[#64748B] truncate shrink-0">
                 {activeNavTitle}
               </h1>
             </div>

@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   Calendar,
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   Copy,
   Download,
   Eye,
+  FolderOpen,
+  Loader2,
+  LogOut,
   Mail,
   Pencil,
   Plus,
@@ -15,6 +20,7 @@ import {
   Save,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
   Users,
   X,
@@ -24,13 +30,18 @@ import { formatFriendlyFirestoreError } from '../firebase';
 import {
   buildUrgentPositionEmailDraft,
   computeCriticalPositionMetrics,
+  computeLiveBalanceAndStatus,
   DEFAULT_CRITICAL_START_DATE,
+  downloadClassicOutlookDraftEml,
   formatDDMMMYYYY,
   getNextScheduledRunLabel,
   hasCounterDrift,
   URGENT_EMAIL_RECIPIENTS,
 } from '../services/criticalPositionEngine';
-import { exportCriticalPositionsToExcel } from '../services/excelService';
+import {
+  buildCriticalPositionsWorkbookBase64,
+  exportCriticalPositionsToExcel,
+} from '../services/excelService';
 import {
   calculatePositionBalance,
   deleteCriticalPosition,
@@ -38,6 +49,13 @@ import {
   saveCriticalPosition,
   syncCriticalPositionsMetricsToFirestore,
 } from '../services/firestoreService';
+import {
+  createMicrosoftOutlookMessage,
+  disconnectMicrosoftSession,
+  fetchMicrosoftAuthUrl,
+  fetchMicrosoftStatus,
+  type MicrosoftStatusResponse,
+} from '../services/microsoftGraphClient';
 import type { CriticalPositionRecord } from '../types/mobilization';
 
 interface CriticalPositionModuleProps {
@@ -121,8 +139,33 @@ export function CriticalPositionModule({
   );
   const [outlookLaunchNote, setOutlookLaunchNote] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedCallbackUrl, setCopiedCallbackUrl] = useState(false);
+  const [cleanupFolderPath, setCleanupFolderPath] = useState(
+    '\\\\KSA-VFS-01\\Recruitment OOK\\Download'
+  );
+  const [cleanupScope, setCleanupScope] = useState<'all_eml' | 'urgent_only' | 'all_files'>(
+    'all_eml'
+  );
+  const [alsoCleanDownloads, setAlsoCleanDownloads] = useState(false);
+  const [copiedCleanupType, setCopiedCleanupType] = useState<'sunday' | 'now' | null>(null);
+  const [browserCleanupNote, setBrowserCleanupNote] = useState<string | null>(null);
+  const [pendingBrowserCleanup, setPendingBrowserCleanup] = useState<{
+    folderName: string;
+    fileNames: string[];
+    dirHandle: {
+      removeEntry: (name: string) => Promise<void>;
+    };
+  } | null>(null);
+  const [cleaningBrowserFolder, setCleaningBrowserFolder] = useState(false);
   const directMailtoRef = useRef<HTMLAnchorElement | null>(null);
   const emailTableRef = useRef<HTMLTableElement | null>(null);
+
+  // Microsoft 365 Outlook (Zero-Download Graph API) state — kept strictly in memory
+  const [msSessionToken, setMsSessionToken] = useState<string | null>(null);
+  const [msStatus, setMsStatus] = useState<MicrosoftStatusResponse | null>(null);
+  const [msLoadingStatus, setMsLoadingStatus] = useState(false);
+  const [msBusyMode, setMsBusyMode] = useState<'connect' | 'draft' | 'send' | null>(null);
+  const [msError, setMsError] = useState<string | null>(null);
 
   const [form, setForm] = useState(EMPTY_POSITION);
   const [saving, setSaving] = useState(false);
@@ -138,6 +181,79 @@ export function CriticalPositionModule({
       onClearInitialSelection?.();
     }
   }, [initialSelectedId, criticalPositions, onClearInitialSelection]);
+
+  // Check Microsoft 365 Outlook server status whenever the email modal opens
+  useEffect(() => {
+    if (!emailModalOpen) return;
+    let active = true;
+    setMsLoadingStatus(true);
+    fetchMicrosoftStatus(msSessionToken)
+      .then((status) => {
+        if (!active) return;
+        setMsStatus(status);
+        if (!status.connected && msSessionToken) {
+          setMsSessionToken(null);
+        }
+      })
+      .catch(() => {
+        // Keep previous status if network check fails temporarily
+      })
+      .finally(() => {
+        if (active) setMsLoadingStatus(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [emailModalOpen, msSessionToken]);
+
+  // Listen for Microsoft 365 OAuth popup callback messages
+  useEffect(() => {
+    function handleOAuthMessage(event: MessageEvent) {
+      const origin = event.origin || '';
+      const isTrustedOrigin =
+        origin === window.location.origin ||
+        origin.endsWith('.run.app') ||
+        origin.includes('localhost');
+      if (!isTrustedOrigin) return;
+
+      const data = event.data as
+        | {
+            type?: string;
+            sessionToken?: string;
+            user?: { displayName: string; email: string };
+            error?: string;
+          }
+        | undefined;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.type === 'MICROSOFT_OAUTH_SUCCESS' && typeof data.sessionToken === 'string') {
+        setMsSessionToken(data.sessionToken);
+        setMsBusyMode(null);
+        setMsError(null);
+        const connectedUser = data.user || { displayName: 'Outlook User', email: '' };
+        setMsStatus((prev) => ({
+          configured: true,
+          tenantId: prev?.tenantId || 'common',
+          callbackUrl: prev?.callbackUrl || '',
+          connected: true,
+          user: connectedUser,
+        }));
+        const mailboxLabel = connectedUser.email || connectedUser.displayName;
+        setOutlookLaunchNote(
+          `Connected to Microsoft 365 Outlook (${mailboxLabel}). Click "Save to Outlook Drafts (Zero Download)" or "Send Now via Outlook" below — zero files will be downloaded.`
+        );
+        notify('success', `Connected Microsoft 365 Outlook (${mailboxLabel}).`);
+      } else if (data.type === 'MICROSOFT_OAUTH_ERROR') {
+        setMsBusyMode(null);
+        const msg = data.error || 'Microsoft 365 sign-in was cancelled or failed.';
+        setMsError(msg);
+        notify('error', msg);
+      }
+    }
+
+    window.addEventListener('message', handleOAuthMessage);
+    return () => window.removeEventListener('message', handleOAuthMessage);
+  }, [notify]);
 
   const detailTarget = useMemo(
     () => (detailTargetId ? criticalPositions.find((p) => p.id === detailTargetId) ?? null : null),
@@ -199,9 +315,10 @@ export function CriticalPositionModule({
   function updateNumField(key: keyof typeof EMPTY_POSITION, value: number) {
     setForm((prev) => {
       const next = { ...prev, [key]: Math.max(0, Math.round(value || 0)) };
-      // Only auto-adjust balance on brand new positions so manual balances on existing rows are preserved
-      if (!editorTarget && (key === 'required' || key === 'arrivedJoined' || key === 'underHiring')) {
-        next.balance = calculatePositionBalance(next, settings.balanceFormula);
+      if (key === 'required' || key === 'arrivedJoined' || key === 'underHiring') {
+        const computed = computeLiveBalanceAndStatus(next);
+        next.balance = computed.balance;
+        next.status = computed.status;
       }
       return next;
     });
@@ -555,6 +672,7 @@ export function CriticalPositionModule({
 
   async function handleOpenDirectInClassicOutlook() {
     const copied = await copyRichTableToClipboard();
+    exportCriticalPositionsToExcel(emailRows, emailDraft.fileName, true);
 
     if (directMailtoRef.current) {
       directMailtoRef.current.href = classicOutlookMailtoHref;
@@ -567,14 +685,14 @@ export function CriticalPositionModule({
     }
 
     const note = copied
-      ? 'Classic Outlook opened directly with To, CC, Subject, greeting, and footer filled (no file downloaded). Press Ctrl + V in place of the marker line to drop the formatted 22-column table right in.'
-      : 'Classic Outlook opened directly with To, CC, Subject, greeting, and footer filled. Click "Copy HTML Table" and press Ctrl + V inside Outlook.';
+      ? `Classic Outlook opened with To, CC, Subject, greeting, and footer filled. The formatted 22-column table is copied (press Ctrl + V on the marker line), and "${emailDraft.fileName}" was saved so you can drag-and-drop attach it.`
+      : `Classic Outlook opened and "${emailDraft.fileName}" was saved to attach. Click "Copy HTML Table" and press Ctrl + V inside Outlook.`;
     setOutlookLaunchNote(note);
     notify(
       'success',
       copied
-        ? 'Opened Classic Outlook & copied 22-column table (press Ctrl + V).'
-        : 'Opened Classic Outlook compose window.'
+        ? `Table copied, ${emailDraft.fileName} downloaded, and Classic Outlook opened.`
+        : `Downloaded ${emailDraft.fileName} and opened Classic Outlook.`
     );
 
     if (profile) {
@@ -582,8 +700,309 @@ export function CriticalPositionModule({
         action: 'Classic Outlook Email Opened',
         module: 'Critical Position',
         recordRef: emailSubject,
-        updatedValue: `Opened Classic Outlook new email directly (${emailRows.length} positions) for ${emailRecipients}`,
+        updatedValue: `Copied table, exported ${emailDraft.fileName}, and opened Classic Outlook (${emailRows.length} positions)`,
       }).catch(() => {});
+    }
+  }
+
+  async function handleOpenFullClassicOutlookEmail() {
+    const copied = await copyRichTableToClipboard();
+    const attachmentBase64 = buildCriticalPositionsWorkbookBase64(emailRows);
+    const emlFileName = downloadClassicOutlookDraftEml({
+      to: emailRecipients,
+      cc: emailCc,
+      subject: emailSubject,
+      htmlBody: emailDraft.htmlBody,
+      plainTextBody: emailDraft.plainTextBody,
+      attachmentFileName: emailDraft.fileName,
+      attachmentBase64,
+      draftFileName: `Top Urgent Position - ${emailDraft.formattedDate}.eml`,
+    });
+
+    if (copied) {
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 3000);
+    }
+
+    setOutlookLaunchNote(
+      `Ready for Classic Outlook (${emlFileName}) with the formatted 22-column table ALREADY in the email body, "${emailDraft.fileName}" ALREADY attached, and the table copied to your clipboard. Enable "Always open files of this type" on the .eml file once in Chrome/Edge so future clicks open Classic Outlook automatically in 1 click.`
+    );
+    notify(
+      'success',
+      `Classic Outlook email ready (table in body + ${emailDraft.fileName} attached + copied).`
+    );
+
+    if (profile) {
+      void recordActivityLog(profile, {
+        action: 'Classic Outlook Full Email Generated',
+        module: 'Critical Position',
+        recordRef: emailSubject,
+        updatedValue: `Generated ${emlFileName} (${emailRows.length} positions + ${emailDraft.fileName}) for ${emailRecipients}`,
+      }).catch(() => {});
+    }
+  }
+
+  async function handleRefreshMicrosoftStatus() {
+    setMsLoadingStatus(true);
+    setMsError(null);
+    try {
+      const status = await fetchMicrosoftStatus(msSessionToken);
+      setMsStatus(status);
+      if (!status.connected && msSessionToken) {
+        setMsSessionToken(null);
+      }
+    } catch (err) {
+      setMsError(err instanceof Error ? err.message : 'Unable to check Microsoft 365 status.');
+    } finally {
+      setMsLoadingStatus(false);
+    }
+  }
+
+  async function handleConnectMicrosoft365() {
+    setMsError(null);
+    setMsBusyMode('connect');
+    try {
+      const { url } = await fetchMicrosoftAuthUrl();
+      const popup = window.open(
+        url,
+        'microsoft_oauth_popup',
+        'width=600,height=700,noopener=no,noreferrer=no'
+      );
+      if (!popup) {
+        setMsBusyMode(null);
+        setMsError(
+          'Popup was blocked by your browser. Please allow popups for this site and click Connect Microsoft 365 Outlook again.'
+        );
+        return;
+      }
+      const timer = window.setInterval(() => {
+        if (popup.closed) {
+          window.clearInterval(timer);
+          setMsBusyMode((current) => (current === 'connect' ? null : current));
+        }
+      }, 600);
+    } catch (err) {
+      setMsBusyMode(null);
+      const msg = err instanceof Error ? err.message : 'Unable to start Microsoft 365 sign-in.';
+      setMsError(msg);
+      notify('error', msg);
+    }
+  }
+
+  async function handleDisconnectMicrosoft365() {
+    await disconnectMicrosoftSession(msSessionToken);
+    setMsSessionToken(null);
+    setMsStatus((prev) => (prev ? { ...prev, connected: false, user: null } : prev));
+    setOutlookLaunchNote(null);
+    setMsError(null);
+    notify('success', 'Disconnected Microsoft 365 Outlook.');
+  }
+
+  async function handleCopyCallbackUrl() {
+    const uri = msStatus?.callbackUrl;
+    if (!uri) return;
+    try {
+      await navigator.clipboard.writeText(uri);
+      setCopiedCallbackUrl(true);
+      setTimeout(() => setCopiedCallbackUrl(false), 2000);
+      notify('success', 'Copied Redirect URI to clipboard.');
+    } catch {
+      notify('error', 'Clipboard access was blocked by the browser.');
+    }
+  }
+
+  const cleanupCommands = useMemo(() => {
+    const cleanPath = cleanupFolderPath.trim().replace(/[\r\n]/g, '');
+    const psEscapedPath = cleanPath.replace(/'/g, "''");
+    const folderItems: string[] = [];
+    if (psEscapedPath) folderItems.push(`'${psEscapedPath}'`);
+    if (alsoCleanDownloads) folderItems.push(`(Join-Path $env:USERPROFILE 'Downloads')`);
+    const folderExpr =
+      folderItems.length > 0
+        ? `@(${folderItems.join(',')})`
+        : `@((Join-Path $env:USERPROFILE 'Downloads'))`;
+
+    const filterClause =
+      cleanupScope === 'all_files'
+        ? ''
+        : cleanupScope === 'all_eml'
+          ? `|Where-Object{$_.Name -like '*.eml'}`
+          : `|Where-Object{$_.Name -like 'Top Urgent Position*.eml' -or $_.Name -like 'Critical Position - *.xlsx'}`;
+
+    const innerSundayScript = `$p=${folderExpr};foreach($d in $p){if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue${filterClause}|Remove-Item -Force -ErrorAction SilentlyContinue}}`;
+    const nestedEscapedScript = innerSundayScript.replace(/'/g, "''");
+
+    const sundaySchedulerCmd = `$script='${nestedEscapedScript}';$enc=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script));Register-ScheduledTask -TaskName 'CleanUrgentPositionDrafts' -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $enc") -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 8:00AM) -Force;Write-Host 'Scheduled weekly Sunday 8:00 AM cleanup for all .eml files.' -ForegroundColor Green`;
+
+    const cleanNowCmd = `$p=${folderExpr};$files=foreach($d in $p){if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue${filterClause}}};$files|Remove-Item -Force -ErrorAction SilentlyContinue;Write-Host "Deleted $($files.Count) file(s)." -ForegroundColor Green`;
+
+    return { sundaySchedulerCmd, cleanNowCmd };
+  }, [cleanupFolderPath, cleanupScope, alsoCleanDownloads]);
+
+  async function handleCopyCleanupCommand(kind: 'sunday' | 'now') {
+    const cmd =
+      kind === 'sunday' ? cleanupCommands.sundaySchedulerCmd : cleanupCommands.cleanNowCmd;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCleanupType(kind);
+      setTimeout(() => setCopiedCleanupType(null), 2500);
+      notify(
+        'success',
+        kind === 'sunday'
+          ? 'Copied Sunday 8:00 AM auto-cleanup command. Paste once in Windows PowerShell.'
+          : 'Copied Clean Now command. Paste in Windows PowerShell to delete files from your Download folder.'
+      );
+    } catch {
+      notify('error', 'Clipboard access was blocked by the browser.');
+    }
+  }
+
+  async function handleSelectMirFolderInBrowser() {
+    setBrowserCleanupNote(null);
+    setPendingBrowserCleanup(null);
+    const picker = (
+      window as unknown as {
+        showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<{
+          name: string;
+          values: () => AsyncIterable<{ kind: string; name: string }>;
+          removeEntry: (name: string) => Promise<void>;
+        }>;
+      }
+    ).showDirectoryPicker;
+
+    if (typeof picker !== 'function') {
+      setBrowserCleanupNote(
+        'Direct folder picking requires Chrome or Edge. Use the PowerShell buttons below instead.'
+      );
+      return;
+    }
+
+    try {
+      const dirHandle = await picker({ mode: 'readwrite' });
+      const matched: string[] = [];
+      for await (const entry of dirHandle.values()) {
+        if (entry.kind !== 'file') continue;
+        const lower = entry.name.toLowerCase();
+        if (cleanupScope === 'all_files') {
+          matched.push(entry.name);
+        } else if (cleanupScope === 'all_eml') {
+          if (lower.endsWith('.eml')) {
+            matched.push(entry.name);
+          }
+        } else if (
+          (lower.startsWith('top urgent position') && lower.endsWith('.eml')) ||
+          (lower.startsWith('critical position - ') && lower.endsWith('.xlsx'))
+        ) {
+          matched.push(entry.name);
+        }
+      }
+
+      if (matched.length === 0) {
+        setBrowserCleanupNote(
+          cleanupScope === 'all_files'
+            ? `No files found inside "${dirHandle.name}". Folder is already clean!`
+            : cleanupScope === 'all_eml'
+              ? `No .eml files found inside "${dirHandle.name}". Folder is already clean!`
+              : `No Urgent Position .eml or .xlsx files found inside "${dirHandle.name}".`
+        );
+        return;
+      }
+
+      setPendingBrowserCleanup({
+        folderName: dirHandle.name,
+        fileNames: matched,
+        dirHandle,
+      });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'AbortError') return;
+      setBrowserCleanupNote(
+        'Direct folder selection is blocked inside an embedded preview frame. Open this app in its own browser tab to delete files directly in Chrome/Edge, OR use the 1-line Sunday PowerShell command below (works anywhere, no admin needed).'
+      );
+    }
+  }
+
+  async function handleConfirmBrowserFolderDelete() {
+    if (!pendingBrowserCleanup) return;
+    setCleaningBrowserFolder(true);
+    let deleted = 0;
+    try {
+      for (const fileName of pendingBrowserCleanup.fileNames) {
+        try {
+          await pendingBrowserCleanup.dirHandle.removeEntry(fileName);
+          deleted += 1;
+        } catch {
+          // Skip files locked by Classic Outlook or OneDrive
+        }
+      }
+      setBrowserCleanupNote(
+        `Deleted ${deleted} of ${pendingBrowserCleanup.fileNames.length} file(s) from "${pendingBrowserCleanup.folderName}".`
+      );
+      notify('success', `Deleted ${deleted} file(s) from ${pendingBrowserCleanup.folderName}.`);
+      setPendingBrowserCleanup(null);
+    } finally {
+      setCleaningBrowserFolder(false);
+    }
+  }
+
+  async function handleMicrosoftOutlookDispatch(sendImmediately: boolean) {
+    if (!msSessionToken || emailRows.length === 0) return;
+    setMsError(null);
+    setOutlookLaunchNote(null);
+    setMsBusyMode(sendImmediately ? 'send' : 'draft');
+
+    try {
+      const attachmentBase64 = buildCriticalPositionsWorkbookBase64(emailRows);
+      const res = await createMicrosoftOutlookMessage(msSessionToken, {
+        to: emailRecipients,
+        cc: emailCc,
+        subject: emailSubject,
+        htmlBody: emailDraft.htmlBody,
+        attachmentFileName: emailDraft.fileName,
+        attachmentBase64,
+        sendImmediately,
+      });
+
+      if (res.mode === 'sent') {
+        setOutlookLaunchNote(
+          `Sent directly via Microsoft 365 Outlook (${res.senderEmail}) with the full 22-column HTML table and "${emailDraft.fileName}" attached — ZERO files downloaded! Check your Sent Items in Classic Outlook.`
+        );
+        notify(
+          'success',
+          `Urgent Position email sent via Outlook (${emailRows.length} positions + Excel attached, zero downloads).`
+        );
+      } else {
+        setOutlookLaunchNote(
+          `Saved directly to your Classic Outlook Drafts folder (${res.senderEmail}) with the full 22-column HTML table and "${emailDraft.fileName}" ALREADY attached — ZERO files downloaded! Open your Drafts folder in Classic Outlook to review and click Send.`
+        );
+        notify(
+          'success',
+          `Draft saved directly to Classic Outlook Drafts (${emailRows.length} positions + Excel attached, zero downloads).`
+        );
+      }
+
+      if (profile) {
+        void recordActivityLog(profile, {
+          action:
+            res.mode === 'sent'
+              ? 'Urgent Position Sent via Outlook (Graph)'
+              : 'Urgent Position Draft Saved to Outlook (Graph)',
+          module: 'Critical Position',
+          recordRef: emailSubject,
+          updatedValue: `${res.mode === 'sent' ? 'Sent' : 'Saved Draft'} via ${res.senderEmail} (${emailRows.length} positions + ${emailDraft.fileName}) to ${emailRecipients}`,
+        }).catch(() => {});
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to create message in Microsoft 365 Outlook.';
+      setMsError(msg);
+      notify('error', msg);
+      if (msg.toLowerCase().includes('expired') || msg.toLowerCase().includes('connect your')) {
+        setMsSessionToken(null);
+        setMsStatus((prev) => (prev ? { ...prev, connected: false, user: null } : prev));
+      }
+    } finally {
+      setMsBusyMode(null);
     }
   }
 
@@ -1137,14 +1556,18 @@ export function CriticalPositionModule({
                   <button
                     type="button"
                     onClick={() =>
-                      setForm((prev) => ({
-                        ...prev,
-                        balance: calculatePositionBalance(prev, settings.balanceFormula),
-                      }))
+                      setForm((prev) => {
+                        const computed = computeLiveBalanceAndStatus(prev);
+                        return {
+                          ...prev,
+                          balance: computed.balance,
+                          status: computed.status,
+                        };
+                      })
                     }
                     className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
                   >
-                    Recalculate Balance ({settings.balanceFormula === 'required_minus_joined_and_under_hiring' ? 'Required - Joined - Under Hiring' : 'Required - Joined'})
+                    Recalculate Balance (Required - Under Hiring - Arrived/Joined)
                   </button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1162,14 +1585,24 @@ export function CriticalPositionModule({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                      Balance
+                      Balance (Auto: Required - Under Hiring - Arrived/Joined)
                     </label>
                     <input
                       type="number"
                       value={form.balance}
-                      onChange={(e) =>
-                        setForm((p) => ({ ...p, balance: Math.round(Number(e.target.value) || 0) }))
-                      }
+                      onChange={(e) => {
+                        const bal = Math.round(Number(e.target.value) || 0);
+                        setForm((p) => ({
+                          ...p,
+                          balance: bal,
+                          status:
+                            bal <= 0 && p.status.trim().toLowerCase() !== 'cancelled'
+                              ? 'Closed'
+                              : bal > 0 && p.status.trim().toLowerCase() === 'closed'
+                                ? 'Open'
+                                : p.status,
+                        }));
+                      }}
                       className={`w-full px-2.5 py-1.5 text-xs font-mono font-bold border rounded-lg tabular-nums ${
                         form.balance < 0
                           ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
@@ -1563,38 +1996,229 @@ export function CriticalPositionModule({
                 </div>
               )}
 
-              <details className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg text-xs text-[#78350F]">
-                <summary className="px-3.5 py-2.5 font-semibold cursor-pointer flex items-center justify-between gap-2">
-                  <span>Opening New Outlook instead of Classic Outlook? (One-time Windows fix)</span>
-                  <span className="text-[11px] font-medium text-[#B45309]">Click for steps</span>
+              {msError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 p-3.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg text-xs text-[#991B1B]"
+                >
+                  <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                  <p className="font-medium leading-relaxed">{msError}</p>
+                </div>
+              )}
+
+              {/* 1-Click Classic Outlook + Download Folder Cleanup (Every Sunday & Instant Clean) */}
+              <details
+                open
+                className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 text-xs text-[#1E3A8A]"
+              >
+                <summary className="px-4 py-2.5 font-semibold cursor-pointer flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2">
+                    <Trash2 className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    1-Click Classic Outlook & Download Folder Auto-Cleanup (Every Sunday)
+                  </span>
+                  <span className="text-[11px] font-medium text-[#1D4ED8]">
+                    No IT / Admin Permission Needed
+                  </span>
                 </summary>
-                <div className="px-3.5 pb-3 pt-1 border-t border-[#FDE68A] space-y-2 text-[11px] leading-relaxed">
-                  <p>
-                    Windows decides whether <code className="font-mono font-semibold">mailto:</code>{' '}
-                    opens <strong>Outlook (new)</strong> or <strong>Outlook (classic)</strong>. Set
-                    Classic Outlook as default once:
+                <div className="px-4 pb-4 pt-2.5 border-t border-[#BFDBFE] bg-white rounded-b-xl space-y-3 text-[#334155]">
+                  <p className="text-[11px] leading-relaxed">
+                    <strong>1-Click Auto-Open Tip:</strong> Click{' '}
+                    <strong>Open in Classic Outlook (Table + Excel Attached)</strong> once, click
+                    the <strong>…</strong> menu next to the{' '}
+                    <code className="font-mono font-semibold">.eml</code> file in Chrome/Edge&apos;s
+                    downloads bar, and enable <strong>Always open files of this type</strong>.
                   </p>
-                  <ol className="list-decimal pl-4 space-y-1">
-                    <li>
-                      Click{' '}
-                      <a
-                        href="ms-settings:defaultapps"
-                        className="font-semibold text-[#1D4ED8] underline"
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                        Folder to Clean
+                      </label>
+                      <input
+                        type="text"
+                        value={cleanupFolderPath}
+                        onChange={(e) => setCleanupFolderPath(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                        Files to Delete (Subfolders Kept Safe)
+                      </label>
+                      <select
+                        value={cleanupScope}
+                        onChange={(e) => {
+                          setCleanupScope(
+                            e.target.value as 'all_eml' | 'urgent_only' | 'all_files'
+                          );
+                          setPendingBrowserCleanup(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
                       >
-                        Open Windows Default Apps
-                      </a>{' '}
-                      (or press <strong>Win + I → Apps → Default apps</strong>).
-                    </li>
-                    <li>
-                      Search <strong>Outlook</strong> and click <strong>Outlook (classic)</strong>.
-                    </li>
-                    <li>
-                      Click <strong>MAILTO</strong> (and <strong>.eml</strong>), select{' '}
-                      <strong>Outlook (classic)</strong>, and click <strong>Set default</strong>.
-                    </li>
-                  </ol>
+                        <option value="all_eml">All .eml files (*.eml)</option>
+                        <option value="urgent_only">Only Urgent Position .eml & .xlsx</option>
+                        <option value="all_files">All files inside Download folder</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCleanupCommand('sunday')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                    >
+                      {copiedCleanupType === 'sunday' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedCleanupType === 'sunday'
+                        ? 'Copied! Paste in PowerShell'
+                        : 'Copy Sunday 8:00 AM Auto-Clean Command'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCleanupCommand('now')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                    >
+                      {copiedCleanupType === 'now' ? (
+                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5 text-[#475569]" />
+                      )}
+                      {copiedCleanupType === 'now'
+                        ? 'Copied Clean-Now Command'
+                        : 'Copy Clean-Now Command'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectMirFolderInBrowser()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      Clean Download Folder Directly in Chrome/Edge
+                    </button>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#475569] ml-auto cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={alsoCleanDownloads}
+                        onChange={(e) => setAlsoCleanDownloads(e.target.checked)}
+                        className="rounded border-[#CBD5E1]"
+                      />
+                      Also include Windows Downloads
+                    </label>
+                  </div>
+
+                  {pendingBrowserCleanup && (
+                    <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#78350F]">
+                      <div>
+                        <p className="font-semibold">
+                          Ready to delete {pendingBrowserCleanup.fileNames.length} file(s) from
+                          &quot;{pendingBrowserCleanup.folderName}&quot;
+                        </p>
+                        <p className="text-[#92400E] mt-0.5 truncate max-w-xl">
+                          {pendingBrowserCleanup.fileNames.slice(0, 5).join(', ')}
+                          {pendingBrowserCleanup.fileNames.length > 5
+                            ? ` + ${pendingBrowserCleanup.fileNames.length - 5} more`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPendingBrowserCleanup(null)}
+                          className="px-2.5 py-1 text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] rounded cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cleaningBrowserFolder}
+                          onClick={() => void handleConfirmBrowserFolderDelete()}
+                          className="inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          {cleaningBrowserFolder
+                            ? 'Deleting...'
+                            : `Confirm Delete (${pendingBrowserCleanup.fileNames.length})`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {browserCleanupNote && (
+                    <p className="text-[11px] font-medium text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded px-3 py-2">
+                      {browserCleanupNote}
+                    </p>
+                  )}
+
+                  <p className="text-[11px] text-[#64748B]">
+                    To schedule automatic Sunday cleanup once: Press <strong>Win + X</strong> →{' '}
+                    <strong>Terminal / Windows PowerShell</strong> → right-click to paste → press{' '}
+                    <strong>Enter</strong>.
+                  </p>
                 </div>
               </details>
+
+              {/* Optional Microsoft 365 Direct Sync (shown prominently only if configured or connected) */}
+              {(msStatus?.configured || msStatus?.connected) && (
+                <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      className={`p-2 rounded-lg shrink-0 ${
+                        msStatus?.connected
+                          ? 'bg-[#DCFCE7] text-[#15803D]'
+                          : 'bg-[#DBEAFE] text-[#1D4ED8]'
+                      }`}
+                    >
+                      {msStatus?.connected ? (
+                        <ShieldCheck className="w-4 h-4" />
+                      ) : (
+                        <Cloud className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-[#0F172A]">
+                        {msStatus?.connected
+                          ? `Microsoft 365 Outlook Connected: ${msStatus.user?.displayName || 'Mailbox'} (${msStatus.user?.email || ''})`
+                          : 'Microsoft 365 Outlook Direct Sync Available'}
+                      </p>
+                      <p className="text-[11px] text-[#475569] mt-0.5">
+                        {msStatus?.connected
+                          ? 'Save directly to Classic Outlook Drafts or send immediately with zero file downloads.'
+                          : 'Sign in with Microsoft 365 to create Outlook drafts with zero file downloads.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {msStatus?.connected ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDisconnectMicrosoft365()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#475569] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Disconnect
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={msBusyMode !== null}
+                        onClick={() => void handleConnectMicrosoft365()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-white hover:bg-[#EFF6FF] border border-[#93C5FD] disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        {msBusyMode === 'connect' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Cloud className="w-3.5 h-3.5" />
+                        )}
+                        {msBusyMode === 'connect' ? 'Waiting...' : 'Connect Microsoft 365'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Recipients, CC, Subject & Scope */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -1654,8 +2278,8 @@ export function CriticalPositionModule({
                   <span className="font-semibold text-[#0F172A]">
                     Email Preview ({emailRows.length} positions)
                   </span>
-                  <span className="text-[11px] text-[#475569]">
-                    Table auto-copied on click — paste with Ctrl + V in Classic Outlook
+                  <span className="font-mono text-[11px] text-[#475569]">
+                    Attachment: {emailDraft.fileName} (auto-fitted columns)
                   </span>
                 </div>
                 <div className="p-4 space-y-3 text-xs text-[#0F172A]">
@@ -1754,7 +2378,7 @@ export function CriticalPositionModule({
             </div>
 
             <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2.5">
-              {/* Hidden mailto anchor used to launch Classic Outlook directly with zero file download */}
+              {/* Hidden mailto anchor for optional fallback */}
               <a
                 ref={directMailtoRef}
                 href={classicOutlookMailtoHref}
@@ -1781,16 +2405,63 @@ export function CriticalPositionModule({
                   {copiedEmail ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedEmail ? 'Table Copied' : 'Copy HTML Table'}
                 </button>
+                {!msStatus?.connected && (
+                  <button
+                    type="button"
+                    disabled={emailRows.length === 0}
+                    onClick={() => void handleOpenDirectInClassicOutlook()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F172A] bg-white hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    Copy Table + Excel & Open New Email
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                disabled={emailRows.length === 0}
-                onClick={() => void handleOpenDirectInClassicOutlook()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                Open New Email in Classic Outlook
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {msStatus?.connected ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={emailRows.length === 0 || msBusyMode !== null}
+                      onClick={() => void handleMicrosoftOutlookDispatch(false)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      {msBusyMode === 'draft' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      {msBusyMode === 'draft'
+                        ? 'Saving to Outlook Drafts...'
+                        : 'Save to Outlook Drafts (Zero Download)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={emailRows.length === 0 || msBusyMode !== null}
+                      onClick={() => void handleMicrosoftOutlookDispatch(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      {msBusyMode === 'send' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      {msBusyMode === 'send' ? 'Sending...' : 'Send Now via Outlook'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={emailRows.length === 0}
+                    onClick={() => void handleOpenFullClassicOutlookEmail()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Open in Classic Outlook (Table + Excel Attached)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

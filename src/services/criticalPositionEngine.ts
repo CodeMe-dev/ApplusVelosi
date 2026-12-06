@@ -395,8 +395,19 @@ export function applyLiveMetricsToPositions(
   return positions.map((pos) => {
     const key = makeKey(pos.position, pos.department);
     const computed = counterMap.get(key);
+    const underHiring = computed?.underHiring ?? 0;
+    const arrivedJoined = computed?.arrivedJoined ?? 0;
+    const { balance, status } = computeLiveBalanceAndStatus({
+      required: pos.required,
+      underHiring,
+      arrivedJoined,
+      status: pos.status,
+      allowNegativeBalance: pos.allowNegativeBalance,
+    });
     return {
       ...pos,
+      balance,
+      status,
       cvDevelop: computed?.cvDevelop ?? 0,
       cvSuitable: computed?.cvSuitable ?? 0,
       cvPending: computed?.cvPending ?? 0,
@@ -408,20 +419,52 @@ export function applyLiveMetricsToPositions(
       pendingForInterviewByClient: computed?.pendingForInterviewByClient ?? 0,
       rejected: computed?.rejected ?? 0,
       recommendedToHire: computed?.recommendedToHire ?? 0,
-      underHiring: computed?.underHiring ?? 0,
-      arrivedJoined: computed?.arrivedJoined ?? 0,
+      underHiring,
+      arrivedJoined,
       droppedBackout: computed?.droppedBackout ?? 0,
     };
   });
 }
 
 /**
- * Checks whether a live-computed position differs from its stored Firestore snapshot on any of the 14 funnel counters.
+ * Computes Balance = Required - Under Hiring - Arrived/Joined.
+ * If Balance <= 0, Status automatically transitions to "Closed" (unless Cancelled).
+ * If Balance > 0 and Status was "Closed" (or blank), Status reopens to "Open".
+ */
+export function computeLiveBalanceAndStatus(input: {
+  required: number;
+  underHiring: number;
+  arrivedJoined: number;
+  status: string;
+  allowNegativeBalance?: boolean;
+}): { balance: number; status: string } {
+  const rawBalance =
+    (input.required || 0) - (input.underHiring || 0) - (input.arrivedJoined || 0);
+  const balance = input.allowNegativeBalance ? rawBalance : Math.max(0, rawBalance);
+  const currentStatus = (input.status || '').trim();
+  const lower = currentStatus.toLowerCase();
+
+  if (lower === 'cancelled' || lower === 'canceled') {
+    return { balance, status: currentStatus };
+  }
+  if (balance <= 0) {
+    return { balance, status: 'Closed' };
+  }
+  if (!currentStatus || lower === 'closed') {
+    return { balance, status: 'Open' };
+  }
+  return { balance, status: currentStatus };
+}
+
+/**
+ * Checks whether a live-computed position differs from its stored Firestore snapshot on any funnel counter, balance, or status.
  */
 export function hasCounterDrift(
   stored: CriticalPositionRecord,
   live: CriticalPositionRecord
 ): boolean {
+  if ((stored.balance ?? 0) !== (live.balance ?? 0)) return true;
+  if ((stored.status || '').trim() !== (live.status || '').trim()) return true;
   for (const key of COMPUTED_COUNTER_KEYS) {
     if ((stored[key] ?? 0) !== (live[key] ?? 0)) return true;
   }

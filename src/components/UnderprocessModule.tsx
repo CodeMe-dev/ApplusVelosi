@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
+  Check,
   Columns,
+  Copy,
   Download,
+  FolderOpen,
   Plus,
   Search,
 } from 'lucide-react';
@@ -15,6 +18,11 @@ import {
   getCandidateOverdueAlerts,
   type CandidateRecord,
 } from '../types/mobilization';
+import {
+  buildCandidateFolderPath,
+  buildCandidateFolderProtocolUrl,
+  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
+} from '../utils/candidateFolder';
 import { CandidateProfileModal } from './CandidateProfileModal';
 
 interface UnderprocessModuleProps {
@@ -40,6 +48,7 @@ type ColumnKey =
   | 'tentativeTravelDate'
   | 'currentStage'
   | 'finalStatus'
+  | 'candidateFolder'
   | 'alerts';
 
 const ALL_COLUMNS: Array<{ key: ColumnKey; label: string; defaultVisible: boolean }> = [
@@ -60,6 +69,7 @@ const ALL_COLUMNS: Array<{ key: ColumnKey; label: string; defaultVisible: boolea
   { key: 'tentativeTravelDate', label: 'Tentative Travel', defaultVisible: true },
   { key: 'currentStage', label: 'Stage', defaultVisible: true },
   { key: 'finalStatus', label: 'Final Status', defaultVisible: true },
+  { key: 'candidateFolder', label: 'Candidate Folder', defaultVisible: true },
   { key: 'alerts', label: 'Alerts', defaultVisible: true },
 ];
 
@@ -92,6 +102,22 @@ export function UnderprocessModule({
   const [modalCandidate, setModalCandidate] = useState<CandidateRecord | null | undefined>(
     undefined
   );
+  const [showFolderSetup, setShowFolderSetup] = useState(false);
+  const [copiedFolderSetup, setCopiedFolderSetup] = useState(false);
+
+  async function handleCopyFolderOpenerSetup() {
+    try {
+      await navigator.clipboard.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND);
+      setCopiedFolderSetup(true);
+      setTimeout(() => setCopiedFolderSetup(false), 2500);
+      notify(
+        'success',
+        'Copied 1-time Folder Opener command! Paste once in Windows PowerShell (Win + X → Terminal / PowerShell) — no admin needed.'
+      );
+    } catch {
+      notify('error', 'Clipboard access was blocked by the browser.');
+    }
+  }
 
   useEffect(() => {
     if (initialSelectedId) {
@@ -240,6 +266,14 @@ export function UnderprocessModule({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFolderSetup((s) => !s)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              1-Click Folder Setup
+            </button>
             <div className="relative">
               <button
                 type="button"
@@ -294,6 +328,36 @@ export function UnderprocessModule({
             )}
           </div>
         </div>
+
+        {showFolderSetup && (
+          <div className="p-3.5 bg-[#EFF6FF]/70 border border-[#BFDBFE] rounded-lg text-xs text-[#1E3A8A] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold">
+                Enable 1-Click Windows File Explorer Folder Open (One-Time Setup, No Admin Needed)
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleCopyFolderOpenerSetup()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+              >
+                {copiedFolderSetup ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedFolderSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup Command'}
+              </button>
+            </div>
+            <p className="text-[11px] text-[#334155] leading-relaxed">
+              Chrome and Edge block direct <code className="font-mono font-semibold">file://</code>{' '}
+              links from web apps. Paste this command once into <strong>Windows PowerShell</strong>{' '}
+              (<strong>Win + X</strong> → <strong>Terminal / PowerShell</strong> → right-click →{' '}
+              <strong>Enter</strong>). After that, clicking <strong>Open</strong> on any candidate
+              opens{' '}
+              <code className="font-mono font-semibold">
+                \\KSA-VFS-01\Recruitment OOK\16. HR File - New hire\4. Mobilization\&lt;Department&gt;\&lt;Candidate&gt;
+              </code>{' '}
+              straight in Windows File Explorer (tick <strong>Always allow</strong> when Chrome/Edge
+              prompts once).
+            </p>
+          </div>
+        )}
 
         {/* Search & Multi-Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
@@ -520,6 +584,9 @@ export function UnderprocessModule({
                 {visibleCols.has('finalStatus') && (
                   <th className="text-left font-semibold px-3 py-3 whitespace-nowrap">Final Status</th>
                 )}
+                {visibleCols.has('candidateFolder') && (
+                  <th className="text-left font-semibold px-3 py-3 whitespace-nowrap">Folder</th>
+                )}
                 {visibleCols.has('alerts') && (
                   <th className="text-left font-semibold px-3 py-3 whitespace-nowrap">Alerts</th>
                 )}
@@ -633,6 +700,23 @@ export function UnderprocessModule({
                       {visibleCols.has('finalStatus') && (
                         <td className="px-3 py-3 font-medium text-[#0F172A] whitespace-nowrap">
                           {c.finalStatus || 'Underprocess'}
+                        </td>
+                      )}
+                      {visibleCols.has('candidateFolder') && (
+                        <td
+                          className="px-3 py-3 whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <a
+                            href={buildCandidateFolderProtocolUrl(
+                              buildCandidateFolderPath(c.department, c.name)
+                            )}
+                            title={`Open in Windows File Explorer: ${buildCandidateFolderPath(c.department, c.name)}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded"
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            <span>Open</span>
+                          </a>
                         </td>
                       )}
                       {visibleCols.has('alerts') && (

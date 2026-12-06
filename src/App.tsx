@@ -83,7 +83,7 @@ function AuthenticatedWorkspace() {
         <div className="lg:w-[44%] bg-[#0B1629] text-white p-8 sm:p-12 flex flex-col justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#93C5FD]">
-              Enterprise Operations Suite
+              Applus Velosi
             </p>
             <h1 className="mt-4 font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
               Recruitment & Mobilization Management System

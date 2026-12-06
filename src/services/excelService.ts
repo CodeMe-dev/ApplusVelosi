@@ -603,7 +603,10 @@ export async function parseExcelWorkbook(
           warnings.push('Department empty — defaulted to General');
         }
         if (!explicitBalanceProvided) {
-          rec.balance = calculatePositionBalance(rec, context.settings.balanceFormula);
+          rec.balance = calculatePositionBalance(rec, 'required_minus_joined_and_under_hiring');
+        }
+        if (rec.balance <= 0 && rec.status.trim().toLowerCase() !== 'cancelled') {
+          rec.status = 'Closed';
         }
         if (rec.balance < 0) {
           warnings.push(`Negative balance (${rec.balance}) will be clamped to 0 unless authorized`);
@@ -766,6 +769,16 @@ function buildCriticalPositionsWorkbook(positions: CriticalPositionRecord[]): XL
     Status: p.status,
   }));
   const ws = XLSX.utils.json_to_sheet(formatted);
+  if (formatted.length > 0) {
+    const keys = Object.keys(formatted[0]);
+    ws['!cols'] = keys.map((key) => {
+      const maxLen = formatted.reduce((max, row) => {
+        const val = String((row as Record<string, unknown>)[key] ?? '');
+        return Math.max(max, val.length);
+      }, key.length);
+      return { wch: Math.min(Math.max(maxLen + 3, 10), 48) };
+    });
+  }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Critical Position');
   return wb;

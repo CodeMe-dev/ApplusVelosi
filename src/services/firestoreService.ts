@@ -900,6 +900,15 @@ export async function saveCriticalPosition(
     allowNegativeBalance: Boolean(input.allowNegativeBalance),
   };
 
+  const lowerStatus = payload.status.trim().toLowerCase();
+  if (lowerStatus !== 'cancelled' && lowerStatus !== 'canceled') {
+    if (payload.balance <= 0) {
+      payload.status = 'Closed';
+    } else if (lowerStatus === 'closed' || !lowerStatus) {
+      payload.status = 'Open';
+    }
+  }
+
   if (payload.balance < 0 && !payload.allowNegativeBalance) {
     throw new Error(
       'Remaining balance cannot be negative unless explicitly authorized by a Manager or Administrator.'
@@ -986,6 +995,8 @@ export async function syncCriticalPositionsMetricsToFirestore(
       const batch = writeBatch(db);
       for (const pos of slice) {
         batch.update(doc(db, 'critical_positions', pos.id), {
+          balance: clampNum(pos.balance, -10000, 100000),
+          status: clampStr(pos.status || 'Open', 60),
           cvDevelop: clampNum(pos.cvDevelop, 0, 100000),
           cvSuitable: clampNum(pos.cvSuitable, 0, 100000),
           cvPending: clampNum(pos.cvPending, 0, 100000),

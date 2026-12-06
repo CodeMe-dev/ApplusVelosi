@@ -132,6 +132,8 @@ export function CVTrackerModule({
   const [deptFilter, setDeptFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [hiringStatusFilter, setHiringStatusFilter] = useState('');
+  const [interviewStatusDeptFilter, setInterviewStatusDeptFilter] = useState('');
+  const [interviewStatusClientFilter, setInterviewStatusClientFilter] = useState('');
   const [offerStatusFilter, setOfferStatusFilter] = useState('');
   const [mobilizationFilter, setMobilizationFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -185,6 +187,8 @@ export function CVTrackerModule({
     deptFilter,
     priorityFilter,
     hiringStatusFilter,
+    interviewStatusDeptFilter,
+    interviewStatusClientFilter,
     offerStatusFilter,
     mobilizationFilter,
   ]);
@@ -220,6 +224,66 @@ export function CVTrackerModule({
       if (r.offerStatus) set.add(r.offerStatus);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [cvTracker]);
+
+  const interviewStatusDeptSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    let blankCount = 0;
+
+    for (const r of cvTracker) {
+      const val = (r.interviewStatusDept || '').trim();
+      if (!val) {
+        blankCount += 1;
+      } else {
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+    }
+
+    const standardOrder = [
+      'Pending for Interview',
+      'Accepted for Mobilization',
+      'Accepted for Client Interview',
+      'Rejected',
+    ];
+    for (const std of standardOrder) {
+      if (!counts.has(std)) counts.set(std, 0);
+    }
+
+    const options = Array.from(counts.entries())
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
+
+    return { options, blankCount };
+  }, [cvTracker]);
+
+  const interviewStatusClientSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    let blankCount = 0;
+
+    for (const r of cvTracker) {
+      const val = (r.interviewStatusClient || '').trim();
+      if (!val) {
+        blankCount += 1;
+      } else {
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+    }
+
+    const standardOrder = [
+      'Pending for Interview',
+      'Scheduled',
+      'Selected',
+      'Rejected',
+    ];
+    for (const std of standardOrder) {
+      if (!counts.has(std)) counts.set(std, 0);
+    }
+
+    const options = Array.from(counts.entries())
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
+
+    return { options, blankCount };
   }, [cvTracker]);
 
   // KPI metrics derived strictly from live cvTracker records
@@ -290,6 +354,22 @@ export function CVTrackerModule({
         if (deptFilter && r.departments !== deptFilter) return false;
         if (priorityFilter && r.priority !== priorityFilter) return false;
         if (hiringStatusFilter && r.statusOfHiringProcess !== hiringStatusFilter) return false;
+        if (interviewStatusDeptFilter) {
+          const val = (r.interviewStatusDept || '').trim();
+          if (interviewStatusDeptFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== interviewStatusDeptFilter.toLowerCase()) {
+            return false;
+          }
+        }
+        if (interviewStatusClientFilter) {
+          const val = (r.interviewStatusClient || '').trim();
+          if (interviewStatusClientFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== interviewStatusClientFilter.toLowerCase()) {
+            return false;
+          }
+        }
         if (offerStatusFilter && r.offerStatus !== offerStatusFilter) return false;
         if (mobilizationFilter) {
           if (mobilizationFilter === '__mobilized__') {
@@ -332,6 +412,8 @@ export function CVTrackerModule({
     deptFilter,
     priorityFilter,
     hiringStatusFilter,
+    interviewStatusDeptFilter,
+    interviewStatusClientFilter,
     offerStatusFilter,
     mobilizationFilter,
   ]);
@@ -353,6 +435,8 @@ export function CVTrackerModule({
       deptFilter ||
       priorityFilter ||
       hiringStatusFilter ||
+      interviewStatusDeptFilter ||
+      interviewStatusClientFilter ||
       offerStatusFilter ||
       mobilizationFilter
   );
@@ -362,6 +446,8 @@ export function CVTrackerModule({
     setDeptFilter('');
     setPriorityFilter('');
     setHiringStatusFilter('');
+    setInterviewStatusDeptFilter('');
+    setInterviewStatusClientFilter('');
     setOfferStatusFilter('');
     setMobilizationFilter('');
   }
@@ -808,7 +894,7 @@ export function CVTrackerModule({
 
       {/* Search & Filter Bar */}
       <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="relative sm:col-span-2">
             <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -849,6 +935,44 @@ export function CVTrackerModule({
           </select>
 
           <select
+            value={interviewStatusDeptFilter}
+            onChange={(e) => setInterviewStatusDeptFilter(e.target.value)}
+            aria-label="Filter by Interview Status (Dept)"
+            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+          >
+            <option value="">All Interview Status (Dept)</option>
+            {interviewStatusDeptSummary.options.map((opt) => (
+              <option key={opt.status} value={opt.status}>
+                {opt.status} ({opt.count})
+              </option>
+            ))}
+            {interviewStatusDeptSummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({interviewStatusDeptSummary.blankCount})
+              </option>
+            )}
+          </select>
+
+          <select
+            value={interviewStatusClientFilter}
+            onChange={(e) => setInterviewStatusClientFilter(e.target.value)}
+            aria-label="Filter by Interview Status (Client)"
+            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+          >
+            <option value="">All Interview Status (Client)</option>
+            {interviewStatusClientSummary.options.map((opt) => (
+              <option key={opt.status} value={opt.status}>
+                {opt.status} ({opt.count})
+              </option>
+            ))}
+            {interviewStatusClientSummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({interviewStatusClientSummary.blankCount})
+              </option>
+            )}
+          </select>
+
+          <select
             value={hiringStatusFilter}
             onChange={(e) => setHiringStatusFilter(e.target.value)}
             aria-label="Filter by Status of Hiring Process"
@@ -879,40 +1003,92 @@ export function CVTrackerModule({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#F1F5F9] text-xs text-[#64748B]">
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#334155]">
-              <Filter className="w-3.5 h-3.5 text-[#64748B]" />
-              Showing <strong className="font-mono tabular-nums">{filteredRows.length}</strong> of{' '}
-              <strong className="font-mono tabular-nums">{cvTracker.length}</strong> records
-            </span>
+        <div className="flex flex-col gap-2 pt-2 border-t border-[#F1F5F9] text-xs text-[#64748B]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#334155]">
+                <Filter className="w-3.5 h-3.5 text-[#64748B]" />
+                Showing <strong className="font-mono tabular-nums">{filteredRows.length}</strong> of{' '}
+                <strong className="font-mono tabular-nums">{cvTracker.length}</strong> records
+              </span>
 
-            {offerStatusOptions.length > 0 && (
-              <select
-                value={offerStatusFilter}
-                onChange={(e) => setOfferStatusFilter(e.target.value)}
-                aria-label="Filter by Offer Status"
-                className="px-2 py-1 text-[11px] bg-[#F8FAFC] border border-[#DCE2EC] rounded text-[#334155]"
+              {offerStatusOptions.length > 0 && (
+                <select
+                  value={offerStatusFilter}
+                  onChange={(e) => setOfferStatusFilter(e.target.value)}
+                  aria-label="Filter by Offer Status"
+                  className="px-2 py-1 text-[11px] bg-[#F8FAFC] border border-[#DCE2EC] rounded text-[#334155]"
+                >
+                  <option value="">Offer Status: All</option>
+                  {offerStatusOptions.map((o) => (
+                    <option key={o} value={o}>
+                      Offer: {o}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
               >
-                <option value="">Offer Status: All</option>
-                {offerStatusOptions.map((o) => (
-                  <option key={o} value={o}>
-                    Offer: {o}
-                  </option>
-                ))}
-              </select>
+                Reset Filters
+              </button>
             )}
           </div>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
-            >
-              Reset Filters
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#475569]">Dept:</span>
+              {interviewStatusDeptSummary.options.slice(0, 4).map((opt) => {
+                const active =
+                  interviewStatusDeptFilter.toLowerCase() === opt.status.toLowerCase();
+                return (
+                  <button
+                    key={opt.status}
+                    type="button"
+                    onClick={() =>
+                      setInterviewStatusDeptFilter(active ? '' : opt.status)
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
+                      active
+                        ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                        : 'bg-[#F8FAFC] text-[#334155] border-[#DCE2EC] hover:border-[#1D4ED8]'
+                    }`}
+                  >
+                    {opt.status}: {opt.count}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#475569]">Client:</span>
+              {interviewStatusClientSummary.options.slice(0, 4).map((opt) => {
+                const active =
+                  interviewStatusClientFilter.toLowerCase() === opt.status.toLowerCase();
+                return (
+                  <button
+                    key={opt.status}
+                    type="button"
+                    onClick={() =>
+                      setInterviewStatusClientFilter(active ? '' : opt.status)
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
+                      active
+                        ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                        : 'bg-[#F8FAFC] text-[#334155] border-[#DCE2EC] hover:border-[#0F766E]'
+                    }`}
+                  >
+                    {opt.status}: {opt.count}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 

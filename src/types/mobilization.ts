@@ -408,7 +408,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   organizationName: 'Applus+ Recruitment & Mobilization Operations',
   overdueDaysThreshold: 30,
   duplicateMatchRule: 'name_and_salt',
-  balanceFormula: 'required_minus_joined',
+  balanceFormula: 'required_minus_joined_and_under_hiring',
   allowNegativeBalanceDefault: false,
 };
 

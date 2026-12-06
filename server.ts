@@ -6,6 +6,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import { db, mapApplicationRow, mapJobRow, UPLOADS_DIR } from './server/db.ts';
+import { registerMicrosoftGraphRoutes } from './server/microsoftGraph.ts';
 import {
   APPLICATION_STAGES,
   DIVISIONS,
@@ -221,7 +222,10 @@ const upload = multer({
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
+
+  // Microsoft 365 Entra ID OAuth & Graph Mail Draft / Direct Send routes
+  registerMicrosoftGraphRoutes(app);
 
   // =========================================================================
   // AUTH ROUTES (First-Run Local Setup OR Server-Side HR_ADMIN_PASSCODE)
