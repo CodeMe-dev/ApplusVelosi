@@ -510,7 +510,7 @@ export function ReportsModule() {
       {/* Header & Export */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-bold text-[#0F172A]">
+          <h2 className="font-display text-lg font-bold text-[#111111]">
             Reports & Operational Analytics
           </h2>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -521,16 +521,16 @@ export function ReportsModule() {
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg cursor-pointer self-start sm:self-auto"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg cursor-pointer self-start sm:self-auto"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5 text-[#FF6900]" />
             Export Current Report (.xlsx)
           </button>
         )}
       </div>
 
       {/* Report Selector Tabs */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-2 flex flex-wrap gap-1.5">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-2 flex flex-wrap gap-1.5">
         {REPORT_CATALOG.map((rep) => {
           const active = rep.id === activeReport;
           return (
@@ -540,8 +540,8 @@ export function ReportsModule() {
               onClick={() => setActiveReport(rep.id)}
               className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#1D4ED8] text-white'
-                  : 'text-[#334155] hover:bg-[#F1F5F9]'
+                  ? 'bg-[#FF6900] text-[#18181B] font-bold'
+                  : 'text-[#323233] hover:bg-[#F6F6F6]'
               }`}
             >
               {rep.label}
@@ -551,7 +551,7 @@ export function ReportsModule() {
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#64748B] mb-1">
             Date From
@@ -560,7 +560,7 @@ export function ReportsModule() {
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           />
         </div>
         <div>
@@ -571,7 +571,7 @@ export function ReportsModule() {
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           />
         </div>
         <div>
@@ -581,7 +581,7 @@ export function ReportsModule() {
           <select
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
             {filterOptions.departments.map((d) => (
@@ -598,7 +598,7 @@ export function ReportsModule() {
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Projects</option>
             {filterOptions.projects.map((p) => (
@@ -615,7 +615,7 @@ export function ReportsModule() {
           <select
             value={agentFilter}
             onChange={(e) => setAgentFilter(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Agents</option>
             {filterOptions.agents.map((a) => (
@@ -629,7 +629,7 @@ export function ReportsModule() {
           <button
             type="button"
             onClick={resetFilters}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Filters
@@ -638,10 +638,10 @@ export function ReportsModule() {
       </div>
 
       {/* Report Body */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#DCE2EC] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E3E3E3] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-sm font-bold text-[#0F172A]">
+            <h3 className="font-display text-sm font-bold text-[#111111]">
               {currentMeta.label} Report
             </h3>
             <p className="text-xs text-[#64748B] mt-0.5">{currentMeta.description}</p>
@@ -653,46 +653,46 @@ export function ReportsModule() {
 
         {/* Visual Chart Panel for analytical reports */}
         {activeReport === 'mobilization_status' && (
-          <div className="p-5 border-b border-[#E2E8F0] h-64">
+          <div className="p-5 border-b border-[#E3E3E3] h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={mobilizationStatusRows}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E3E3E3" />
                 <XAxis dataKey="stage" tick={{ fontSize: 10, fill: '#475569' }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                 <Tooltip />
-                <Bar dataKey="count" name="Candidates" fill="#1D4ED8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="count" name="Candidates" fill="#FF6900" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         )}
 
         {activeReport === 'department_performance' && departmentPerfRows.length > 0 && (
-          <div className="p-5 border-b border-[#E2E8F0] h-64">
+          <div className="p-5 border-b border-[#E3E3E3] h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={departmentPerfRows.slice(0, 10)}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E3E3E3" />
                 <XAxis dataKey="department" tick={{ fontSize: 10, fill: '#475569' }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                 <Tooltip />
-                <Bar dataKey="underprocess" name="Underprocess" fill="#1D4ED8" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="underprocess" name="Underprocess" fill="#FF6900" radius={[3, 3, 0, 0]} />
                 <Bar dataKey="newlyJoined" name="Newly Joined" fill="#15803D" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="balance" name="Remaining Req" fill="#D97706" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="balance" name="Remaining Req" fill="#2C2C31" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         )}
 
         {activeReport === 'monthly_recruitment' && monthlyRows.length > 0 && (
-          <div className="p-5 border-b border-[#E2E8F0] h-64">
+          <div className="p-5 border-b border-[#E3E3E3] h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthlyRows}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E3E3E3" />
                 <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#475569' }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                 <Tooltip />
-                <Bar dataKey="registered" name="Registered" fill="#1D4ED8" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="registered" name="Registered" fill="#FF6900" radius={[3, 3, 0, 0]} />
                 <Bar dataKey="joined" name="Newly Joined" fill="#15803D" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="closed" name="Closed" fill="#64748B" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="closed" name="Closed" fill="#746661" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -730,7 +730,7 @@ export function ReportsModule() {
                       </td>
                       <td className="py-2.5 px-4 font-mono text-[#334155]">{c.salt || '—'}</td>
                       <td className="py-2.5 px-4 text-[#475569]">{c.processingAgent || '—'}</td>
-                      <td className="py-2.5 px-4 font-medium text-[#1D4ED8]">{c.currentStage}</td>
+                      <td className="py-2.5 px-4 font-medium text-[#C84D00]">{c.currentStage}</td>
                       <td className="py-2.5 px-4 text-[#475569]">
                         {c.medicalResult || c.medicalStatus || '—'}
                       </td>
@@ -1030,7 +1030,7 @@ export function ReportsModule() {
                       <td className="py-2.5 px-4 text-[#475569]">
                         {item.candidate.processingAgent || '—'}
                       </td>
-                      <td className="py-2.5 px-4 text-[#1D4ED8] font-medium">
+                      <td className="py-2.5 px-4 text-[#C84D00] font-medium">
                         {item.candidate.currentStage}
                       </td>
                       <td className="py-2.5 px-4 text-[#B45309] font-medium">

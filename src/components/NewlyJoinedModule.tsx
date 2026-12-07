@@ -124,13 +124,13 @@ export function NewlyJoinedModule({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">
+            <h2 className="font-display text-base font-bold text-[#111111]">
               Newly Joined Employees
             </h2>
-            <p className="text-xs text-[#64748B] tabular-nums">
+            <p className="text-xs text-[#646469] tabular-nums">
               {filtered.length} employee(s) · Candidates enter here via controlled transfer from
               Underprocess or confirmed Excel migration
             </p>
@@ -140,7 +140,7 @@ export function NewlyJoinedModule({
               type="button"
               disabled={filtered.length === 0}
               onClick={handleExport}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EEEEEE] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export Employee Report
@@ -150,19 +150,19 @@ export function NewlyJoinedModule({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, SALT, position..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
             {departments.map((d) => (
@@ -174,7 +174,7 @@ export function NewlyJoinedModule({
           <select
             value={agentFilter}
             onChange={(e) => setAgentFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Processing Agents</option>
             {agents.map((a) => (
@@ -183,23 +183,23 @@ export function NewlyJoinedModule({
               </option>
             ))}
           </select>
-          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg cursor-pointer">
+          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#7C2D12] bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg cursor-pointer">
             <input
               type="checkbox"
               checked={docsPendingOnly}
               onChange={(e) => setDocsPendingOnly(e.target.checked)}
-              className="accent-[#B45309]"
+              className="accent-[#FF6900]"
             />
             Outstanding Docs Only
           </label>
         </div>
       </div>
 
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+              <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
                 <th className="text-left font-semibold px-4 py-3">Sr.</th>
                 <th className="text-left font-semibold px-4 py-3">Employee Name</th>
                 <th className="text-left font-semibold px-4 py-3">Nationality</th>
@@ -211,7 +211,7 @@ export function NewlyJoinedModule({
                 <th className="text-left font-semibold px-4 py-3">Final Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#DCE2EC]">
+            <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-6 py-12 text-center text-[#64748B]">
@@ -258,12 +258,12 @@ export function NewlyJoinedModule({
       {/* Employee Profile & Historical Processing Modal */}
       {selected && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-3xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-start justify-between gap-4">
+          <div className="w-full max-w-3xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-start justify-between gap-4">
               <div>
                 <p className="text-[11px] font-mono text-[#15803D]">
                   Newly Joined · Transferred by {selected.transferredByName || 'System'}{' '}
@@ -271,10 +271,10 @@ export function NewlyJoinedModule({
                     ? `on ${new Date(selected.transferredAt).toLocaleString()}`
                     : ''}
                 </p>
-                <h3 className="font-display text-lg font-bold text-[#0F172A] mt-0.5">
+                <h3 className="font-display text-lg font-bold text-[#111111] mt-0.5">
                   {selected.name}
                 </h3>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#646469]">
                   {selected.department} · {selected.positionDisc} · {selected.nationality} · SALT:{' '}
                   {selected.salt || '—'}
                 </p>
@@ -283,7 +283,7 @@ export function NewlyJoinedModule({
                 type="button"
                 onClick={() => setSelected(null)}
                 aria-label="Close employee profile"
-                className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer"
+                className="p-2 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -291,7 +291,7 @@ export function NewlyJoinedModule({
 
             <div className="p-6 overflow-y-auto flex-1 space-y-6">
               {/* Historical Mobilization Summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-xs">
                 <div>
                   <p className="text-[#64748B]">Processing Agent</p>
                   <p className="font-semibold text-[#0F172A] mt-0.5">{selected.processingAgent || '—'}</p>
@@ -381,23 +381,23 @@ export function NewlyJoinedModule({
 
               {/* Processing History */}
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] mb-2">
-                  <Clock className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#111111] mb-2">
+                  <Clock className="w-3.5 h-3.5 text-[#C84D00]" />
                   Historical Processing Timeline
                 </div>
                 {history.length === 0 ? (
-                  <p className="text-xs text-[#64748B]">No historical milestones logged.</p>
+                  <p className="text-xs text-[#646469]">No historical milestones logged.</p>
                 ) : (
-                  <div className="divide-y divide-[#E2E8F0] border border-[#DCE2EC] rounded-lg">
+                  <div className="divide-y divide-[#E3E3E3] border border-[#E3E3E3] rounded-lg">
                     {history.map((h) => (
                       <div key={h.id} className="p-3 text-xs">
                         <div className="flex justify-between gap-2">
-                          <span className="font-semibold text-[#0F172A]">{h.eventType}</span>
-                          <span className="font-mono text-[11px] text-[#64748B]">
+                          <span className="font-semibold text-[#111111]">{h.eventType}</span>
+                          <span className="font-mono text-[11px] text-[#646469]">
                             {h.createdAt ? new Date(h.createdAt).toLocaleString() : '—'}
                           </span>
                         </div>
-                        <p className="text-[#475569] mt-0.5">{h.summary}</p>
+                        <p className="text-[#646469] mt-0.5">{h.summary}</p>
                       </div>
                     ))}
                   </div>
@@ -405,11 +405,11 @@ export function NewlyJoinedModule({
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex items-center justify-end gap-2.5">
+            <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="px-4 py-2 text-xs font-semibold text-[#475569] cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-[#646469] cursor-pointer"
               >
                 Close
               </button>
@@ -418,7 +418,7 @@ export function NewlyJoinedModule({
                   type="submit"
                   form="newly-joined-edit-form"
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {saving ? 'Saving...' : 'Save Joining Updates'}

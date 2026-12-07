@@ -566,6 +566,9 @@ export interface CVTrackerBaseFields {
   departments: string;
   priority: string;
   nationality: string;
+  age: string;
+  totalYearsExperience: string;
+  education: string;
   email: string;
   contactNumber: string;
   driverLicense: string;
@@ -625,6 +628,9 @@ export const EMPTY_CV_TRACKER_FIELDS: CVTrackerBaseFields = {
   departments: '',
   priority: '',
   nationality: '',
+  age: '',
+  totalYearsExperience: '',
+  education: '',
   email: '',
   contactNumber: '',
   driverLicense: '',
@@ -704,6 +710,9 @@ export const CV_TRACKER_COLUMNS: Array<{
   { key: 'departments', header: 'Departments', section: 'Edit Candidate Info', defaultVisible: true },
   { key: 'priority', header: 'Priority', section: 'Edit Candidate Info', defaultVisible: true },
   { key: 'nationality', header: 'Nationality', section: 'Edit Candidate Info', defaultVisible: true },
+  { key: 'age', header: 'Age', section: 'Edit Candidate Info', defaultVisible: false },
+  { key: 'totalYearsExperience', header: 'Total Years Experience', section: 'Edit Candidate Info', defaultVisible: false },
+  { key: 'education', header: 'Education', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'email', header: 'Email', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'contactNumber', header: 'Contact Number', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'driverLicense', header: 'Driver License', section: 'Edit Candidate Info', defaultVisible: false },
@@ -744,3 +753,40 @@ export const CV_TRACKER_COLUMNS: Array<{
   { key: 'otherAllowance', header: 'Other Allowance', section: 'Final Offer', defaultVisible: false },
 ];
 
+export type CVLineupOutcome =
+  | 'Lined Up'
+  | 'Shortlisted'
+  | 'Interview Scheduled'
+  | 'Selected'
+  | 'Rejected'
+  | 'On Hold'
+  | 'Backed Out';
+
+export const CV_LINEUP_OUTCOMES: CVLineupOutcome[] = [
+  'Lined Up',
+  'Shortlisted',
+  'Interview Scheduled',
+  'Selected',
+  'Rejected',
+  'On Hold',
+  'Backed Out',
+];
+
+export interface CVLineupHistoryEntry {
+  id: string;
+  cvTrackerId: string;
+  candidateName: string;
+  saltNumber: string;
+  department: string;
+  clientName: string;
+  positionApplied: string;
+  lineupDate: string;
+  outcome: CVLineupOutcome;
+  rejectionReason: string;
+  remarks: string;
+  linedUpByName: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -346,6 +346,9 @@
         "departments": { "type": "string", "maxLength": 120 },
         "priority": { "type": "string", "maxLength": 60 },
         "nationality": { "type": "string", "maxLength": 80 },
+        "age": { "type": "string", "maxLength": 20 },
+        "totalYearsExperience": { "type": "string", "maxLength": 60 },
+        "education": { "type": "string", "maxLength": 240 },
         "email": { "type": "string", "maxLength": 160 },
         "contactNumber": { "type": "string", "maxLength": 60 },
         "driverLicense": { "type": "string", "maxLength": 80 },
@@ -391,6 +394,50 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["candidateName", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CVLineupHistoryEntry": {
+      "title": "CVLineupHistoryEntry",
+      "description": "Department and client lineup history record for CV Tracker candidates, including rejection reasons for cross-department visibility.",
+      "type": "object",
+      "properties": {
+        "cvTrackerId": { "type": "string", "maxLength": 128 },
+        "candidateName": { "type": "string", "maxLength": 160 },
+        "saltNumber": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 120 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "positionApplied": { "type": "string", "maxLength": 160 },
+        "lineupDate": { "type": "string", "maxLength": 40 },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "Lined Up",
+            "Shortlisted",
+            "Interview Scheduled",
+            "Selected",
+            "Rejected",
+            "On Hold",
+            "Backed Out"
+          ]
+        },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "linedUpByName": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cvTrackerId",
+        "candidateName",
+        "department",
+        "lineupDate",
+        "outcome",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -400,7 +447,11 @@
     },
     "/cv_tracker/{recordId}": {
       "schema": { "$ref": "#/entities/CVTrackerRecord" },
-      "description": "CV Tracker recruitment pipeline records (47 columns from CV submission through mobilization handoff)."
+      "description": "CV Tracker recruitment pipeline records (50 columns from CV submission through mobilization handoff)."
+    },
+    "/cv_lineup_history/{lineupId}": {
+      "schema": { "$ref": "#/entities/CVLineupHistoryEntry" },
+      "description": "Cross-department and client lineup history records for CV Tracker candidates, capturing outcomes and rejection reasons."
     },
     "/candidates/{candidateId}": {
       "schema": { "$ref": "#/entities/CandidateRecord" },

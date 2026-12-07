@@ -51,13 +51,13 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
       {/* Operational Configuration Form */}
       <form
         onSubmit={handleSubmit}
-        className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden"
+        className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-[#DCE2EC]">
-          <h3 className="font-display text-sm font-bold text-[#0F172A]">
+        <div className="px-5 py-4 border-b border-[#E3E3E3]">
+          <h3 className="font-display text-sm font-bold text-[#111111]">
             Operational Rules & Thresholds
           </h3>
-          <p className="text-xs text-[#64748B] mt-0.5">
+          <p className="text-xs text-[#646469] mt-0.5">
             {permissions.canEditSettings
               ? 'Changes apply immediately to dashboards, overdue alerts, and Excel import validation.'
               : 'Read-only view. Only Administrators and Super Admins can modify system settings.'}
@@ -66,7 +66,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
 
         <div className="p-5 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">
+            <label className="block text-xs font-semibold text-[#323233] mb-1">
               Organization Name
             </label>
             <input
@@ -75,7 +75,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
               disabled={!permissions.canEditSettings}
               value={form.organizationName}
               onChange={(e) => setForm((f) => ({ ...f, organizationName: e.target.value }))}
-              className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
+              className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] disabled:text-[#646469]"
             />
           </div>
 
@@ -94,7 +94,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
                 onChange={(e) =>
                   setForm((f) => ({ ...f, overdueDaysThreshold: Number(e.target.value) || 30 }))
                 }
-                className="w-full px-3 py-2 text-xs font-mono border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                className="w-full px-3 py-2 text-xs font-mono border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
               />
               <p className="text-[11px] text-[#64748B] mt-1">
                 Candidates in Underprocess exceeding this number of days since interview result are flagged overdue.
@@ -114,7 +114,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
                     duplicateMatchRule: e.target.value as SystemSettings['duplicateMatchRule'],
                   }))
                 }
-                className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
               >
                 <option value="name_and_salt">Match by SALT Number or Candidate Name</option>
                 <option value="name_and_position">Match by Candidate Name + Position</option>
@@ -139,7 +139,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
                   balanceFormula: e.target.value as SystemSettings['balanceFormula'],
                 }))
               }
-              className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+              className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
             >
               <option value="required_minus_joined">
                 Balance = Required − Arrived/Joined
@@ -167,11 +167,11 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
         </div>
 
         {permissions.canEditSettings && (
-          <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-[#DCE2EC] flex justify-end">
+          <div className="px-5 py-3.5 bg-[#F6F6F6] border-t border-[#E3E3E3] flex justify-end">
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {saving ? 'Saving Settings...' : 'Save Configuration'}
@@ -181,12 +181,12 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
       </form>
 
       {/* Data Migration & Workbook Tools */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h3 className="font-display text-sm font-bold text-[#0F172A]">
+          <h3 className="font-display text-sm font-bold text-[#111111]">
             Excel Workbook Migration (Mobilization(3).xlsm)
           </h3>
-          <p className="text-xs text-[#64748B] mt-0.5">
+          <p className="text-xs text-[#646469] mt-0.5">
             Import live candidate sheets, Critical Positions, and _CV_Dropdown_Data directly into Cloud Firestore or download a clean multi-sheet template.
           </p>
         </div>
@@ -194,7 +194,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
           <button
             type="button"
             onClick={downloadWorkbookTemplate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F1E36] border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1E1E22] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Download Template
@@ -203,7 +203,7 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
             <button
               type="button"
               onClick={onOpenImportModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               Open Import Wizard
@@ -213,15 +213,15 @@ export function SettingsModule({ onOpenImportModal }: SettingsModuleProps) {
       </div>
 
       {/* Infrastructure Reference */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-5">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-5">
         <div className="flex items-center gap-2 mb-3">
-          <Server className="w-4 h-4 text-[#1D4ED8]" />
-          <h3 className="font-display text-sm font-bold text-[#0F172A]">
+          <Server className="w-4 h-4 text-[#C84D00]" />
+          <h3 className="font-display text-sm font-bold text-[#111111]">
             Cloud Database & Authentication Environment
           </h3>
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg">
+          <div className="p-3 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
             <dt className="text-[11px] uppercase tracking-wider text-[#64748B] font-semibold">
               Firebase Project ID
             </dt>

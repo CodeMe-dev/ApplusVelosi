@@ -255,10 +255,10 @@ export function UnderprocessModule({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">
+            <h2 className="font-display text-base font-bold text-[#111111]">
               Underprocess Candidates
             </h2>
             <p className="text-xs text-[#64748B] tabular-nums">
@@ -269,7 +269,7 @@ export function UnderprocessModule({
             <button
               type="button"
               onClick={() => setShowFolderSetup((s) => !s)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               1-Click Folder Setup
@@ -278,24 +278,24 @@ export function UnderprocessModule({
               <button
                 type="button"
                 onClick={() => setColMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] border border-[#E3E3E3] rounded-lg cursor-pointer"
               >
                 <Columns className="w-3.5 h-3.5" />
                 Columns
               </button>
               {colMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-56 bg-white border border-[#DCE2EC] rounded-xl shadow-lg p-3 z-40 max-h-72 overflow-y-auto space-y-1.5">
-                  <p className="text-[11px] font-bold text-[#0F172A] mb-1">Visible Columns</p>
+                <div className="absolute right-0 mt-1.5 w-56 bg-white border border-[#E3E3E3] rounded-xl shadow-lg p-3 z-40 max-h-72 overflow-y-auto space-y-1.5">
+                  <p className="text-[11px] font-bold text-[#111111] mb-1">Visible Columns</p>
                   {ALL_COLUMNS.map((col) => (
                     <label
                       key={col.key}
-                      className="flex items-center gap-2 text-xs text-[#334155] cursor-pointer py-0.5"
+                      className="flex items-center gap-2 text-xs text-[#323233] cursor-pointer py-0.5"
                     >
                       <input
                         type="checkbox"
                         checked={visibleCols.has(col.key)}
                         onChange={() => toggleCol(col.key)}
-                        className="accent-[#1D4ED8]"
+                        className="accent-[#FF6900]"
                       />
                       <span>{col.label}</span>
                     </label>
@@ -309,7 +309,7 @@ export function UnderprocessModule({
                 type="button"
                 disabled={filtered.length === 0}
                 onClick={() => handleExport(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export Excel
@@ -320,7 +320,7 @@ export function UnderprocessModule({
               <button
                 type="button"
                 onClick={() => setModalCandidate(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Add Candidate
@@ -330,7 +330,7 @@ export function UnderprocessModule({
         </div>
 
         {showFolderSetup && (
-          <div className="p-3.5 bg-[#EFF6FF]/70 border border-[#BFDBFE] rounded-lg text-xs text-[#1E3A8A] space-y-2">
+          <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold">
                 Enable 1-Click Windows File Explorer Folder Open (One-Time Setup, No Admin Needed)
@@ -338,13 +338,13 @@ export function UnderprocessModule({
               <button
                 type="button"
                 onClick={() => void handleCopyFolderOpenerSetup()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
               >
                 {copiedFolderSetup ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedFolderSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup Command'}
               </button>
             </div>
-            <p className="text-[11px] text-[#334155] leading-relaxed">
+            <p className="text-[11px] text-[#323233] leading-relaxed">
               Chrome and Edge block direct <code className="font-mono font-semibold">file://</code>{' '}
               links from web apps. Paste this command once into <strong>Windows PowerShell</strong>{' '}
               (<strong>Win + X</strong> → <strong>Terminal / PowerShell</strong> → right-click →{' '}
@@ -371,7 +371,7 @@ export function UnderprocessModule({
                 setPage(1);
               }}
               placeholder="Search name, SALT, nationality, position, agent..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
           <select
@@ -487,7 +487,7 @@ export function UnderprocessModule({
                 setOverdueOnly(false);
                 setPage(1);
               }}
-              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
             >
               Reset Filters
             </button>
@@ -496,11 +496,11 @@ export function UnderprocessModule({
       </div>
 
       {/* Data Table */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+              <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#64748B]">
                 {visibleCols.has('srNo') && (
                   <th className="text-left font-semibold px-3 py-3 whitespace-nowrap">Sr.</th>
                 )}
@@ -693,12 +693,12 @@ export function UnderprocessModule({
                         </td>
                       )}
                       {visibleCols.has('currentStage') && (
-                        <td className="px-3 py-3 font-medium text-[#1D4ED8] whitespace-nowrap">
+                        <td className="px-3 py-3 font-medium text-[#C84D00] whitespace-nowrap">
                           {c.currentStage}
                         </td>
                       )}
                       {visibleCols.has('finalStatus') && (
-                        <td className="px-3 py-3 font-medium text-[#0F172A] whitespace-nowrap">
+                        <td className="px-3 py-3 font-medium text-[#111111] whitespace-nowrap">
                           {c.finalStatus || 'Underprocess'}
                         </td>
                       )}
@@ -712,7 +712,7 @@ export function UnderprocessModule({
                               buildCandidateFolderPath(c.department, c.name)
                             )}
                             title={`Open in Windows File Explorer: ${buildCandidateFolderPath(c.department, c.name)}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded"
                           >
                             <FolderOpen className="w-3 h-3" />
                             <span>Open</span>

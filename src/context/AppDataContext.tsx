@@ -32,6 +32,7 @@ import {
   mapCandidateDoc,
   mapClosedDoc,
   mapCriticalPositionDoc,
+  mapCVLineupHistoryDoc,
   mapCVTrackerDoc,
   mapImportJobDoc,
   mapMasterDataDoc,
@@ -49,6 +50,7 @@ import {
   type CandidateRecord,
   type ClosedApplicantRecord,
   type CriticalPositionRecord,
+  type CVLineupHistoryEntry,
   type CVTrackerRecord,
   type ImportJobRecord,
   type MasterDataCategory,
@@ -86,6 +88,7 @@ interface AppDataContextValue {
   dataLoading: boolean;
   connectionError: string | null;
   cvTracker: CVTrackerRecord[];
+  cvLineupHistory: CVLineupHistoryEntry[];
   candidates: CandidateRecord[];
   activeUnderprocess: CandidateRecord[];
   newlyJoined: NewlyJoinedRecord[];
@@ -119,6 +122,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [dataLoading, setDataLoading] = useState(false);
 
   const [cvTracker, setCvTracker] = useState<CVTrackerRecord[]>([]);
+  const [cvLineupHistory, setCvLineupHistory] = useState<CVLineupHistoryEntry[]>([]);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [newlyJoined, setNewlyJoined] = useState<NewlyJoinedRecord[]>([]);
   const [closedApplicants, setClosedApplicants] = useState<ClosedApplicantRecord[]>([]);
@@ -160,6 +164,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         if (LOGIN_REQUIRED) {
           setProfile(null);
           setCvTracker([]);
+          setCvLineupHistory([]);
           setCandidates([]);
           setNewlyJoined([]);
           setClosedApplicants([]);
@@ -249,6 +254,18 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setCvTracker(snap.docs.map((d) => mapCVTrackerDoc(d.id, d.data() as Record<string, unknown>)));
         },
         onErr('cv_tracker')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'cv_lineup_history'), orderBy('createdAt', 'desc'), limit(2000)),
+        (snap) => {
+          setCvLineupHistory(
+            snap.docs.map((d) => mapCVLineupHistoryDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('cv_lineup_history')
       )
     );
 
@@ -441,6 +458,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     dataLoading,
     connectionError,
     cvTracker,
+    cvLineupHistory,
     candidates,
     activeUnderprocess,
     newlyJoined,

@@ -30,10 +30,10 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
-          <div className="w-full max-w-lg bg-white border border-[#DCE2EC] rounded-xl p-8">
+        <div className="min-h-screen bg-[#F6F6F6] flex items-center justify-center p-6">
+          <div className="w-full max-w-lg bg-white border border-[#E3E3E3] rounded-xl p-8">
             <p className="text-xs font-semibold text-[#DC2626]">System Error</p>
-            <h1 className="font-display text-xl font-bold text-[#0F172A] mt-1">
+            <h1 className="font-display text-xl font-bold text-[#111111] mt-1">
               Unable to complete the operation
             </h1>
             <p className="text-sm text-[#475569] mt-3 leading-relaxed break-words">
@@ -43,7 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-                className="px-4 py-2 text-sm font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg cursor-pointer"
+                className="px-4 py-2 text-sm font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg cursor-pointer"
               >
                 Try Again
               </button>

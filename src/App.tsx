@@ -7,6 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { ActivityLogsModule } from './components/ActivityLogsModule';
+import { ApplusLogo } from './components/ApplusLogo';
 import { AppShell } from './components/AppShell';
 import { ClosedApplicantModule } from './components/ClosedApplicantModule';
 import { CriticalPositionModule } from './components/CriticalPositionModule';
@@ -61,10 +62,10 @@ function AuthenticatedWorkspace() {
   // 1. Initial Auth Hydration
   if (loginRequired && !authReady) {
     return (
-      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
-        <div className="bg-white border border-[#DCE2EC] rounded-xl px-8 py-7 text-center max-w-sm w-full">
-          <div className="w-8 h-8 border-2 border-[#1D4ED8] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="mt-4 font-display text-sm font-bold text-[#0F172A]">
+      <div className="min-h-screen bg-[#F6F6F6] flex items-center justify-center p-6">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl px-8 py-7 text-center max-w-sm w-full">
+          <div className="w-8 h-8 border-2 border-[#FF6900] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="mt-4 font-display text-sm font-bold text-[#111111]">
             Initializing Recruitment & Mobilization System
           </p>
           <p className="mt-1 text-xs text-[#64748B]">
@@ -78,33 +79,36 @@ function AuthenticatedWorkspace() {
   // 2. Unauthenticated Corporate Sign-In Screen (only when loginRequired is enabled)
   if (loginRequired && !firebaseUser) {
     return (
-      <div className="min-h-screen bg-[#F4F6F9] flex flex-col lg:flex-row">
-        {/* Left Navy Corporate Panel */}
-        <div className="lg:w-[44%] bg-[#0B1629] text-white p-8 sm:p-12 flex flex-col justify-between">
+      <div className="min-h-screen bg-[#F6F6F6] flex flex-col lg:flex-row">
+        {/* Left Charcoal Corporate Panel */}
+        <div className="lg:w-[44%] bg-[#1E1E22] text-white p-8 sm:p-12 flex flex-col justify-between border-r border-[#323233]">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#93C5FD]">
-              Applus Velosi
-            </p>
-            <h1 className="mt-4 font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+            <div className="flex items-center gap-3">
+              <ApplusLogo variant="dark" className="h-8 w-auto" />
+              <span className="font-display text-sm font-semibold tracking-wide text-zinc-300 border-l border-white/20 pl-3">
+                Velosi
+              </span>
+            </div>
+            <h1 className="mt-6 font-display text-3xl sm:text-4xl font-bold tracking-tight leading-tight">
               Recruitment & Mobilization Management System
             </h1>
-            <p className="mt-4 text-sm text-slate-300 leading-relaxed max-w-md">
+            <p className="mt-4 text-sm text-zinc-300 leading-relaxed max-w-md">
               Centralized multi-user platform for managing Underprocess candidate pipelines,
               controlled Newly Joined transfers, Closed Applicant records, Critical Position
               headcount balances, and Excel workbook migrations.
             </p>
           </div>
 
-          <div className="mt-10 pt-8 border-t border-white/10 space-y-3 text-xs text-slate-300">
+          <div className="mt-10 pt-8 border-t border-white/10 space-y-3 text-xs text-zinc-300">
             <div className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <ShieldCheck className="w-4 h-4 text-[#FF6900] shrink-0 mt-0.5" />
               <span>
                 Role-based access control across Super Admin, Administrator, Recruitment Manager,
                 Coordinator, Mobilization Officer, and Viewer tiers.
               </span>
             </div>
             <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <Lock className="w-4 h-4 text-[#FF6900] shrink-0 mt-0.5" />
               <span>
                 All records synchronized in real time via Cloud Firestore with immutable activity
                 audit trails.
@@ -115,11 +119,12 @@ function AuthenticatedWorkspace() {
 
         {/* Right Sign-In Form Card */}
         <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
-          <div className="bg-white border border-[#DCE2EC] rounded-2xl p-8 sm:p-10 max-w-md w-full shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8]">
+          <div className="bg-white border border-[#E3E3E3] rounded-2xl p-8 sm:p-10 max-w-md w-full shadow-sm">
+            <ApplusLogo variant="light" className="h-6 w-auto mb-5" />
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#C84D00]">
               Authorized Personnel Only
             </p>
-            <h2 className="mt-1.5 font-display text-2xl font-bold text-[#0F172A]">
+            <h2 className="mt-1.5 font-display text-2xl font-bold text-[#111111]">
               Sign in to continue
             </h2>
             <p className="mt-2 text-xs text-[#64748B] leading-relaxed">
@@ -138,7 +143,7 @@ function AuthenticatedWorkspace() {
               type="button"
               disabled={signingIn}
               onClick={handleGoogleSignIn}
-              className="mt-6 w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+              className="mt-6 w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -182,45 +187,45 @@ function AuthenticatedWorkspace() {
   if (loginRequired && (!profile || profile.status !== 'Active')) {
     const isSuspended = profile?.status === 'Suspended';
     return (
-      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-6">
-        <div className="bg-white border border-[#DCE2EC] rounded-2xl p-8 max-w-md w-full text-center shadow-sm">
+      <div className="min-h-screen bg-[#F6F6F6] flex items-center justify-center p-6">
+        <div className="bg-white border border-[#E3E3E3] rounded-2xl p-8 max-w-md w-full text-center shadow-sm">
           <div
             className={`w-12 h-12 rounded-xl mx-auto flex items-center justify-center ${
-              isSuspended ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-[#FFFBEB] text-[#B45309]'
+              isSuspended ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-[#FFF4ED] text-[#C84D00]'
             }`}
           >
             {isSuspended ? <Lock className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
           </div>
-          <h2 className="mt-4 font-display text-xl font-bold text-[#0F172A]">
+          <h2 className="mt-4 font-display text-xl font-bold text-[#111111]">
             {isSuspended ? 'Account Suspended' : 'Account Pending Approval'}
           </h2>
-          <p className="mt-2 text-xs text-[#64748B] leading-relaxed">
+          <p className="mt-2 text-xs text-[#646469] leading-relaxed">
             {isSuspended
               ? 'Your access to the Recruitment & Mobilization Management System has been suspended by an Administrator.'
               : 'Your profile has been registered securely. An Administrator or Super Admin must activate your account and assign your role before candidate records become accessible.'}
           </p>
 
-          <div className="mt-5 p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-left text-xs space-y-1">
+          <div className="mt-5 p-3.5 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-left text-xs space-y-1">
             <p>
-              <span className="text-[#64748B]">Signed in as:</span>{' '}
-              <strong className="text-[#0F172A]">{firebaseUser?.email}</strong>
+              <span className="text-[#646469]">Signed in as:</span>{' '}
+              <strong className="text-[#111111]">{firebaseUser?.email}</strong>
             </p>
             <p>
-              <span className="text-[#64748B]">Status:</span>{' '}
-              <strong className={isSuspended ? 'text-[#DC2626]' : 'text-[#B45309]'}>
+              <span className="text-[#646469]">Status:</span>{' '}
+              <strong className={isSuspended ? 'text-[#DC2626]' : 'text-[#C84D00]'}>
                 {profile?.status || 'Pending'}
               </strong>
             </p>
             <p>
-              <span className="text-[#64748B]">Assigned Role:</span>{' '}
-              <strong className="text-[#0F172A]">{profile?.role || 'Viewer'}</strong>
+              <span className="text-[#646469]">Assigned Role:</span>{' '}
+              <strong className="text-[#111111]">{profile?.role || 'Viewer'}</strong>
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => void signOutUser()}
-            className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#334155] border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+            className="mt-6 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#323233] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             Sign Out

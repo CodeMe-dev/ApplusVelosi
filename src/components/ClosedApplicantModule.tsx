@@ -114,11 +114,11 @@ export function ClosedApplicantModule({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">Closed Applicants</h2>
-            <p className="text-xs text-[#64748B] tabular-nums">
+            <h2 className="font-display text-base font-bold text-[#111111]">Closed Applicants</h2>
+            <p className="text-xs text-[#646469] tabular-nums">
               {filtered.length} archived applicant(s) · Records are preserved permanently and can be
               reopened by authorized managers
             </p>
@@ -128,7 +128,7 @@ export function ClosedApplicantModule({
               type="button"
               disabled={filtered.length === 0}
               onClick={handleExport}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EEEEEE] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export Closed Report
@@ -138,19 +138,19 @@ export function ClosedApplicantModule({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, location, closure reason, project..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
             {departments.map((d) => (
@@ -159,23 +159,23 @@ export function ClosedApplicantModule({
               </option>
             ))}
           </select>
-          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs text-[#475569] bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg cursor-pointer">
+          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs text-[#323233] bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer">
             <input
               type="checkbox"
               checked={showReopened}
               onChange={(e) => setShowReopened(e.target.checked)}
-              className="accent-[#1D4ED8]"
+              className="accent-[#FF6900]"
             />
             Include Previously Reopened Records
           </label>
         </div>
       </div>
 
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+              <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
                 <th className="text-left font-semibold px-4 py-3">Sr.</th>
                 <th className="text-left font-semibold px-4 py-3">Applicant Name</th>
                 <th className="text-left font-semibold px-4 py-3">Department & Position</th>
@@ -185,7 +185,7 @@ export function ClosedApplicantModule({
                 <th className="text-left font-semibold px-4 py-3">Final Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#DCE2EC]">
+            <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-[#64748B]">
@@ -228,21 +228,21 @@ export function ClosedApplicantModule({
       {/* Closed Applicant Detail & Reopen Modal */}
       {selected && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-3xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-start justify-between gap-4">
+          <div className="w-full max-w-3xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-start justify-between gap-4">
               <div>
                 <p className="text-[11px] font-mono text-[#991B1B]">
                   Closed Applicant · Closed by {selected.closedByName || 'HR'}{' '}
                   {selected.closedAt ? `on ${new Date(selected.closedAt).toLocaleString()}` : ''}
                 </p>
-                <h3 className="font-display text-lg font-bold text-[#0F172A] mt-0.5">
+                <h3 className="font-display text-lg font-bold text-[#111111] mt-0.5">
                   {selected.name}
                 </h3>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#646469]">
                   {selected.department} · {selected.positionDisc} · {selected.nationality} ·{' '}
                   {selected.currentLocation || 'Location N/A'}
                 </p>
@@ -251,7 +251,7 @@ export function ClosedApplicantModule({
                 type="button"
                 onClick={() => setSelected(null)}
                 aria-label="Close applicant detail"
-                className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer"
+                className="p-2 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -263,7 +263,7 @@ export function ClosedApplicantModule({
                 <p className="text-[#7F1D1D] mt-1">{selected.closureReason}</p>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
                 <div>
                   <p className="text-[#64748B]">Processing Agent</p>
                   <p className="font-semibold text-[#0F172A] mt-0.5">{selected.processingAgent || '—'}</p>
@@ -292,11 +292,11 @@ export function ClosedApplicantModule({
               )}
 
               {confirmReopen && (
-                <div className="p-4 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg space-y-3">
-                  <p className="text-xs font-bold text-[#1E3A8A]">
+                <div className="p-4 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg space-y-3">
+                  <p className="text-xs font-bold text-[#7C2D12]">
                     Confirm Reopening to Underprocess
                   </p>
-                  <p className="text-xs text-[#1E40AF]">
+                  <p className="text-xs text-[#9A3412]">
                     Original mobilization information will be restored to Underprocess and this
                     reopening event will be permanently recorded in Activity Logs.
                   </p>
@@ -305,13 +305,13 @@ export function ClosedApplicantModule({
                     value={reopenNote}
                     onChange={(e) => setReopenNote(e.target.value)}
                     placeholder="Reason for reopening (e.g. Candidate re-confirmed availability)..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-[#93C5FD] rounded-lg"
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#FFD2B3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                   />
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setConfirmReopen(false)}
-                      className="px-3 py-1.5 text-xs text-[#334155] bg-white border border-[#CBD5E1] rounded-lg cursor-pointer"
+                      className="px-3 py-1.5 text-xs text-[#323233] bg-white border border-[#E3E3E3] rounded-lg cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -319,7 +319,7 @@ export function ClosedApplicantModule({
                       type="button"
                       disabled={reopening}
                       onClick={() => void handleConfirmReopen()}
-                      className="px-4 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                      className="px-4 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg cursor-pointer"
                     >
                       {reopening ? 'Reopening...' : 'Confirm Reopen'}
                     </button>
@@ -328,23 +328,23 @@ export function ClosedApplicantModule({
               )}
 
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] mb-2">
-                  <Clock className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#111111] mb-2">
+                  <Clock className="w-3.5 h-3.5 text-[#C84D00]" />
                   Candidate History
                 </div>
                 {history.length === 0 ? (
-                  <p className="text-xs text-[#64748B]">No historical log entries.</p>
+                  <p className="text-xs text-[#646469]">No historical log entries.</p>
                 ) : (
-                  <div className="divide-y divide-[#E2E8F0] border border-[#DCE2EC] rounded-lg">
+                  <div className="divide-y divide-[#E3E3E3] border border-[#E3E3E3] rounded-lg">
                     {history.map((h) => (
                       <div key={h.id} className="p-3 text-xs">
                         <div className="flex justify-between gap-2">
-                          <span className="font-semibold text-[#0F172A]">{h.eventType}</span>
-                          <span className="font-mono text-[11px] text-[#64748B]">
+                          <span className="font-semibold text-[#111111]">{h.eventType}</span>
+                          <span className="font-mono text-[11px] text-[#646469]">
                             {h.createdAt ? new Date(h.createdAt).toLocaleString() : '—'}
                           </span>
                         </div>
-                        <p className="text-[#475569] mt-0.5">{h.summary}</p>
+                        <p className="text-[#646469] mt-0.5">{h.summary}</p>
                       </div>
                     ))}
                   </div>
@@ -352,13 +352,13 @@ export function ClosedApplicantModule({
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex items-center justify-between gap-3">
+            <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex items-center justify-between gap-3">
               <div>
                 {permissions.canReopenCandidate && !selected.isReopened && (
                   <button
                     type="button"
                     onClick={() => setConfirmReopen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reopen Applicant
@@ -368,7 +368,7 @@ export function ClosedApplicantModule({
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="px-4 py-2 text-xs font-semibold text-[#475569] cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-[#646469] cursor-pointer"
               >
                 Close
               </button>

@@ -171,10 +171,10 @@ export function MasterDataModule() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-bold text-[#0F172A]">
+          <h2 className="font-display text-lg font-bold text-[#111111]">
             Master Data & Dropdown Lists
           </h2>
-          <p className="text-xs text-[#64748B] mt-0.5">
+          <p className="text-xs text-[#646469] mt-0.5">
             Centralized reference lists replacing _CV_Dropdown_Data and Helper sheets. Deactivating an item hides it from new entries while preserving historical candidate records.
           </p>
         </div>
@@ -185,28 +185,28 @@ export function MasterDataModule() {
               <button
                 type="button"
                 onClick={() => setConfirmInit(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F1E36] bg-white border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1E1E22] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#C84D00]" />
                 Initialize Standard Catalog
               </button>
             ) : (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg text-xs">
-                <span className="text-[#1E3A8A] font-medium">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs">
+                <span className="text-[#7C2D12] font-medium">
                   Add standard baseline dropdowns?
                 </span>
                 <button
                   type="button"
                   disabled={initializing}
                   onClick={handleInitStandardCatalog}
-                  className="px-2.5 py-1 bg-[#1D4ED8] text-white font-semibold rounded cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1 bg-[#FF6900] text-[#18181B] font-bold rounded cursor-pointer disabled:opacity-50"
                 >
                   {initializing ? 'Adding...' : 'Confirm'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmInit(false)}
-                  className="px-2 py-1 text-[#475569] hover:text-[#0F172A] cursor-pointer"
+                  className="px-2 py-1 text-[#646469] hover:text-[#111111] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -216,7 +216,7 @@ export function MasterDataModule() {
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Option
@@ -227,16 +227,16 @@ export function MasterDataModule() {
 
       {/* Split Layout: Categories Left, Options Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-4 xl:col-span-3 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden self-start">
-          <div className="px-4 py-3 border-b border-[#DCE2EC] bg-[#F8FAFC] flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+        <div className="lg:col-span-4 xl:col-span-3 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden self-start">
+          <div className="px-4 py-3 border-b border-[#E3E3E3] bg-[#F6F6F6] flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#646469]">
               22 Dropdown Categories
             </span>
-            <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+            <span className="font-mono text-[11px] text-[#646469] tabular-nums">
               {masterData.length} total
             </span>
           </div>
-          <div className="max-h-[600px] overflow-y-auto divide-y divide-[#F1F5F9]">
+          <div className="max-h-[600px] overflow-y-auto divide-y divide-[#F0F0F0]">
             {MASTER_DATA_CATEGORIES.map((cat) => {
               const active = cat.key === selectedCategory;
               const counts = countByCategory[cat.key] || { total: 0, active: 0 };
@@ -247,12 +247,12 @@ export function MasterDataModule() {
                   onClick={() => setSelectedCategory(cat.key)}
                   className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold border-l-2 border-[#1D4ED8]'
-                      : 'text-[#334155] hover:bg-[#F8FAFC]'
+                      ? 'bg-[#FFF4ED] text-[#C84D00] font-semibold border-l-2 border-[#FF6900]'
+                      : 'text-[#323233] hover:bg-[#F6F6F6]'
                   }`}
                 >
                   <span className="truncate">{cat.label}</span>
-                  <span className="font-mono text-[11px] tabular-nums text-[#64748B]">
+                  <span className="font-mono text-[11px] tabular-nums text-[#646469]">
                     {counts.active}/{counts.total}
                   </span>
                 </button>
@@ -261,13 +261,13 @@ export function MasterDataModule() {
           </div>
         </div>
 
-        <div className="lg:col-span-8 xl:col-span-9 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#DCE2EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="lg:col-span-8 xl:col-span-9 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E3E3E3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-sm font-bold text-[#0F172A]">
+              <h3 className="font-display text-sm font-bold text-[#111111]">
                 {activeCategoryMeta.label}
               </h3>
-              <p className="text-[11px] text-[#64748B] mt-0.5">
+              <p className="text-[11px] text-[#646469] mt-0.5">
                 {MIRRORED_CATEGORIES.has(selectedCategory)
                   ? `Synced automatically to the normalized "${selectedCategory}" Firestore collection.`
                   : 'Stored in centralized master_data collection for dropdown validation.'}
@@ -275,20 +275,21 @@ export function MasterDataModule() {
             </div>
             <div className="flex items-center gap-3">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-[#646469] absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter options..."
-                  className="pl-8 pr-3 py-1.5 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                  className="pl-8 pr-3 py-1.5 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                 />
               </div>
-              <label className="inline-flex items-center gap-1.5 text-xs text-[#475569] cursor-pointer whitespace-nowrap">
+              <label className="inline-flex items-center gap-1.5 text-xs text-[#646469] cursor-pointer whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={showInactive}
                   onChange={(e) => setShowInactive(e.target.checked)}
+                  className="accent-[#FF6900]"
                 />
                 Show inactive
               </label>
@@ -298,7 +299,7 @@ export function MasterDataModule() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
+                <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                   <th className="py-2.5 px-4 w-16">Order</th>
                   <th className="py-2.5 px-4">Option Value</th>
                   <th className="py-2.5 px-4">Code</th>
@@ -308,7 +309,7 @@ export function MasterDataModule() {
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EEF2F7] text-xs">
+              <tbody className="divide-y divide-[#E3E3E3] text-xs">
                 {currentItems.length === 0 ? (
                   <tr>
                     <td
@@ -347,7 +348,7 @@ export function MasterDataModule() {
                             <button
                               type="button"
                               onClick={() => openEditModal(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF] rounded cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#C84D00] hover:bg-[#FFF4ED] rounded cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" />
                               Edit
@@ -378,20 +379,20 @@ export function MasterDataModule() {
 
       {/* Add / Edit Option Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#0B1629]/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#DCE2EC] rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-[#1E1E22]/65 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between">
               <div>
-                <h3 className="font-display text-sm font-bold text-[#0F172A]">
+                <h3 className="font-display text-sm font-bold text-[#111111]">
                   {editingItem ? 'Edit Dropdown Option' : 'Add Dropdown Option'}
                 </h3>
-                <p className="text-[11px] text-[#64748B]">{activeCategoryMeta.label}</p>
+                <p className="text-[11px] text-[#646469]">{activeCategoryMeta.label}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
                 aria-label="Close modal"
-                className="p-1.5 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                className="p-1.5 text-[#646469] hover:text-[#111111] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -399,7 +400,7 @@ export function MasterDataModule() {
 
             <form onSubmit={handleSave} className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#323233] mb-1">
                   Display Value <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
@@ -408,13 +409,13 @@ export function MasterDataModule() {
                   value={formValue}
                   onChange={(e) => setFormValue(e.target.value)}
                   placeholder={`Enter ${activeCategoryMeta.label.toLowerCase()} value`}
-                  className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                  className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#334155] mb-1">
+                  <label className="block text-xs font-semibold text-[#323233] mb-1">
                     Short Code (Optional)
                   </label>
                   <input
@@ -422,11 +423,11 @@ export function MasterDataModule() {
                     value={formCode}
                     onChange={(e) => setFormCode(e.target.value)}
                     placeholder="e.g. NDT"
-                    className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                    className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#334155] mb-1">
+                  <label className="block text-xs font-semibold text-[#323233] mb-1">
                     Sort Order
                   </label>
                   <input
@@ -434,32 +435,33 @@ export function MasterDataModule() {
                     min={0}
                     value={formSortOrder}
                     onChange={(e) => setFormSortOrder(Number(e.target.value) || 0)}
-                    className="w-full px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg font-mono focus:outline-none focus:border-[#1D4ED8]"
+                    className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg font-mono focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-[#334155] cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-[#323233] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={formActive}
                   onChange={(e) => setFormActive(e.target.checked)}
+                  className="accent-[#FF6900]"
                 />
                 Active (available for selection in new records)
               </label>
 
-              <div className="pt-2 flex justify-end gap-2 border-t border-[#E2E8F0]">
+              <div className="pt-2 flex justify-end gap-2 border-t border-[#E3E3E3]">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-[#646469] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {saving ? 'Saving...' : 'Save Option'}

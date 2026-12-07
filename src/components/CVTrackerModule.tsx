@@ -1,14 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRightCircle,
+  Ban,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Columns3,
+  Copy,
   Download,
   ExternalLink,
+  Eye,
+  FilePlus2,
+  FileText,
+  FileUp,
   Filter,
+  FolderOpen,
+  HardDriveDownload,
+  History,
+  Loader2,
   Pencil,
   Plus,
   Search,
@@ -17,18 +28,50 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { formatFriendlyFirestoreError } from '../firebase';
+import {
+  buildCandidateFolderPath,
+  buildCandidateFolderProtocolUrl,
+  sanitizeFolderSegment,
+  sanitizeLocalFileName,
+} from '../utils/candidateFolder';
+import {
+  addOrReplaceResumeLocalFile,
+  appendCandidateLocalDocuments,
+  deleteCandidateLocalFiles,
+  deleteSingleCandidateLocalDoc,
+  getCandidateDocSummaryMap,
+  getCandidateLocalFiles,
+  loadLocalBaseDirHandle,
+  readCandidateFilesFromLocalDir,
+  replaceCandidateLocalFiles,
+  saveLocalBaseDirHandle,
+  setCandidateDocAsResume,
+  storedDocToFile,
+  type CandidateDocSummary,
+  type LocalDirHandleLike,
+  type StoredCandidateDoc,
+} from '../utils/localCandidateDocs';
+import { CandidateFolderModal } from './CandidateFolderModal';
+import { ResumePreviewModal } from './ResumePreviewModal';
 import { exportCVTrackerToExcel } from '../services/excelService';
 import {
+  STANDARD_MASTER_DATA_CATALOG,
+  createCVLineupHistoryEntry,
   createCVTrackerRecord,
+  deleteCVLineupHistoryEntry,
   deleteCVTrackerRecord,
   mobilizeCVTrackerToUnderprocess,
   recordActivityLog,
+  updateCVLineupHistoryEntry,
   updateCVTrackerRecord,
 } from '../services/firestoreService';
 import {
+  CV_LINEUP_OUTCOMES,
   CV_TRACKER_COLUMNS,
   CV_TRACKER_EDIT_SECTIONS,
   EMPTY_CV_TRACKER_FIELDS,
+  type CVLineupHistoryEntry,
+  type CVLineupOutcome,
   type CVTrackerBaseFields,
   type CVTrackerEditSection,
   type CVTrackerRecord,
@@ -38,6 +81,28 @@ interface CVTrackerModuleProps {
   initialSelectedId?: string | null;
   onClearInitialSelection?: () => void;
   onNavigateToUnderprocess?: (candidateId: string) => void;
+}
+
+const CUSTOM_OPTION_SENTINEL = '__custom_entry__';
+
+function mergeUniqueOptions(
+  ...sources: Array<ReadonlyArray<string | undefined | null> | undefined>
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const list of sources) {
+    if (!list) continue;
+    for (const raw of list) {
+      const cleaned = (raw ?? '').trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(cleaned);
+      }
+    }
+  }
+  return result;
 }
 
 const DATE_FIELDS = new Set<keyof CVTrackerBaseFields>([
@@ -68,6 +133,55 @@ const SALARY_FIELDS: Array<keyof CVTrackerBaseFields> = [
 ];
 
 const PAGE_SIZE = 25;
+
+interface ParsedResumeResponse {
+  candidateName: string;
+  nationality: string;
+  age: string;
+  totalYearsExperience: string;
+  education: string;
+  email: string;
+  contactNumber: string;
+  driverLicense: string;
+  recruitmentCvReviewRemarks: string;
+  currentLocation: string;
+  yearsExperience: string;
+  certifications: string[];
+  fileName: string;
+}
+
+type LocalDirectoryHandle = LocalDirHandleLike;
+
+interface CandidateLocalDoc {
+  id: string;
+  file: File;
+  role: 'resume' | 'document';
+  savedLocation?: string;
+}
+
+const PARSEABLE_RESUME_EXTS = new Set(['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp']);
+
+function getFileExtension(name: string): string {
+  const idx = name.lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx).toLowerCase() : '';
+}
+
+function isParseableResumeFile(file: File): boolean {
+  return PARSEABLE_RESUME_EXTS.has(getFileExtension(file.name));
+}
+
+function pickBestResumeFile(files: File[]): File | null {
+  const parseable = files.filter(isParseableResumeFile);
+  if (parseable.length === 0) return null;
+  const resumeKeywordRegex = /(^|[\s._-])(cv|resume|curriculum|biodata|profile)([\s._-]|$)/i;
+  return parseable.find((f) => resumeKeywordRegex.test(f.name)) || parseable[0];
+}
+
+function formatFileSizeKb(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function parseNumericAmount(raw: string): number {
   if (!raw) return 0;
@@ -111,7 +225,57 @@ function getStatusBadgeClass(value: string): string {
   ) {
     return 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]';
   }
-  return 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]';
+  return 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3]';
+}
+
+type CVTrackerModalTab = CVTrackerEditSection | 'Lineup History';
+
+function getLineupOutcomeLabelColor(outcome: CVLineupOutcome): string {
+  switch (outcome) {
+    case 'Selected':
+      return 'text-[#15803D]';
+    case 'Rejected':
+    case 'Backed Out':
+      return 'text-[#B91C1C]';
+    case 'On Hold':
+      return 'text-[#B45309]';
+    case 'Shortlisted':
+    case 'Interview Scheduled':
+      return 'text-[#C84D00]';
+    default:
+      return 'text-[#323233]';
+  }
+}
+
+function inferLineupOutcomeFromForm(form: CVTrackerBaseFields): CVLineupOutcome {
+  const combined = [
+    form.interviewStatusClient,
+    form.interviewStatusDept,
+    form.departmentEvaluationResult,
+    form.statusOfHiringProcess,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (combined.includes('reject') || combined.includes('fail') || combined.includes('not suitable')) {
+    return 'Rejected';
+  }
+  if (combined.includes('backout') || combined.includes('backed out') || combined.includes('declin')) {
+    return 'Backed Out';
+  }
+  if (combined.includes('select') || combined.includes('pass') || combined.includes('hired')) {
+    return 'Selected';
+  }
+  if (combined.includes('hold')) {
+    return 'On Hold';
+  }
+  if (combined.includes('sched') || combined.includes('interview')) {
+    return 'Interview Scheduled';
+  }
+  if (combined.includes('shortlist')) {
+    return 'Shortlisted';
+  }
+  return 'Lined Up';
 }
 
 export function CVTrackerModule({
@@ -121,6 +285,8 @@ export function CVTrackerModule({
 }: CVTrackerModuleProps) {
   const {
     cvTracker,
+    cvLineupHistory,
+    criticalPositions,
     candidates,
     profile,
     permissions,
@@ -136,6 +302,7 @@ export function CVTrackerModule({
   const [interviewStatusClientFilter, setInterviewStatusClientFilter] = useState('');
   const [offerStatusFilter, setOfferStatusFilter] = useState('');
   const [mobilizationFilter, setMobilizationFilter] = useState('');
+  const [lineupFilter, setLineupFilter] = useState('');
   const [page, setPage] = useState(1);
 
   const [visibleKeys, setVisibleKeys] = useState<Set<keyof CVTrackerBaseFields>>(
@@ -147,7 +314,7 @@ export function CVTrackerModule({
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<CVTrackerRecord | null>(null);
-  const [activeSection, setActiveSection] = useState<CVTrackerEditSection>('Edit Candidate Info');
+  const [activeSection, setActiveSection] = useState<CVTrackerModalTab>('Edit Candidate Info');
   const [showAllSections, setShowAllSections] = useState(false);
   const [formState, setFormState] = useState<CVTrackerBaseFields>(EMPTY_CV_TRACKER_FIELDS);
   const [saving, setSaving] = useState(false);
@@ -155,6 +322,88 @@ export function CVTrackerModule({
   const [mobilizing, setMobilizing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [customInputFields, setCustomInputFields] = useState<Set<string>>(() => new Set());
+
+  function enableCustomInput(fieldKey: string) {
+    setCustomInputFields((prev) => {
+      const next = new Set(prev);
+      next.add(fieldKey);
+      return next;
+    });
+  }
+
+  function disableCustomInput(fieldKey: string) {
+    setCustomInputFields((prev) => {
+      if (!prev.has(fieldKey)) return prev;
+      const next = new Set(prev);
+      next.delete(fieldKey);
+      return next;
+    });
+  }
+
+  // Lineup History form state
+  const [lineupFormOpen, setLineupFormOpen] = useState(false);
+  const [editingLineupId, setEditingLineupId] = useState<string | null>(null);
+  const [lineupDepartment, setLineupDepartment] = useState('');
+  const [lineupClientName, setLineupClientName] = useState('');
+  const [lineupPosition, setLineupPosition] = useState('');
+  const [lineupDate, setLineupDate] = useState('');
+  const [lineupOutcome, setLineupOutcome] = useState<CVLineupOutcome>('Lined Up');
+  const [lineupRejectionReason, setLineupRejectionReason] = useState('');
+  const [lineupRemarks, setLineupRemarks] = useState('');
+  const [lineupUpdateActiveDept, setLineupUpdateActiveDept] = useState(false);
+  const [savingLineup, setSavingLineup] = useState(false);
+  const [confirmDeleteLineupId, setConfirmDeleteLineupId] = useState<string | null>(null);
+  const [deletingLineupId, setDeletingLineupId] = useState<string | null>(null);
+  const [liningUpRowId, setLiningUpRowId] = useState<string | null>(null);
+
+  // Resume upload auto-fill & local-drive save state (zero server file storage)
+  const [resumeParsing, setResumeParsing] = useState(false);
+  const [resumeDragOver, setResumeDragOver] = useState(false);
+  const [resumeParseError, setResumeParseError] = useState<string | null>(null);
+  const [resumeParseSummary, setResumeParseSummary] = useState<{
+    fileName: string;
+    filledFields: string[];
+    currentLocation: string;
+    yearsExperience: string;
+    certifications: string[];
+  } | null>(null);
+  const [candidateLocalDocs, setCandidateLocalDocs] = useState<CandidateLocalDoc[]>([]);
+  const [localBaseDirHandle, setLocalBaseDirHandle] = useState<LocalDirectoryHandle | null>(null);
+  const [organizeLocalSubfolders, setOrganizeLocalSubfolders] = useState(true);
+  const [savingToLocalDrive, setSavingToLocalDrive] = useState(false);
+  const [localSaveNotice, setLocalSaveNotice] = useState<string | null>(null);
+  const [copiedUncPath, setCopiedUncPath] = useState(false);
+  const [docSummaryMap, setDocSummaryMap] = useState<Record<string, CandidateDocSummary>>({});
+  const [previewTarget, setPreviewTarget] = useState<{
+    record: CVTrackerRecord | null;
+    candidateName: string;
+    positionApplied: string;
+    department: string;
+    saltNumber: string;
+    mode: 'resume' | 'document';
+    file: Blob | File | null;
+    fileName: string;
+    loading: boolean;
+  } | null>(null);
+  const [folderTarget, setFolderTarget] = useState<CVTrackerRecord | null>(null);
+  const [folderDocs, setFolderDocs] = useState<StoredCandidateDoc[]>([]);
+  const [folderLoading, setFolderLoading] = useState(false);
+  const [localDocsReady, setLocalDocsReady] = useState(true);
+  const resumeInputRef = useRef<HTMLInputElement>(null);
+  const extraDocsInputRef = useRef<HTMLInputElement>(null);
+
+  async function refreshDocSummaryMap() {
+    const map = await getCandidateDocSummaryMap();
+    setDocSummaryMap(map);
+  }
+
+  useEffect(() => {
+    void refreshDocSummaryMap();
+    void loadLocalBaseDirHandle().then((handle) => {
+      if (handle) setLocalBaseDirHandle(handle);
+    });
+  }, []);
 
   // Close columns popover on outside click
   useEffect(() => {
@@ -191,39 +440,48 @@ export function CVTrackerModule({
     interviewStatusClientFilter,
     offerStatusFilter,
     mobilizationFilter,
+    lineupFilter,
   ]);
 
   // Dynamic filter option lists
   const departmentOptions = useMemo(() => {
-    const set = new Set<string>(getDropdownOptions('departments'));
-    cvTracker.forEach((r) => {
-      if (r.departments) set.add(r.departments);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [cvTracker, getDropdownOptions]);
+    return mergeUniqueOptions(
+      getDropdownOptions('departments'),
+      criticalPositions.map((p) => p.department),
+      cvTracker.map((r) => r.departments),
+      cvLineupHistory.map((h) => h.department),
+      STANDARD_MASTER_DATA_CATALOG.departments
+    ).sort((a, b) => a.localeCompare(b));
+  }, [criticalPositions, cvLineupHistory, cvTracker, getDropdownOptions]);
 
   const priorityOptions = useMemo(() => {
-    const set = new Set<string>(['Urgent', 'High', 'Medium', 'Low']);
-    cvTracker.forEach((r) => {
-      if (r.priority) set.add(r.priority);
-    });
-    return Array.from(set);
+    return mergeUniqueOptions(
+      ['Top', 'Urgent', 'High', 'Medium', 'Low'],
+      cvTracker.map((r) => r.priority)
+    );
   }, [cvTracker]);
 
   const hiringStatusOptions = useMemo(() => {
-    const set = new Set<string>();
-    cvTracker.forEach((r) => {
-      if (r.statusOfHiringProcess) set.add(r.statusOfHiringProcess);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return mergeUniqueOptions(
+      [
+        'CV Review',
+        'Recruitment Interview',
+        'Department Shortlisting',
+        'Department Interview',
+        'Client Interview',
+        'Offer Stage',
+        'Mobilization',
+        'Closed / Rejected',
+      ],
+      cvTracker.map((r) => r.statusOfHiringProcess)
+    );
   }, [cvTracker]);
 
   const offerStatusOptions = useMemo(() => {
-    const set = new Set<string>();
-    cvTracker.forEach((r) => {
-      if (r.offerStatus) set.add(r.offerStatus);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return mergeUniqueOptions(
+      ['Issued', 'Accepted', 'Declined', 'Revised', 'Pending Approval', 'Negotiating'],
+      cvTracker.map((r) => r.offerStatus)
+    );
   }, [cvTracker]);
 
   const interviewStatusDeptSummary = useMemo(() => {
@@ -346,6 +604,43 @@ export function CVTrackerModule({
     };
   }, [cvTracker]);
 
+  // Map lineup history entries by CV Tracker candidate ID (newest first)
+  const lineupByCandidateId = useMemo(() => {
+    const map = new Map<string, CVLineupHistoryEntry[]>();
+    for (const entry of cvLineupHistory) {
+      const list = map.get(entry.cvTrackerId);
+      if (list) {
+        list.push(entry);
+      } else {
+        map.set(entry.cvTrackerId, [entry]);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          (b.lineupDate || '').localeCompare(a.lineupDate || '') ||
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+    }
+    return map;
+  }, [cvLineupHistory]);
+
+  const activeCandidateLineups = useMemo(
+    () => (editingRecord ? lineupByCandidateId.get(editingRecord.id) ?? [] : []),
+    [editingRecord, lineupByCandidateId]
+  );
+
+  const clientProjectOptions = useMemo(
+    () =>
+      mergeUniqueOptions(
+        getDropdownOptions('projects'),
+        criticalPositions.map((p) => p.project),
+        cvLineupHistory.map((h) => h.clientName),
+        STANDARD_MASTER_DATA_CATALOG.projects
+      ),
+    [criticalPositions, cvLineupHistory, getDropdownOptions]
+  );
+
   // Filtered & sorted rows
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -383,7 +678,23 @@ export function CVTrackerModule({
             return false;
           }
         }
+        const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+        if (lineupFilter) {
+          if (lineupFilter === '__has_lineups__' && rowLineups.length === 0) return false;
+          if (
+            lineupFilter === '__rejected__' &&
+            !rowLineups.some((e) => e.outcome === 'Rejected')
+          ) {
+            return false;
+          }
+          if (lineupFilter === '__no_lineups__' && rowLineups.length > 0) return false;
+        }
         if (q) {
+          const lineupHay = rowLineups
+            .map((e) =>
+              [e.department, e.clientName, e.positionApplied, e.outcome, e.rejectionReason, e.remarks].join(' ')
+            )
+            .join(' ');
           const hay = [
             String(r.srNo || ''),
             r.saltNumber,
@@ -398,6 +709,7 @@ export function CVTrackerModule({
             r.coordinator,
             r.processingAgent,
             r.candidateFinalStatus,
+            lineupHay,
           ]
             .join(' ')
             .toLowerCase();
@@ -408,6 +720,7 @@ export function CVTrackerModule({
       .sort((a, b) => (b.srNo || 0) - (a.srNo || 0));
   }, [
     cvTracker,
+    lineupByCandidateId,
     searchQuery,
     deptFilter,
     priorityFilter,
@@ -416,6 +729,7 @@ export function CVTrackerModule({
     interviewStatusClientFilter,
     offerStatusFilter,
     mobilizationFilter,
+    lineupFilter,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
@@ -438,7 +752,8 @@ export function CVTrackerModule({
       interviewStatusDeptFilter ||
       interviewStatusClientFilter ||
       offerStatusFilter ||
-      mobilizationFilter
+      mobilizationFilter ||
+      lineupFilter
   );
 
   function clearFilters() {
@@ -450,6 +765,7 @@ export function CVTrackerModule({
     setInterviewStatusClientFilter('');
     setOfferStatusFilter('');
     setMobilizationFilter('');
+    setLineupFilter('');
   }
 
   function toggleColumn(key: keyof CVTrackerBaseFields) {
@@ -480,6 +796,46 @@ export function CVTrackerModule({
     });
   }
 
+  function resetResumeParserState() {
+    setResumeParsing(false);
+    setResumeDragOver(false);
+    setResumeParseError(null);
+    setResumeParseSummary(null);
+    setCandidateLocalDocs([]);
+    setSavingToLocalDrive(false);
+    setLocalSaveNotice(null);
+    setCopiedUncPath(false);
+    if (resumeInputRef.current) {
+      resumeInputRef.current.value = '';
+    }
+    if (extraDocsInputRef.current) {
+      extraDocsInputRef.current.value = '';
+    }
+  }
+
+  function resetLineupFormState() {
+    setLineupFormOpen(false);
+    setEditingLineupId(null);
+    setLineupDepartment('');
+    setLineupClientName('');
+    setLineupPosition('');
+    setLineupDate(new Date().toISOString().slice(0, 10));
+    setLineupOutcome('Lined Up');
+    setLineupRejectionReason('');
+    setLineupRemarks('');
+    setLineupUpdateActiveDept(false);
+    setSavingLineup(false);
+    setConfirmDeleteLineupId(null);
+    setDeletingLineupId(null);
+    setCustomInputFields((prev) => {
+      const next = new Set(prev);
+      next.delete('lineup_department');
+      next.delete('lineup_client');
+      next.delete('lineup_position');
+      return next;
+    });
+  }
+
   function openAddModal() {
     const nextSr =
       cvTracker.reduce((max, r) => (r.srNo > max ? r.srNo : max), 0) + 1;
@@ -493,10 +849,14 @@ export function CVTrackerModule({
     setShowAllSections(false);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setCustomInputFields(new Set());
+    setLocalDocsReady(true);
+    resetResumeParserState();
+    resetLineupFormState();
     setModalOpen(true);
   }
 
-  function openEditModal(record: CVTrackerRecord, initialSection?: CVTrackerEditSection) {
+  function openEditModal(record: CVTrackerRecord, initialSection?: CVTrackerModalTab) {
     setEditingRecord(record);
     const { id: _id, createdBy: _cb, updatedBy: _ub, createdAt: _ca, updatedAt: _ua, ...base } =
       record;
@@ -505,15 +865,320 @@ export function CVTrackerModule({
     setShowAllSections(false);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setCustomInputFields(new Set());
+    setLocalDocsReady(false);
+    resetResumeParserState();
+    resetLineupFormState();
     setModalOpen(true);
+
+    void getCandidateLocalFiles(record.id)
+      .then((savedDocs) => {
+        if (savedDocs.length > 0) {
+          setCandidateLocalDocs((prev) =>
+            prev.length > 0
+              ? prev
+              : savedDocs.map((d) => ({
+                  id: d.id,
+                  file: storedDocToFile(d),
+                  role: d.role,
+                  savedLocation: d.savedLocation || 'Saved locally on this browser',
+                }))
+          );
+        }
+      })
+      .finally(() => {
+        setLocalDocsReady(true);
+      });
   }
 
   function closeModal() {
-    if (saving || mobilizing || deleting) return;
+    if (
+      saving ||
+      mobilizing ||
+      deleting ||
+      resumeParsing ||
+      savingToLocalDrive ||
+      savingLineup ||
+      Boolean(deletingLineupId)
+    ) {
+      return;
+    }
     setModalOpen(false);
     setEditingRecord(null);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setCustomInputFields(new Set());
+    resetResumeParserState();
+    resetLineupFormState();
+  }
+
+  function openNewLineupForm(prefillFromForm: boolean) {
+    setEditingLineupId(null);
+    setConfirmDeleteLineupId(null);
+    if (prefillFromForm) {
+      const inferred = inferLineupOutcomeFromForm(formState);
+      setLineupDepartment(formState.departments || '');
+      setLineupClientName(formState.recruitmentInterviewSendCvTo || '');
+      setLineupPosition(formState.positionApplied || '');
+      setLineupDate(
+        formState.interviewFeedbackDate ||
+          formState.interviewScheduledDate ||
+          formState.deptInterviewDate ||
+          formState.submissionDate ||
+          new Date().toISOString().slice(0, 10)
+      );
+      setLineupOutcome(inferred);
+      const feedbackNote = [formState.offerFeedback, formState.recruitmentInterviewRemarks]
+        .filter((s) => Boolean(s && s.trim()))
+        .join(' | ');
+      setLineupRejectionReason(inferred === 'Rejected' ? feedbackNote : '');
+      setLineupRemarks(inferred === 'Rejected' ? '' : feedbackNote);
+      setLineupUpdateActiveDept(false);
+    } else {
+      setLineupDepartment('');
+      setLineupClientName('');
+      setLineupPosition(formState.positionApplied || '');
+      setLineupDate(new Date().toISOString().slice(0, 10));
+      setLineupOutcome('Lined Up');
+      setLineupRejectionReason('');
+      setLineupRemarks('');
+      setLineupUpdateActiveDept(false);
+    }
+    setLineupFormOpen(true);
+  }
+
+  function openEditLineupForm(entry: CVLineupHistoryEntry) {
+    setEditingLineupId(entry.id);
+    setConfirmDeleteLineupId(null);
+    setLineupDepartment(entry.department);
+    setLineupClientName(entry.clientName);
+    setLineupPosition(entry.positionApplied);
+    setLineupDate(entry.lineupDate);
+    setLineupOutcome(entry.outcome);
+    setLineupRejectionReason(entry.rejectionReason);
+    setLineupRemarks(entry.remarks);
+    setLineupUpdateActiveDept(false);
+    setLineupFormOpen(true);
+  }
+
+  async function handleSaveLineupEntry() {
+    if (!profile || !editingRecord) return;
+    if (!lineupDepartment.trim()) {
+      notify('error', 'Department is required (e.g. TSS, QA/QC, NDT).');
+      return;
+    }
+    if (lineupOutcome === 'Rejected' && !lineupRejectionReason.trim()) {
+      notify('error', 'Please enter the reason of rejection so other departments can review it.');
+      return;
+    }
+
+    setSavingLineup(true);
+    try {
+      if (editingLineupId) {
+        const target = activeCandidateLineups.find((e) => e.id === editingLineupId);
+        if (!target) {
+          throw new Error('Lineup entry not found.');
+        }
+        await updateCVLineupHistoryEntry(profile, target, {
+          department: lineupDepartment,
+          clientName: lineupClientName,
+          positionApplied: lineupPosition,
+          lineupDate,
+          outcome: lineupOutcome,
+          rejectionReason: lineupRejectionReason,
+          remarks: lineupRemarks,
+        });
+        notify('success', `Updated lineup entry for ${lineupDepartment}.`);
+      } else {
+        await createCVLineupHistoryEntry(profile, editingRecord, {
+          department: lineupDepartment,
+          clientName: lineupClientName,
+          positionApplied: lineupPosition,
+          lineupDate,
+          outcome: lineupOutcome,
+          rejectionReason: lineupRejectionReason,
+          remarks: lineupRemarks,
+          updateActiveTracker: lineupUpdateActiveDept,
+        });
+        if (lineupUpdateActiveDept) {
+          setFormState((prev) => ({
+            ...prev,
+            departments: lineupDepartment.trim(),
+            positionApplied: lineupPosition.trim() || prev.positionApplied,
+          }));
+          setEditingRecord((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  departments: lineupDepartment.trim(),
+                  positionApplied: lineupPosition.trim() || prev.positionApplied,
+                }
+              : prev
+          );
+        }
+        notify('success', `Logged ${lineupDepartment} lineup history for ${editingRecord.candidateName}.`);
+      }
+      resetLineupFormState();
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setSavingLineup(false);
+    }
+  }
+
+  async function handleDeleteLineupEntry(entry: CVLineupHistoryEntry) {
+    if (!profile) return;
+    setDeletingLineupId(entry.id);
+    try {
+      await deleteCVLineupHistoryEntry(profile, entry);
+      notify('success', `Removed ${entry.department} lineup entry.`);
+      setConfirmDeleteLineupId(null);
+      if (editingLineupId === entry.id) {
+        resetLineupFormState();
+      }
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setDeletingLineupId(null);
+    }
+  }
+
+  async function handleQuickLineDepartment(row: CVTrackerRecord, nextDepartment: string) {
+    if (!profile || !permissions.canEditCandidate) return;
+    const trimmedDept = nextDepartment.trim();
+    if (!trimmedDept) return;
+
+    setLiningUpRowId(row.id);
+    try {
+      await createCVLineupHistoryEntry(profile, row, {
+        department: trimmedDept,
+        clientName: row.recruitmentInterviewSendCvTo || '',
+        positionApplied: row.positionApplied || '',
+        lineupDate: new Date().toISOString().slice(0, 10),
+        outcome: 'Lined Up',
+        rejectionReason: '',
+        remarks: 'Lined up from CV Tracker list',
+        updateActiveTracker: true,
+      });
+      notify('success', `Lined up ${row.candidateName} to ${trimmedDept}.`);
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setLiningUpRowId(null);
+    }
+  }
+
+  async function syncCandidateDocsFromConnectedFolder(
+    row: CVTrackerRecord
+  ): Promise<StoredCandidateDoc[]> {
+    if (!localBaseDirHandle) return getCandidateLocalFiles(row.id);
+    const diskFiles = await readCandidateFilesFromLocalDir(
+      localBaseDirHandle,
+      row.departments,
+      row.candidateName
+    );
+    if (diskFiles.length === 0) {
+      return getCandidateLocalFiles(row.id);
+    }
+
+    const existing = await getCandidateLocalFiles(row.id);
+    const hasResumeAlready = existing.some((d) => d.role === 'resume');
+    const merged: Array<{
+      id: string;
+      file: File;
+      role: 'resume' | 'document';
+      savedLocation?: string;
+    }> = existing.map((d) => ({
+      id: d.id,
+      file: storedDocToFile(d),
+      role: d.role,
+      savedLocation: d.savedLocation,
+    }));
+
+    const bestResume = !hasResumeAlready ? pickBestResumeFile(diskFiles) : null;
+    for (const f of diskFiles) {
+      const idx = merged.findIndex((m) => m.file.name === f.name && m.file.size === f.size);
+      const role: 'resume' | 'document' = bestResume && f === bestResume ? 'resume' : 'document';
+      const loc = `Local folder (${localBaseDirHandle.name})`;
+      if (idx >= 0) {
+        merged[idx] = { ...merged[idx], file: f, savedLocation: loc };
+      } else {
+        merged.push({
+          id: `${row.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          file: f,
+          role,
+          savedLocation: loc,
+        });
+      }
+    }
+
+    await replaceCandidateLocalFiles(row.id, merged);
+    await refreshDocSummaryMap();
+    return getCandidateLocalFiles(row.id);
+  }
+
+  async function openReviewResumeForRecord(row: CVTrackerRecord) {
+    setPreviewTarget({
+      record: row,
+      candidateName: row.candidateName,
+      positionApplied: row.positionApplied,
+      department: row.departments,
+      saltNumber: row.saltNumber,
+      mode: 'resume',
+      file: null,
+      fileName: '',
+      loading: true,
+    });
+
+    let docs = await getCandidateLocalFiles(row.id);
+    let resumeDoc =
+      docs.find((d) => d.role === 'resume') ||
+      docs.find((d) => isParseableResumeFile(storedDocToFile(d))) ||
+      null;
+
+    if (!resumeDoc && localBaseDirHandle) {
+      docs = await syncCandidateDocsFromConnectedFolder(row);
+      resumeDoc =
+        docs.find((d) => d.role === 'resume') ||
+        docs.find((d) => isParseableResumeFile(storedDocToFile(d))) ||
+        null;
+    }
+
+    setPreviewTarget((prev) =>
+      prev && prev.record?.id === row.id
+        ? {
+            ...prev,
+            file: resumeDoc ? resumeDoc.blob : null,
+            fileName: resumeDoc ? resumeDoc.fileName : '',
+            loading: false,
+          }
+        : prev
+    );
+  }
+
+  async function openCandidateFolderForRecord(row: CVTrackerRecord) {
+    setFolderTarget(row);
+    setFolderLoading(true);
+    try {
+      const docs = await getCandidateLocalFiles(row.id);
+      setFolderDocs(docs);
+    } finally {
+      setFolderLoading(false);
+    }
+  }
+
+  function openQueuedDocPreview(docItem: CandidateLocalDoc) {
+    setPreviewTarget({
+      record: editingRecord,
+      candidateName: formState.candidateName || editingRecord?.candidateName || 'Candidate',
+      positionApplied: formState.positionApplied,
+      department: formState.departments,
+      saltNumber: formState.saltNumber,
+      mode: docItem.role,
+      file: docItem.file,
+      fileName: docItem.file.name,
+      loading: false,
+    });
   }
 
   function handleFieldChange(key: keyof CVTrackerBaseFields, value: string) {
@@ -521,6 +1186,356 @@ export function CVTrackerModule({
       ...prev,
       [key]: key === 'srNo' ? Math.max(0, Number(value) || 0) : value,
     }));
+  }
+
+  function appendCandidateLocalFiles(incoming: FileList | File[] | null | undefined, resumeFile?: File | null) {
+    if (!incoming) return;
+    const list = Array.from(incoming);
+    if (list.length === 0) return;
+
+    setCandidateLocalDocs((prev) => {
+      const next = [...prev];
+      for (const f of list) {
+        const isResume = Boolean(resumeFile && f === resumeFile);
+        const existingIdx = next.findIndex(
+          (item) => item.file.name === f.name && item.file.size === f.size
+        );
+        if (existingIdx >= 0) {
+          next[existingIdx] = {
+            ...next[existingIdx],
+            file: f,
+            role: isResume ? 'resume' : next[existingIdx].role,
+          };
+        } else {
+          next.push({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            file: f,
+            role: isResume ? 'resume' : 'document',
+          });
+        }
+      }
+      if (resumeFile) {
+        for (let i = 0; i < next.length; i++) {
+          if (next[i].file !== resumeFile && next[i].role === 'resume') {
+            next[i] = { ...next[i], role: 'document' };
+          }
+        }
+      }
+      return next;
+    });
+  }
+
+  async function parseSingleResumeFile(file: File) {
+    setResumeParseError(null);
+    setResumeParseSummary(null);
+    setResumeParsing(true);
+
+    try {
+      const body = new FormData();
+      body.append('resume', file);
+
+      const response = await fetch('/api/cv-tracker/parse-resume', {
+        method: 'POST',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        data?: ParsedResumeResponse;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.data) {
+        throw new Error(payload.error || 'Could not extract details from the uploaded resume.');
+      }
+
+      const extracted = payload.data;
+
+      // Normalize nationality and driver license against droplist options when there is a case-insensitive match
+      const matchedNationality =
+        datalistMap.nationality?.find(
+          (opt) => opt.toLowerCase() === extracted.nationality.toLowerCase()
+        ) || extracted.nationality;
+      const matchedDriverLicense =
+        datalistMap.driverLicense?.find(
+          (opt) => opt.toLowerCase() === extracted.driverLicense.toLowerCase()
+        ) || extracted.driverLicense;
+
+      const filledFields: string[] = [];
+
+      // Explicitly exclude SALT Number, Departments, Position Applied, Position Level, and Priority so HR enters them manually
+      setFormState((prev) => {
+        const next = { ...prev };
+        const shouldFill = (currentVal: string, newVal: string) =>
+          Boolean(newVal) && (!editingRecord || !currentVal.trim());
+
+        if (shouldFill(prev.candidateName, extracted.candidateName)) {
+          next.candidateName = extracted.candidateName;
+          filledFields.push('Candidate Name');
+        }
+        if (shouldFill(prev.nationality, matchedNationality)) {
+          next.nationality = matchedNationality;
+          filledFields.push('Nationality');
+        }
+        if (shouldFill(prev.age, extracted.age)) {
+          next.age = extracted.age;
+          filledFields.push('Age');
+        }
+        const parsedExp = extracted.totalYearsExperience || extracted.yearsExperience;
+        if (shouldFill(prev.totalYearsExperience, parsedExp)) {
+          next.totalYearsExperience = parsedExp;
+          filledFields.push('Total Years Experience');
+        }
+        if (shouldFill(prev.education, extracted.education)) {
+          next.education = extracted.education;
+          filledFields.push('Education');
+        }
+        if (shouldFill(prev.email, extracted.email)) {
+          next.email = extracted.email;
+          filledFields.push('Email');
+        }
+        if (shouldFill(prev.contactNumber, extracted.contactNumber)) {
+          next.contactNumber = extracted.contactNumber;
+          filledFields.push('Contact Number');
+        }
+        if (shouldFill(prev.driverLicense, matchedDriverLicense)) {
+          next.driverLicense = matchedDriverLicense;
+          filledFields.push('Driver License');
+        }
+        if (
+          extracted.recruitmentCvReviewRemarks &&
+          !prev.recruitmentCvReviewRemarks.trim()
+        ) {
+          next.recruitmentCvReviewRemarks = extracted.recruitmentCvReviewRemarks;
+          filledFields.push('CV Review Remarks');
+        }
+
+        return next;
+      });
+
+      setResumeParseSummary({
+        fileName: extracted.fileName || file.name,
+        filledFields,
+        currentLocation: extracted.currentLocation,
+        yearsExperience: extracted.yearsExperience,
+        certifications: extracted.certifications || [],
+      });
+
+      if (filledFields.length > 0) {
+        notify(
+          'success',
+          `Auto-filled ${filledFields.length} field${filledFields.length === 1 ? '' : 's'} from ${file.name}. Assign SALT, Department, Position Applied, Position Level & Priority manually.`
+        );
+      } else {
+        notify(
+          'info',
+          `Parsed ${file.name}. Existing values were kept; assign SALT, Department & Position manually.`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to parse resume.';
+      setResumeParseError(msg);
+      notify('error', msg);
+    } finally {
+      setResumeParsing(false);
+    }
+  }
+
+  async function handleResumeFilesSelected(fileList: FileList | File[] | null | undefined) {
+    if (!fileList) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const resumeFile = pickBestResumeFile(files);
+    appendCandidateLocalFiles(files, resumeFile);
+
+    if (resumeInputRef.current) {
+      resumeInputRef.current.value = '';
+    }
+
+    if (!resumeFile) {
+      const msg =
+        'Added files to local save queue, but none were PDF, DOCX, TXT, or image resumes to parse.';
+      setResumeParseError(msg);
+      notify('info', msg);
+      return;
+    }
+
+    await parseSingleResumeFile(resumeFile);
+  }
+
+  function handleAddSupportingDocs(fileList: FileList | File[] | null | undefined) {
+    if (!fileList || fileList.length === 0) return;
+    appendCandidateLocalFiles(fileList, null);
+    if (extraDocsInputRef.current) {
+      extraDocsInputRef.current.value = '';
+    }
+    notify(
+      'info',
+      `Added ${fileList.length} candidate document${fileList.length === 1 ? '' : 's'} to the local-drive save queue.`
+    );
+  }
+
+  function triggerBrowserDownloadFallback(file: File, prefixCandidate: boolean) {
+    const cleanName = sanitizeLocalFileName(file.name);
+    const cleanCand = sanitizeFolderSegment(formState.candidateName || '');
+    const downloadName =
+      prefixCandidate && cleanCand && !cleanName.toLowerCase().includes(cleanCand.toLowerCase())
+        ? `${cleanCand} - ${cleanName}`
+        : cleanName;
+
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function saveSingleDocToLocal(docItem: CandidateLocalDoc) {
+    const savePicker = (
+      window as unknown as {
+        showSaveFilePicker?: (opts?: { suggestedName?: string }) => Promise<{
+          createWritable: () => Promise<{
+            write: (data: Blob) => Promise<void>;
+            close: () => Promise<void>;
+          }>;
+        }>;
+      }
+    ).showSaveFilePicker;
+
+    const cleanName = sanitizeLocalFileName(docItem.file.name);
+    if (typeof savePicker === 'function') {
+      try {
+        const fileHandle = await savePicker({ suggestedName: cleanName });
+        const writable = await fileHandle.createWritable();
+        await writable.write(docItem.file);
+        await writable.close();
+        setCandidateLocalDocs((prev) =>
+          prev.map((d) =>
+            d.id === docItem.id ? { ...d, savedLocation: 'Saved to local drive' } : d
+          )
+        );
+        notify('success', `Saved "${cleanName}" directly to your local drive.`);
+        return;
+      } catch (err) {
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'AbortError') return;
+        // Fall through to browser download when blocked in embedded frame
+      }
+    }
+
+    triggerBrowserDownloadFallback(docItem.file, true);
+    setCandidateLocalDocs((prev) =>
+      prev.map((d) =>
+        d.id === docItem.id ? { ...d, savedLocation: 'Downloaded to local Downloads' } : d
+      )
+    );
+    notify('success', `Saved "${cleanName}" via browser local download (zero server storage).`);
+  }
+
+  async function saveAllDocsToLocalFolder(
+    forcePickNewFolder = false,
+    overrideDocs?: CandidateLocalDoc[],
+    overrideDepartment?: string,
+    overrideCandidateName?: string
+  ) {
+    const docsToSave = overrideDocs ?? candidateLocalDocs;
+    if (docsToSave.length === 0) return;
+    setLocalSaveNotice(null);
+
+    const dirPicker = (
+      window as unknown as {
+        showDirectoryPicker?: (opts?: {
+          mode?: 'read' | 'readwrite';
+        }) => Promise<LocalDirectoryHandle>;
+      }
+    ).showDirectoryPicker;
+
+    if (typeof dirPicker !== 'function') {
+      for (const docItem of docsToSave) {
+        triggerBrowserDownloadFallback(docItem.file, true);
+      }
+      if (!overrideDocs) {
+        setCandidateLocalDocs((prev) =>
+          prev.map((d) => ({ ...d, savedLocation: 'Downloaded to local PC' }))
+        );
+      }
+      setLocalSaveNotice(
+        'Direct folder picking requires Chrome or Edge — files were saved using your browser Downloads instead (nothing saved on server).'
+      );
+      return;
+    }
+
+    setSavingToLocalDrive(true);
+    try {
+      let baseHandle = forcePickNewFolder ? null : localBaseDirHandle;
+      if (!baseHandle) {
+        baseHandle = await dirPicker({ mode: 'readwrite' });
+        setLocalBaseDirHandle(baseHandle);
+        void saveLocalBaseDirHandle(baseHandle);
+      }
+
+      let targetHandle: LocalDirectoryHandle = baseHandle;
+      const pathSegments: string[] = [baseHandle.name];
+
+      if (organizeLocalSubfolders) {
+        const deptSeg = sanitizeFolderSegment(overrideDepartment ?? formState.departments ?? '');
+        const candSeg = sanitizeFolderSegment(overrideCandidateName ?? formState.candidateName ?? '');
+        if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+          targetHandle = await targetHandle.getDirectoryHandle(deptSeg, { create: true });
+          pathSegments.push(deptSeg);
+        }
+        if (candSeg && targetHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
+          targetHandle = await targetHandle.getDirectoryHandle(candSeg, { create: true });
+          pathSegments.push(candSeg);
+        }
+      }
+
+      const folderLabel = pathSegments.join('\\');
+      for (const docItem of docsToSave) {
+        const safeFileName = sanitizeLocalFileName(docItem.file.name);
+        const fileHandle = await targetHandle.getFileHandle(safeFileName, { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(docItem.file);
+        await writable.close();
+      }
+
+      if (!overrideDocs) {
+        setCandidateLocalDocs((prev) =>
+          prev.map((d) => ({ ...d, savedLocation: `Saved in ${folderLabel}` }))
+        );
+      }
+      setLocalSaveNotice(
+        `Saved ${docsToSave.length} file${docsToSave.length === 1 ? '' : 's'} directly to "${folderLabel}" on your local drive.`
+      );
+      notify(
+        'success',
+        `Saved ${docsToSave.length} candidate file${docsToSave.length === 1 ? '' : 's'} to ${folderLabel}.`
+      );
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'AbortError') return;
+      // Fallback gracefully when embedded preview iframe blocks showDirectoryPicker
+      for (const docItem of docsToSave) {
+        triggerBrowserDownloadFallback(docItem.file, true);
+      }
+      if (!overrideDocs) {
+        setCandidateLocalDocs((prev) =>
+          prev.map((d) => ({ ...d, savedLocation: 'Downloaded to local PC' }))
+        );
+      }
+      setLocalSaveNotice(
+        'Direct folder selection is blocked inside an embedded preview frame, so files were saved via browser download instead. Open on your localhost tab (e.g. XAMPP) for 1-click folder saving.'
+      );
+      notify('info', 'Files saved to local Downloads (open in localhost tab for direct folder writing).');
+    } finally {
+      setSavingToLocalDrive(false);
+    }
   }
 
   async function handleSave() {
@@ -531,18 +1546,30 @@ export function CVTrackerModule({
     }
     setSaving(true);
     try {
+      let targetRecordId = editingRecord?.id ?? '';
       if (editingRecord) {
         await updateCVTrackerRecord(
           profile,
           editingRecord,
-          formState,
+          { ...formState, srNo: editingRecord.srNo },
           showAllSections ? 'All Sections' : activeSection
         );
         notify('success', `Updated CV Tracker record for ${formState.candidateName}.`);
       } else {
-        await createCVTrackerRecord(profile, formState);
-        notify('success', `Added ${formState.candidateName} to CV Tracker.`);
+        const nextSrNo =
+          cvTracker.reduce((max, r) => (r.srNo > max ? r.srNo : max), 0) + 1;
+        targetRecordId = await createCVTrackerRecord(profile, { ...formState, srNo: nextSrNo });
+        notify(
+          'success',
+          `Added ${formState.candidateName} to CV Tracker (SR #${nextSrNo}).`
+        );
       }
+
+      if (targetRecordId && (localDocsReady || candidateLocalDocs.length > 0)) {
+        await replaceCandidateLocalFiles(targetRecordId, candidateLocalDocs);
+        await refreshDocSummaryMap();
+      }
+
       setModalOpen(false);
       setEditingRecord(null);
     } catch (err) {
@@ -583,6 +1610,8 @@ export function CVTrackerModule({
     setDeleting(true);
     try {
       await deleteCVTrackerRecord(profile, editingRecord);
+      await deleteCandidateLocalFiles(editingRecord.id);
+      await refreshDocSummaryMap();
       notify('success', `Deleted CV Tracker record for ${editingRecord.candidateName}.`);
       setModalOpen(false);
       setEditingRecord(null);
@@ -596,7 +1625,9 @@ export function CVTrackerModule({
 
   async function handleExport() {
     if (!profile) return;
-    exportCVTrackerToExcel(filteredRows, 'cv-tracker-export');
+    const exportedIds = new Set(filteredRows.map((r) => r.id));
+    const matchingLineups = cvLineupHistory.filter((h) => exportedIds.has(h.cvTrackerId));
+    exportCVTrackerToExcel(filteredRows, 'cv-tracker-export', matchingLineups);
     try {
       await recordActivityLog(profile, {
         action: 'CV Tracker Exported',
@@ -604,7 +1635,9 @@ export function CVTrackerModule({
         recordId: 'export',
         recordRef: `${filteredRows.length} rows`,
         previousValue: '',
-        updatedValue: 'Exported 47-column CV Tracker Excel sheet',
+        updatedValue: `Exported ${CV_TRACKER_COLUMNS.length}-column CV Tracker Excel sheet${
+          matchingLineups.length > 0 ? ` + ${matchingLineups.length} lineup history rows` : ''
+        }`,
       });
     } catch {
       // Non-blocking audit log on client download
@@ -618,42 +1651,258 @@ export function CVTrackerModule({
     [formState]
   );
 
-  // Datalist options for smooth standardized data entry without restricting custom values
+  // Unified dropdown option lists synced with Master Data, Critical Positions, standard catalog, and live CV Tracker entries
   const datalistMap = useMemo(() => {
+    const deptList = mergeUniqueOptions(
+      getDropdownOptions('departments'),
+      criticalPositions.map((p) => p.department),
+      cvTracker.map((r) => r.departments),
+      cvLineupHistory.map((h) => h.department),
+      STANDARD_MASTER_DATA_CATALOG.departments
+    );
+    const positionList = mergeUniqueOptions(
+      getDropdownOptions('positions'),
+      criticalPositions.map((p) => p.position),
+      cvTracker.map((r) => r.positionApplied),
+      cvLineupHistory.map((h) => h.positionApplied),
+      STANDARD_MASTER_DATA_CATALOG.positions
+    );
+    const projectList = mergeUniqueOptions(
+      getDropdownOptions('projects'),
+      criticalPositions.map((p) => p.project),
+      cvLineupHistory.map((h) => h.clientName),
+      STANDARD_MASTER_DATA_CATALOG.projects
+    );
+
     return {
-      departments: getDropdownOptions('departments'),
-      nationality: getDropdownOptions('nationalities'),
-      positionApplied: getDropdownOptions('positions'),
-      sourceAgent: getDropdownOptions('sources'),
-      processingAgent: getDropdownOptions('processing_agents'),
-      priority: ['Urgent', 'High', 'Medium', 'Low'],
-      driverLicense: ['Valid UAE', 'Valid KSA', 'Valid GCC', 'Home Country', 'International', 'None'],
-      recruitmentCvReviewResult: ['Shortlisted', 'Suitable', 'On Hold', 'Rejected', 'Pending Review'],
-      offerAcceptance: ['Accepted', 'Pending', 'Declined', 'Negotiating'],
-      statusOfHiringProcess: [
-        'CV Review',
-        'Recruitment Interview',
-        'Department Shortlisting',
-        'Department Interview',
-        'Client Interview',
-        'Offer Stage',
-        'Mobilization',
-        'Closed / Rejected',
-      ],
-      recruitmentInterviewResult: ['Recommended', 'Shortlisted', 'On Hold', 'Not Suitable'],
-      departmentEvaluationResult: ['Shortlisted', 'Selected', 'On Hold', 'Rejected'],
-      interviewStatusDept: ['Scheduled', 'Completed - Passed', 'Completed - Failed', 'No Show', 'Rescheduled'],
-      interviewStatusClient: ['Scheduled', 'Selected', 'On Hold', 'Rejected', 'Pending Feedback'],
-      offerStatus: ['Issued', 'Accepted', 'Declined', 'Revised', 'Pending Approval'],
-      proceedToMobilization: ['Yes', 'No', 'Pending', 'On Hold'],
-      candidateFinalStatus: ['Mobilizing', 'Offer Accepted', 'In Process', 'Backed Out', 'Rejected', 'Joined'],
+      departments: deptList,
+      positionApplied: positionList,
+      positionLevel: mergeUniqueOptions(
+        criticalPositions.map((p) => p.position),
+        cvTracker.map((r) => r.positionLevel)
+      ),
+      priority: mergeUniqueOptions(
+        ['Top', 'Urgent', 'High', 'Medium', 'Low'],
+        cvTracker.map((r) => r.priority)
+      ),
+      nationality: mergeUniqueOptions(
+        getDropdownOptions('nationalities'),
+        cvTracker.map((r) => r.nationality),
+        STANDARD_MASTER_DATA_CATALOG.nationalities
+      ),
+      driverLicense: mergeUniqueOptions(
+        getDropdownOptions('driving_license'),
+        ['Valid KSA', 'Valid GCC', 'Valid UAE', 'Home Country', 'International', 'None'],
+        cvTracker.map((r) => r.driverLicense),
+        STANDARD_MASTER_DATA_CATALOG.driving_license
+      ),
+      recruiter: mergeUniqueOptions(
+        cvTracker.map((r) => r.recruiter),
+        profile?.displayName ? [profile.displayName] : []
+      ),
+      sourceAgent: mergeUniqueOptions(
+        getDropdownOptions('sources'),
+        cvTracker.map((r) => r.sourceAgent),
+        STANDARD_MASTER_DATA_CATALOG.sources
+      ),
+      recruitmentCvReviewResult: mergeUniqueOptions(
+        [
+          'CV is Suitable',
+          'Shortlisted',
+          'Suitable',
+          'Pending Review',
+          'On Hold',
+          'Rejected',
+          'CV Not Suitable',
+        ],
+        cvTracker.map((r) => r.recruitmentCvReviewResult)
+      ),
+      coordinator: mergeUniqueOptions(
+        cvTracker.map((r) => r.coordinator),
+        profile?.displayName ? [profile.displayName] : []
+      ),
+      offerAcceptance: mergeUniqueOptions(
+        ['Accepted', 'Pending', 'Declined', 'Negotiating', 'Yes', 'No'],
+        cvTracker.map((r) => r.offerAcceptance)
+      ),
+      statusOfHiringProcess: mergeUniqueOptions(
+        [
+          'CV Review',
+          'Recruitment Interview',
+          'Department Shortlisting',
+          'Department Interview',
+          'Client Interview',
+          'Offer Stage',
+          'Mobilization',
+          'Closed / Rejected',
+        ],
+        cvTracker.map((r) => r.statusOfHiringProcess)
+      ),
+      recruitmentInterviewResult: mergeUniqueOptions(
+        ['Recommended', 'Shortlisted', 'Suitable', 'Pending', 'On Hold', 'Not Suitable', 'Rejected'],
+        cvTracker.map((r) => r.recruitmentInterviewResult)
+      ),
+      recruitmentInterviewSendCvTo: mergeUniqueOptions(
+        deptList,
+        projectList,
+        cvTracker.map((r) => r.recruitmentInterviewSendCvTo)
+      ),
+      departmentEvaluationResult: mergeUniqueOptions(
+        [
+          'Department Evaluation - Accepted',
+          'Department Evaluation - Pending',
+          'Department Evaluation - Rejected',
+          'Shortlisted',
+          'Selected',
+          'On Hold',
+          'Rejected',
+        ],
+        cvTracker.map((r) => r.departmentEvaluationResult)
+      ),
+      interviewStatusDept: mergeUniqueOptions(
+        [
+          'Pending for Interview',
+          'Accepted for Mobilization',
+          'Accepted for Client Interview',
+          'Rejected',
+          'Scheduled',
+          'Completed - Passed',
+          'Completed - Failed',
+          'No Show',
+          'Rescheduled',
+          'On Hold',
+        ],
+        cvTracker.map((r) => r.interviewStatusDept)
+      ),
+      interviewStatusClient: mergeUniqueOptions(
+        [
+          'Pending for Interview',
+          'Scheduled',
+          'Recommended to Hire',
+          'Selected',
+          'Pending Feedback',
+          'On Hold',
+          'Rejected',
+          'No Show',
+          'Rescheduled',
+        ],
+        cvTracker.map((r) => r.interviewStatusClient)
+      ),
+      offerStatus: mergeUniqueOptions(
+        ['Issued', 'Accepted', 'Declined', 'Revised', 'Pending Approval', 'Negotiating'],
+        cvTracker.map((r) => r.offerStatus)
+      ),
+      proceedToMobilization: mergeUniqueOptions(
+        ['Yes', 'No', 'Pending', 'On Hold'],
+        cvTracker.map((r) => r.proceedToMobilization)
+      ),
+      processingAgent: mergeUniqueOptions(
+        getDropdownOptions('processing_agents'),
+        cvTracker.map((r) => r.processingAgent),
+        STANDARD_MASTER_DATA_CATALOG.processing_agents
+      ),
+      candidateFinalStatus: mergeUniqueOptions(
+        getDropdownOptions('final_status'),
+        [
+          'In Process',
+          'Offer Accepted',
+          'Mobilizing',
+          'Underprocess',
+          'Ready to Travel',
+          'Joined',
+          'On Hold',
+          'Backed Out',
+          'Rejected',
+          'Closed',
+        ],
+        cvTracker.map((r) => r.candidateFinalStatus),
+        STANDARD_MASTER_DATA_CATALOG.final_status
+      ),
     } as Partial<Record<keyof CVTrackerBaseFields, string[]>>;
-  }, [getDropdownOptions]);
+  }, [criticalPositions, cvLineupHistory, cvTracker, getDropdownOptions, profile?.displayName]);
+
+  function renderDroplistControl(params: {
+    id: string;
+    fieldKey: string;
+    value: string;
+    options: string[];
+    placeholder: string;
+    customPlaceholder?: string;
+    disabled?: boolean;
+    onChange: (nextVal: string) => void;
+  }) {
+    const {
+      id,
+      fieldKey,
+      value,
+      options,
+      placeholder,
+      customPlaceholder,
+      disabled = false,
+      onChange,
+    } = params;
+
+    const isCustomMode = customInputFields.has(fieldKey);
+    const trimmedVal = value.trim();
+    const hasExactOption = trimmedVal !== '' && options.includes(value);
+
+    if (isCustomMode) {
+      return (
+        <div className="flex items-center gap-1.5">
+          <input
+            id={id}
+            type="text"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            disabled={disabled}
+            placeholder={customPlaceholder || placeholder}
+            autoFocus
+            className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-[#FF6900] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+          />
+          <button
+            type="button"
+            onClick={() => disableCustomInput(fieldKey)}
+            disabled={disabled}
+            title="Switch back to dropdown list"
+            className="px-2.5 py-2 text-[11px] font-semibold text-[#2C2C31] bg-[#F6F6F6] hover:bg-[#EAEAEA] border border-[#E3E3E3] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            List
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => {
+          if (e.target.value === CUSTOM_OPTION_SENTINEL) {
+            enableCustomInput(fieldKey);
+          } else {
+            onChange(e.target.value);
+          }
+        }}
+        disabled={disabled}
+        className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+      >
+        <option value="">{placeholder}</option>
+        {trimmedVal !== '' && !hasExactOption && <option value={value}>{value}</option>}
+        {options.map((opt) => (
+          <option key={opt} value={opt}>
+            {opt}
+          </option>
+        ))}
+        <option value={CUSTOM_OPTION_SENTINEL}>+ Type custom value...</option>
+      </select>
+    );
+  }
 
   function renderFieldInput(col: (typeof CV_TRACKER_COLUMNS)[number]) {
     const val = formState[col.key];
-    const listId = datalistMap[col.key] ? `cvt-list-${col.key}` : undefined;
+    const dropdownOptions = datalistMap[col.key];
     const isRequired = col.key === 'candidateName';
+    const isDisabled = !permissions.canEditCandidate && Boolean(editingRecord);
 
     if (TEXTAREA_FIELDS.has(col.key)) {
       return (
@@ -669,23 +1918,73 @@ export function CVTrackerModule({
             rows={3}
             value={String(val ?? '')}
             onChange={(e) => handleFieldChange(col.key, e.target.value)}
-            disabled={!permissions.canEditCandidate && Boolean(editingRecord)}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20 focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+            disabled={isDisabled}
+            className="w-full px-3 py-2 text-xs bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
           />
         </div>
       );
     }
 
     const strVal = String(val ?? '');
+
+    if (dropdownOptions && dropdownOptions.length > 0) {
+      return (
+        <div key={col.key}>
+          <label
+            htmlFor={`cvt-field-${col.key}`}
+            className="block text-[11px] font-semibold text-[#334155] mb-1"
+          >
+            {col.header}
+            {isRequired && <span className="text-[#DC2626] ml-0.5">*</span>}
+          </label>
+          {renderDroplistControl({
+            id: `cvt-field-${col.key}`,
+            fieldKey: col.key,
+            value: strVal,
+            options: dropdownOptions,
+            placeholder: `Select ${col.header}...`,
+            customPlaceholder: `Enter custom ${col.header}...`,
+            disabled: isDisabled,
+            onChange: (nextVal) => handleFieldChange(col.key, nextVal),
+          })}
+        </div>
+      );
+    }
+
+    if (col.key === 'srNo') {
+      const nextAutoSr =
+        cvTracker.reduce((max, r) => (r.srNo > max ? r.srNo : max), 0) + 1;
+      const displaySr = editingRecord ? editingRecord.srNo || formState.srNo : nextAutoSr;
+      return (
+        <div key={col.key}>
+          <label
+            htmlFor="cvt-field-srNo"
+            className="block text-[11px] font-semibold text-[#334155] mb-1"
+          >
+            {col.header}
+          </label>
+          <div
+            id="cvt-field-srNo"
+            className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg flex items-center justify-between gap-2 text-[#2C2C31]"
+          >
+            <span className="font-mono tabular-nums font-semibold">
+              {displaySr || '—'}
+            </span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-[#646469]">
+              {editingRecord ? 'Recorded' : 'Auto'}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
     const isIsoDateOrEmpty = strVal === '' || /^\d{4}-\d{2}-\d{2}$/.test(strVal);
     const inputType =
-      col.key === 'srNo'
-        ? 'number'
-        : DATE_FIELDS.has(col.key) && isIsoDateOrEmpty
-          ? 'date'
-          : col.key === 'email'
-            ? 'email'
-            : 'text';
+      DATE_FIELDS.has(col.key) && isIsoDateOrEmpty
+        ? 'date'
+        : col.key === 'email'
+          ? 'email'
+          : 'text';
 
     return (
       <div key={col.key}>
@@ -699,30 +1998,28 @@ export function CVTrackerModule({
         <input
           id={`cvt-field-${col.key}`}
           type={inputType}
-          list={listId}
-          value={col.key === 'srNo' ? String(val ?? 0) : String(val ?? '')}
+          value={strVal}
           onChange={(e) => handleFieldChange(col.key, e.target.value)}
-          disabled={!permissions.canEditCandidate && Boolean(editingRecord)}
+          disabled={isDisabled}
           placeholder={
             col.key === 'timeStart'
               ? 'e.g. 09:00 AM'
               : col.key === 'timeEnd'
                 ? 'e.g. 10:00 AM'
-                : SALARY_FIELDS.includes(col.key)
-                  ? '0.00'
-                  : ''
+                : col.key === 'age'
+                  ? 'e.g. 32'
+                  : col.key === 'totalYearsExperience'
+                    ? 'e.g. 8 years'
+                    : col.key === 'education'
+                      ? 'e.g. B.E. Mechanical Engineering'
+                      : SALARY_FIELDS.includes(col.key)
+                        ? '0.00'
+                        : ''
           }
-          className={`w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20 focus:border-[#1D4ED8] disabled:bg-[#F8FAFC] ${
-            col.key === 'srNo' || SALARY_FIELDS.includes(col.key) ? 'font-mono tabular-nums' : ''
+          className={`w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6] ${
+            SALARY_FIELDS.includes(col.key) ? 'font-mono tabular-nums' : ''
           }`}
         />
-        {listId && datalistMap[col.key] && (
-          <datalist id={listId}>
-            {datalistMap[col.key]!.map((opt) => (
-              <option key={opt} value={opt} />
-            ))}
-          </datalist>
-        )}
       </div>
     );
   }
@@ -732,13 +2029,9 @@ export function CVTrackerModule({
       {/* Module Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-extrabold text-[#0F172A] tracking-tight">
+          <h2 className="font-display text-2xl font-extrabold text-[#111111] tracking-tight">
             CV Tracker
           </h2>
-          <p className="text-xs text-[#64748B] mt-1">
-            47-column recruitment pipeline from CV submission through interviews, final offer, and
-            mobilization handoff.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -747,17 +2040,17 @@ export function CVTrackerModule({
             <button
               type="button"
               onClick={() => setColumnMenuOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
             >
-              <Columns3 className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <Columns3 className="w-3.5 h-3.5 text-[#C84D00]" />
               Columns ({visibleColumns.length}/{CV_TRACKER_COLUMNS.length})
             </button>
 
             {columnMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#DCE2EC] rounded-xl shadow-xl z-40 overflow-hidden">
-                <div className="px-4 py-3 bg-[#F8FAFC] border-b border-[#DCE2EC] flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#0F172A]">
-                    Visible Columns ({visibleColumns.length} / 47)
+              <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="px-4 py-3 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#111111]">
+                    Visible Columns ({visibleColumns.length} / {CV_TRACKER_COLUMNS.length})
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -769,7 +2062,7 @@ export function CVTrackerModule({
                           )
                         )
                       }
-                      className="text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      className="text-[11px] font-semibold text-[#646469] hover:text-[#111111] cursor-pointer"
                     >
                       Default
                     </button>
@@ -779,9 +2072,9 @@ export function CVTrackerModule({
                       onClick={() =>
                         setVisibleKeys(new Set(CV_TRACKER_COLUMNS.map((c) => c.key)))
                       }
-                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                      className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
                     >
-                      Show All 47
+                      Show All {CV_TRACKER_COLUMNS.length}
                     </button>
                   </div>
                 </div>
@@ -791,15 +2084,15 @@ export function CVTrackerModule({
                     const secCols = CV_TRACKER_COLUMNS.filter((c) => c.section === section);
                     const allChecked = secCols.every((c) => visibleKeys.has(c.key));
                     return (
-                      <div key={section} className="border-b border-[#F1F5F9] pb-2.5 last:border-b-0">
+                      <div key={section} className="border-b border-[#F0F0F0] pb-2.5 last:border-b-0">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#646469]">
                             {section}
                           </span>
                           <button
                             type="button"
                             onClick={() => toggleSectionColumns(section)}
-                            className="text-[10px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                            className="text-[10px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
                           >
                             {allChecked ? 'Hide group' : 'Show group'}
                           </button>
@@ -810,13 +2103,13 @@ export function CVTrackerModule({
                             return (
                               <label
                                 key={col.key}
-                                className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#F8FAFC] cursor-pointer text-xs text-[#334155]"
+                                className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#F6F6F6] cursor-pointer text-xs text-[#323233]"
                               >
                                 <input
                                   type="checkbox"
                                   checked={checked}
                                   onChange={() => toggleColumn(col.key)}
-                                  className="rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+                                  className="rounded border-[#E3E3E3] accent-[#FF6900]"
                                 />
                                 <span className="truncate">{col.header}</span>
                               </label>
@@ -836,7 +2129,7 @@ export function CVTrackerModule({
               type="button"
               onClick={() => void handleExport()}
               disabled={filteredRows.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               Export Excel
@@ -847,7 +2140,7 @@ export function CVTrackerModule({
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               Add New Candidate
@@ -858,32 +2151,32 @@ export function CVTrackerModule({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white border border-[#DCE2EC] rounded-xl p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
             Total CVs Tracked
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#0F172A] tabular-nums">
+          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#111111] tabular-nums">
             {kpis.total}
           </p>
         </div>
-        <div className="bg-white border border-[#DCE2EC] rounded-xl p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
             Shortlisted / Interviewing
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
+          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#C84D00] tabular-nums">
             {kpis.interviewing}
           </p>
         </div>
-        <div className="bg-white border border-[#DCE2EC] rounded-xl p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
             Offers Issued / Accepted
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#B45309] tabular-nums">
+          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#746661] tabular-nums">
             {kpis.offers}
           </p>
         </div>
-        <div className="bg-white border border-[#DCE2EC] rounded-xl p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
             Ready / Mobilized
           </p>
           <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#15803D] tabular-nums">
@@ -893,16 +2186,16 @@ export function CVTrackerModule({
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="relative sm:col-span-2">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Name, SALT Number, SR No, Position, Recruiter..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg focus:outline-none focus:bg-white focus:border-[#1D4ED8]"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900]"
             />
           </div>
 
@@ -910,7 +2203,7 @@ export function CVTrackerModule({
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
             aria-label="Filter by Departments"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
             {departmentOptions.map((d) => (
@@ -924,7 +2217,7 @@ export function CVTrackerModule({
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
             aria-label="Filter by Priority"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Priorities</option>
             {priorityOptions.map((p) => (
@@ -938,7 +2231,7 @@ export function CVTrackerModule({
             value={interviewStatusDeptFilter}
             onChange={(e) => setInterviewStatusDeptFilter(e.target.value)}
             aria-label="Filter by Interview Status (Dept)"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Interview Status (Dept)</option>
             {interviewStatusDeptSummary.options.map((opt) => (
@@ -957,7 +2250,7 @@ export function CVTrackerModule({
             value={interviewStatusClientFilter}
             onChange={(e) => setInterviewStatusClientFilter(e.target.value)}
             aria-label="Filter by Interview Status (Client)"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Interview Status (Client)</option>
             {interviewStatusClientSummary.options.map((opt) => (
@@ -976,7 +2269,7 @@ export function CVTrackerModule({
             value={hiringStatusFilter}
             onChange={(e) => setHiringStatusFilter(e.target.value)}
             aria-label="Filter by Status of Hiring Process"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Hiring Statuses</option>
             {hiringStatusOptions.map((s) => (
@@ -990,7 +2283,7 @@ export function CVTrackerModule({
             value={mobilizationFilter}
             onChange={(e) => setMobilizationFilter(e.target.value)}
             aria-label="Filter by Mobilization Status"
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-[#334155] focus:outline-none focus:border-[#1D4ED8]"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Mobilization</option>
             <option value="__mobilized__">Already Mobilized</option>
@@ -1003,11 +2296,11 @@ export function CVTrackerModule({
           </select>
         </div>
 
-        <div className="flex flex-col gap-2 pt-2 border-t border-[#F1F5F9] text-xs text-[#64748B]">
+        <div className="flex flex-col gap-2 pt-2 border-t border-[#F0F0F0] text-xs text-[#646469]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#334155]">
-                <Filter className="w-3.5 h-3.5 text-[#64748B]" />
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#323233]">
+                <Filter className="w-3.5 h-3.5 text-[#646469]" />
                 Showing <strong className="font-mono tabular-nums">{filteredRows.length}</strong> of{' '}
                 <strong className="font-mono tabular-nums">{cvTracker.length}</strong> records
               </span>
@@ -1017,7 +2310,7 @@ export function CVTrackerModule({
                   value={offerStatusFilter}
                   onChange={(e) => setOfferStatusFilter(e.target.value)}
                   aria-label="Filter by Offer Status"
-                  className="px-2 py-1 text-[11px] bg-[#F8FAFC] border border-[#DCE2EC] rounded text-[#334155]"
+                  className="px-2 py-1 text-[11px] bg-[#F6F6F6] border border-[#E3E3E3] rounded text-[#323233]"
                 >
                   <option value="">Offer Status: All</option>
                   {offerStatusOptions.map((o) => (
@@ -1027,13 +2320,25 @@ export function CVTrackerModule({
                   ))}
                 </select>
               )}
+
+              <select
+                value={lineupFilter}
+                onChange={(e) => setLineupFilter(e.target.value)}
+                aria-label="Filter by Lineup History"
+                className="px-2 py-1 text-[11px] bg-[#F6F6F6] border border-[#E3E3E3] rounded text-[#323233]"
+              >
+                <option value="">Lineup History: All</option>
+                <option value="__rejected__">Previously Rejected (Re-Lineup Review)</option>
+                <option value="__has_lineups__">Has Lineup History</option>
+                <option value="__no_lineups__">No Lineup History Yet</option>
+              </select>
             </div>
 
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={clearFilters}
-                className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
               >
                 Reset Filters
               </button>
@@ -1042,7 +2347,7 @@ export function CVTrackerModule({
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#475569]">Dept:</span>
+              <span className="text-[11px] font-semibold text-[#646469]">Dept:</span>
               {interviewStatusDeptSummary.options.slice(0, 4).map((opt) => {
                 const active =
                   interviewStatusDeptFilter.toLowerCase() === opt.status.toLowerCase();
@@ -1055,8 +2360,8 @@ export function CVTrackerModule({
                     }
                     className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
                       active
-                        ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                        : 'bg-[#F8FAFC] text-[#334155] border-[#DCE2EC] hover:border-[#1D4ED8]'
+                        ? 'bg-[#FF6900] text-[#18181B] border-[#FF6900]'
+                        : 'bg-[#F6F6F6] text-[#323233] border-[#E3E3E3] hover:border-[#FF6900]'
                     }`}
                   >
                     {opt.status}: {opt.count}
@@ -1066,7 +2371,7 @@ export function CVTrackerModule({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#475569]">Client:</span>
+              <span className="text-[11px] font-semibold text-[#646469]">Client:</span>
               {interviewStatusClientSummary.options.slice(0, 4).map((opt) => {
                 const active =
                   interviewStatusClientFilter.toLowerCase() === opt.status.toLowerCase();
@@ -1079,8 +2384,8 @@ export function CVTrackerModule({
                     }
                     className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
                       active
-                        ? 'bg-[#0F766E] text-white border-[#0F766E]'
-                        : 'bg-[#F8FAFC] text-[#334155] border-[#DCE2EC] hover:border-[#0F766E]'
+                        ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
+                        : 'bg-[#F6F6F6] text-[#323233] border-[#E3E3E3] hover:border-[#2C2C31]'
                     }`}
                   >
                     {opt.status}: {opt.count}
@@ -1093,15 +2398,15 @@ export function CVTrackerModule({
       </div>
 
       {/* Main 47-Column Data Table */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         {filteredRows.length === 0 ? (
           <div className="py-16 px-6 text-center">
-            <p className="font-display text-sm font-bold text-[#0F172A]">
+            <p className="font-display text-sm font-bold text-[#111111]">
               {cvTracker.length === 0
                 ? 'No CV Tracker records yet'
                 : 'No CV records match the current filters'}
             </p>
-            <p className="text-xs text-[#64748B] mt-1 max-w-md mx-auto">
+            <p className="text-xs text-[#646469] mt-1 max-w-md mx-auto">
               {cvTracker.length === 0
                 ? 'Add a new candidate manually or use Import Excel in the top bar to migrate your CV Tracker worksheet with all 47 columns.'
                 : 'Try adjusting your search keywords or resetting the active dropdown filters.'}
@@ -1110,7 +2415,7 @@ export function CVTrackerModule({
               <button
                 type="button"
                 onClick={openAddModal}
-                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Add First Candidate
@@ -1131,13 +2436,31 @@ export function CVTrackerModule({
                         {col.header}
                       </th>
                     ))}
+                    <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
+                      Line
+                    </th>
+                    <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
+                      Lineup History
+                    </th>
+                    <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
+                      Resume
+                    </th>
+                    <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
+                      Candidate Folder
+                    </th>
                     <th className="sticky right-0 bg-[#F8FAFC] text-right font-semibold px-3.5 py-2.5 whitespace-nowrap border-l border-[#DCE2EC] shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EEF2F7]">
-                  {paginatedRows.map((row) => (
+                  {paginatedRows.map((row) => {
+                    const rowLineups = lineupByCandidateId.get(row.id) ?? [];
+                    const rejectedEntries = rowLineups.filter((e) => e.outcome === 'Rejected');
+                    const latestLineup = rowLineups[0];
+                    const latestRejection = rejectedEntries[0];
+
+                    return (
                     <tr
                       key={row.id}
                       onClick={() => openEditModal(row)}
@@ -1186,14 +2509,141 @@ export function CVTrackerModule({
                       })}
 
                       <td
-                        className="sticky right-0 bg-white px-3.5 py-2 whitespace-nowrap text-right border-l border-[#DCE2EC] shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.06)]"
+                        className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <select
+                            aria-label={`Line department for ${row.candidateName}`}
+                            value={latestLineup?.department ?? ''}
+                            disabled={!permissions.canEditCandidate || liningUpRowId === row.id}
+                            onChange={(e) => {
+                              void handleQuickLineDepartment(row, e.target.value);
+                            }}
+                            className="min-w-[140px] max-w-[190px] px-2 py-1 text-[11px] font-medium bg-white border border-[#E3E3E3] rounded-md text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6] disabled:text-[#646469] cursor-pointer"
+                          >
+                            <option value="">Select Dept...</option>
+                            {(datalistMap.departments ?? []).map((dept) => (
+                              <option key={dept} value={dept}>
+                                {dept}
+                              </option>
+                            ))}
+                          </select>
+                          {liningUpRowId === row.id && (
+                            <Loader2 className="w-3.5 h-3.5 text-[#FF6900] animate-spin shrink-0" />
+                          )}
+                        </div>
+                      </td>
+
+                      <td
+                        className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9] max-w-[260px]"
+                        onClick={(e) => e.stopPropagation()}
+                        title={
+                          latestRejection
+                            ? `${latestRejection.department}${latestRejection.clientName ? ` / ${latestRejection.clientName}` : ''}: ${latestRejection.rejectionReason}`
+                            : latestLineup
+                              ? `${latestLineup.department}${latestLineup.clientName ? ` / ${latestLineup.clientName}` : ''} (${latestLineup.outcome})`
+                              : 'Open Lineup History'
+                        }
+                      >
+                        {rowLineups.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row, 'Lineup History')}
+                            className="text-left group cursor-pointer max-w-full"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#111111] group-hover:text-[#C84D00] tabular-nums">
+                              <History className="w-3 h-3 text-[#646469] shrink-0" />
+                              <span>
+                                {rowLineups.length} lineup{rowLineups.length === 1 ? '' : 's'}
+                              </span>
+                              {rejectedEntries.length > 0 && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                                  <span className="text-[#B91C1C]">
+                                    {rejectedEntries.length} rejected
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-[#646469] truncate max-w-[230px]">
+                              {latestRejection
+                                ? `${latestRejection.department}: ${latestRejection.rejectionReason}`
+                                : `${latestLineup.department}${
+                                    latestLineup.clientName ? ` / ${latestLineup.clientName}` : ''
+                                  } — ${latestLineup.outcome}`}
+                            </p>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row, 'Lineup History')}
+                            className="text-[11px] font-medium text-[#646469] hover:text-[#C84D00] cursor-pointer"
+                          >
+                            + Log lineup
+                          </button>
+                        )}
+                      </td>
+
+                      <td
+                        className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {(() => {
+                          const docInfo = docSummaryMap[row.id];
+                          const hasResume = Boolean(docInfo?.hasResume);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void openReviewResumeForRecord(row)}
+                              title={
+                                hasResume && docInfo?.resumeName
+                                  ? `Review Resume: ${docInfo.resumeName}`
+                                  : `Open or attach Resume for ${row.candidateName}`
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold border rounded whitespace-nowrap cursor-pointer ${
+                                hasResume
+                                  ? 'text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border-[#FFD2B3]'
+                                  : 'text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border-[#E3E3E3]'
+                              }`}
+                            >
+                              <Eye className="w-3 h-3 shrink-0" />
+                              Review Resume
+                            </button>
+                          );
+                        })()}
+                      </td>
+
+                      <td
+                        className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {(() => {
+                          const docInfo = docSummaryMap[row.id];
+                          const count = docInfo?.totalCount ?? 0;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void openCandidateFolderForRecord(row)}
+                              title={`Open Candidate Folder (${row.departments || 'General'} / ${row.candidateName})`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded whitespace-nowrap cursor-pointer"
+                            >
+                              <FolderOpen className="w-3 h-3 text-[#C84D00] shrink-0" />
+                              <span>Folder{count > 0 ? ` (${count})` : ''}</span>
+                            </button>
+                          );
+                        })()}
+                      </td>
+
+                      <td
+                        className="sticky right-0 bg-white px-3.5 py-2 whitespace-nowrap text-right border-l border-[#E3E3E3] shadow-[-4px_0_8px_-4px_rgba(17,17,17,0.06)]"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openEditModal(row)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] border border-[#DCE2EC] rounded cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
                           >
                             <Pencil className="w-3 h-3" />
                             Edit
@@ -1214,7 +2664,7 @@ export function CVTrackerModule({
                               <button
                                 type="button"
                                 onClick={() => openEditModal(row, 'Mobilization Status')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
                                 title="Open Mobilization Status & transfer to Underprocess"
                               >
                                 <ArrowRightCircle className="w-3 h-3" />
@@ -1225,17 +2675,18 @@ export function CVTrackerModule({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Pagination Footer */}
             {totalPages > 1 && (
-              <div className="px-4 py-3 border-t border-[#DCE2EC] bg-[#F8FAFC] flex items-center justify-between text-xs text-[#64748B]">
+              <div className="px-4 py-3 border-t border-[#E3E3E3] bg-[#F6F6F6] flex items-center justify-between text-xs text-[#646469]">
                 <span>
-                  Page <strong className="font-mono text-[#0F172A]">{safePage}</strong> of{' '}
-                  <strong className="font-mono text-[#0F172A]">{totalPages}</strong> (
+                  Page <strong className="font-mono text-[#111111]">{safePage}</strong> of{' '}
+                  <strong className="font-mono text-[#111111]">{totalPages}</strong> (
                   <span className="font-mono tabular-nums">{filteredRows.length}</span> records)
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -1243,7 +2694,7 @@ export function CVTrackerModule({
                     type="button"
                     disabled={safePage <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-[#DCE2EC] rounded-lg text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-[#E3E3E3] rounded-lg text-[#323233] hover:bg-[#F6F6F6] disabled:opacity-40 cursor-pointer"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     Prev
@@ -1252,7 +2703,7 @@ export function CVTrackerModule({
                     type="button"
                     disabled={safePage >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-[#DCE2EC] rounded-lg text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-[#E3E3E3] rounded-lg text-[#323233] hover:bg-[#F6F6F6] disabled:opacity-40 cursor-pointer"
                   >
                     Next
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -1267,14 +2718,14 @@ export function CVTrackerModule({
       {/* Add / Edit 9-Section CV Tracker Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="cv-tracker-modal-title"
         >
-          <div className="w-full max-w-4xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
+          <div className="w-full max-w-4xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
             {/* Modal Header */}
-            <div className="px-6 py-4 bg-[#0B1629] text-white flex items-center justify-between gap-4">
+            <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h3
@@ -1286,7 +2737,7 @@ export function CVTrackerModule({
                       : 'Add New Candidate — CV Tracker'}
                   </h3>
                   {editingRecord?.saltNumber && (
-                    <span className="px-2 py-0.5 text-[11px] font-mono bg-white/10 text-slate-200 rounded">
+                    <span className="px-2 py-0.5 text-[11px] font-mono bg-white/10 text-[#E5E7EB] rounded">
                       SALT: {editingRecord.saltNumber}
                     </span>
                   )}
@@ -1297,24 +2748,65 @@ export function CVTrackerModule({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-300 mt-0.5">
+                <p className="text-[11px] text-[#A1A1AA] mt-0.5">
                   {editingRecord
                     ? `SR #${editingRecord.srNo || '—'} · Select any of the 9 Control Dashboard Edit Actions below to update fields`
-                    : 'Enter candidate submission details across the 9 operational workflow sections (47 fields total).'}
+                    : `Enter candidate submission details across the 9 operational workflow sections (${CV_TRACKER_COLUMNS.length} fields total).`}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Close modal"
-                className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const queuedResume =
+                      candidateLocalDocs.find((d) => d.role === 'resume') ||
+                      candidateLocalDocs.find((d) => isParseableResumeFile(d.file));
+                    if (queuedResume) {
+                      openQueuedDocPreview(queuedResume);
+                    } else if (editingRecord) {
+                      void openReviewResumeForRecord(editingRecord);
+                    } else {
+                      setPreviewTarget({
+                        record: null,
+                        candidateName: formState.candidateName || 'New Candidate',
+                        positionApplied: formState.positionApplied,
+                        department: formState.departments,
+                        saltNumber: formState.saltNumber,
+                        mode: 'resume',
+                        file: null,
+                        fileName: '',
+                        loading: false,
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Review Resume
+                </button>
+                {editingRecord && (
+                  <button
+                    type="button"
+                    onClick={() => void openCandidateFolderForRecord(editingRecord)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[#FF6900]" />
+                    Folder
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  aria-label="Close modal"
+                  className="p-1.5 text-[#A1A1AA] hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* 9 Edit Action Tabs (Exact VBA Control Dashboard Sections) */}
-            <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#DCE2EC] flex items-center justify-between gap-3 flex-wrap">
+            <div className="px-4 py-2.5 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {CV_TRACKER_EDIT_SECTIONS.map((sec) => {
                   const isActive = !showAllSections && activeSection === sec;
@@ -1326,45 +2818,416 @@ export function CVTrackerModule({
                         setShowAllSections(false);
                         setActiveSection(sec);
                       }}
-                      className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#1D4ED8] text-white'
-                          : 'bg-white text-[#475569] border border-[#DCE2EC] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]'
+                          ? 'bg-[#FF6900] text-[#18181B] font-bold'
+                          : 'bg-white text-[#646469] border border-[#E3E3E3] hover:bg-[#FFF4ED] hover:text-[#C84D00]'
                       }`}
                     >
                       {sec}
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAllSections(false);
+                    setActiveSection('Lineup History');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    !showAllSections && activeSection === 'Lineup History'
+                      ? 'bg-[#2C2C31] text-white font-bold'
+                      : 'bg-white text-[#323233] border border-[#E3E3E3] hover:bg-[#FFF4ED] hover:text-[#C84D00]'
+                  }`}
+                >
+                  <History className="w-3 h-3" />
+                  <span>
+                    Lineup History{editingRecord ? ` (${activeCandidateLineups.length})` : ''}
+                  </span>
+                </button>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowAllSections((v) => !v)}
-                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap cursor-pointer border ${
+                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer border ${
                   showAllSections
-                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                    : 'bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]'
+                    ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
+                    : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#EEEEEE]'
                 }`}
               >
-                {showAllSections ? 'Showing All 47 Fields' : 'View All 47 Fields'}
+                {showAllSections
+                  ? `Showing All ${CV_TRACKER_COLUMNS.length} Fields`
+                  : `View All ${CV_TRACKER_COLUMNS.length} Fields`}
               </button>
             </div>
 
             {/* Modal Form Body */}
             <div className="p-6 overflow-y-auto flex-1 space-y-6">
-              {(showAllSections ? CV_TRACKER_EDIT_SECTIONS : [activeSection]).map((section) => {
+              {(showAllSections
+                ? CV_TRACKER_EDIT_SECTIONS
+                : activeSection === 'Lineup History'
+                  ? []
+                  : [activeSection]
+              ).map((section) => {
                 const sectionCols = CV_TRACKER_COLUMNS.filter((c) => c.section === section);
                 return (
                   <section key={section} className="space-y-3">
-                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
-                      <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                    <div className="flex items-center justify-between border-b border-[#E3E3E3] pb-2">
+                      <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#111111]">
                         {section}
                       </h4>
-                      <span className="text-[11px] text-[#64748B] font-mono">
+                      <span className="text-[11px] text-[#646469] font-mono">
                         {sectionCols.length} fields
                       </span>
                     </div>
+
+                    {/* Resume Upload Auto-Fill & Direct Local Drive Save Card inside Edit Candidate Info */}
+                    {section === 'Edit Candidate Info' &&
+                      (editingRecord ? permissions.canEditCandidate : permissions.canCreateCandidate) && (
+                        <div className="space-y-2.5">
+                          <div
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (!resumeParsing) setResumeDragOver(true);
+                            }}
+                            onDragLeave={() => setResumeDragOver(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setResumeDragOver(false);
+                              if (resumeParsing) return;
+                              void handleResumeFilesSelected(e.dataTransfer.files);
+                            }}
+                            className={`rounded-xl border-2 border-dashed p-3.5 transition-colors ${
+                              resumeDragOver
+                                ? 'border-[#FF6900] bg-[#FFF4ED]'
+                                : 'border-[#FFD2B3] bg-[#FFF4ED]/55 hover:border-[#FF6900]'
+                            }`}
+                          >
+                            <input
+                              ref={resumeInputRef}
+                              type="file"
+                              multiple
+                              accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                void handleResumeFilesSelected(e.target.files);
+                              }}
+                            />
+                            <input
+                              ref={extraDocsInputRef}
+                              type="file"
+                              multiple
+                              className="hidden"
+                              onChange={(e) => {
+                                handleAddSupportingDocs(e.target.files);
+                              }}
+                            />
+
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-9 h-9 rounded-lg bg-[#FF6900] text-[#18181B] flex items-center justify-center shrink-0">
+                                  {resumeParsing ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <FileUp className="w-4 h-4" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-[#111111]">
+                                    {resumeParsing
+                                      ? 'Reading resume section and filling candidate fields...'
+                                      : 'SALT Number, Departments, Position Applied, Position Level & Priority Add manually.'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={resumeParsing}
+                                  onClick={() => resumeInputRef.current?.click()}
+                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
+                                >
+                                  <FileText className="w-3.5 h-3.5" />
+                                  {resumeParsing ? 'Parsing CV...' : 'Upload CV / Docs'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={resumeParsing}
+                                  onClick={() => extraDocsInputRef.current?.click()}
+                                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer disabled:opacity-60"
+                                  title="Add passport, certificates, or other candidate files to save locally without parsing"
+                                >
+                                  <FilePlus2 className="w-3.5 h-3.5 text-[#C84D00]" />
+                                  + Docs
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {resumeParseError && (
+                            <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-start gap-2">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span>{resumeParseError}</span>
+                            </div>
+                          )}
+
+                          {resumeParseSummary && (
+                            <div className="p-3 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-xs space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-[#15803D] inline-flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Extracted from Resume in {resumeParseSummary.fileName}
+                                </span>
+                                <span className="text-[11px] font-medium text-[#166534]">
+                                  Please assign SALT Number, Departments, Position Applied, Position Level &amp; Priority below
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {resumeParseSummary.filledFields.map((fieldLabel) => (
+                                  <span
+                                    key={fieldLabel}
+                                    className="px-2 py-0.5 rounded bg-white border border-[#BBF7D0] text-[#166534] font-medium"
+                                  >
+                                    {fieldLabel}
+                                  </span>
+                                ))}
+                                {resumeParseSummary.yearsExperience && (
+                                  <span className="px-2 py-0.5 rounded bg-white border border-[#E3E3E3] text-[#323233]">
+                                    Exp: {resumeParseSummary.yearsExperience}
+                                  </span>
+                                )}
+                                {resumeParseSummary.currentLocation && (
+                                  <span className="px-2 py-0.5 rounded bg-white border border-[#E3E3E3] text-[#323233]">
+                                    Location: {resumeParseSummary.currentLocation}
+                                  </span>
+                                )}
+                                {resumeParseSummary.certifications.slice(0, 3).map((cert) => (
+                                  <span
+                                    key={cert}
+                                    className="px-2 py-0.5 rounded bg-[#FFF4ED] border border-[#FFD2B3] text-[#C84D00] font-medium"
+                                  >
+                                    {cert}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Local Drive Queue & Folder Save Panel (Zero Server Storage) */}
+                          {(candidateLocalDocs.length > 0 || formState.candidateName.trim()) && (
+                            <div className="p-3 rounded-xl bg-[#F6F6F6] border border-[#E3E3E3] space-y-2.5 text-xs">
+                              {candidateLocalDocs.length > 0 && (
+                                <>
+                                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                    <div>
+                                      <p className="font-bold text-[#111111] inline-flex items-center gap-1.5">
+                                        <HardDriveDownload className="w-3.5 h-3.5 text-[#C84D00]" />
+                                        Save Candidate Files to Your Local Drive ({candidateLocalDocs.length})
+                                      </p>
+                                      <p className="text-[11px] text-[#646469] mt-0.5">
+                                        Files remain only on your PC/shared folder to keep your localhost/server lightweight.
+                                      </p>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={savingToLocalDrive}
+                                        onClick={() => void saveAllDocsToLocalFolder(false)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg cursor-pointer disabled:opacity-60"
+                                      >
+                                        <FolderOpen className="w-3.5 h-3.5 text-[#FF6900]" />
+                                        {savingToLocalDrive
+                                          ? 'Saving...'
+                                          : localBaseDirHandle
+                                            ? `Save All to "${localBaseDirHandle.name}"`
+                                            : 'Choose Local Folder & Save'}
+                                      </button>
+                                      {localBaseDirHandle && (
+                                        <button
+                                          type="button"
+                                          disabled={savingToLocalDrive}
+                                          onClick={() => void saveAllDocsToLocalFolder(true)}
+                                          className="px-2.5 py-1.5 text-[11px] font-semibold text-[#323233] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
+                                        >
+                                          Change Folder
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <label className="inline-flex items-center gap-2 text-[11px] text-[#323233] cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={organizeLocalSubfolders}
+                                      onChange={(e) => setOrganizeLocalSubfolders(e.target.checked)}
+                                      className="rounded border-[#E3E3E3] accent-[#FF6900]"
+                                    />
+                                    <span>
+                                      Auto-create subfolder{' '}
+                                      <code className="px-1 py-0.5 bg-white border border-[#E3E3E3] rounded font-mono text-[10px]">
+                                        {sanitizeFolderSegment(formState.departments) || '<Department>'}
+                                        {'\\'}
+                                        {sanitizeFolderSegment(formState.candidateName) || '<Candidate Name>'}
+                                      </code>{' '}
+                                      inside chosen folder
+                                    </span>
+                                  </label>
+
+                                  <div className="divide-y divide-[#E3E3E3] bg-white border border-[#E3E3E3] rounded-lg overflow-hidden">
+                                    {candidateLocalDocs.map((docItem) => (
+                                      <div
+                                        key={docItem.id}
+                                        className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <FileText className="w-3.5 h-3.5 text-[#C84D00] shrink-0" />
+                                          <span className="font-medium text-[#111111] truncate max-w-[240px]">
+                                            {docItem.file.name}
+                                          </span>
+                                          <span className="text-[10px] font-mono text-[#646469] shrink-0">
+                                            {formatFileSizeKb(docItem.file.size)}
+                                          </span>
+                                          <span
+                                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border shrink-0 ${
+                                              docItem.role === 'resume'
+                                                ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3]'
+                                                : 'bg-[#F6F6F6] text-[#646469] border-[#E3E3E3]'
+                                            }`}
+                                          >
+                                            {docItem.role === 'resume' ? 'Resume / CV' : 'Document'}
+                                          </span>
+                                          {docItem.savedLocation && (
+                                            <span className="text-[10px] font-semibold text-[#15803D] truncate max-w-[180px]">
+                                              ✓ {docItem.savedLocation}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => openQueuedDocPreview(docItem)}
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-[#18181B] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
+                                            title={
+                                              docItem.role === 'resume'
+                                                ? 'Pop open resume preview'
+                                                : 'Preview this file'
+                                            }
+                                          >
+                                            <Eye className="w-3 h-3 text-[#C84D00]" />
+                                            {docItem.role === 'resume' ? 'Review' : 'Preview'}
+                                          </button>
+                                          {isParseableResumeFile(docItem.file) &&
+                                            docItem.role !== 'resume' && (
+                                              <button
+                                                type="button"
+                                                disabled={resumeParsing}
+                                                onClick={() => {
+                                                  setCandidateLocalDocs((prev) =>
+                                                    prev.map((d) => ({
+                                                      ...d,
+                                                      role: d.id === docItem.id ? 'resume' : 'document',
+                                                    }))
+                                                  );
+                                                  void parseSingleResumeFile(docItem.file);
+                                                }}
+                                                className="px-2 py-1 text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
+                                                title="Parse this file as the candidate Resume / CV"
+                                              >
+                                                Parse as CV
+                                              </button>
+                                            )}
+                                          <button
+                                            type="button"
+                                            onClick={() => void saveSingleDocToLocal(docItem)}
+                                            className="px-2 py-1 text-[10px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded cursor-pointer"
+                                            title="Save this file directly to your PC"
+                                          >
+                                            Save File
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setCandidateLocalDocs((prev) =>
+                                                prev.filter((d) => d.id !== docItem.id)
+                                              )
+                                            }
+                                            aria-label={`Remove ${docItem.file.name}`}
+                                            className="p-1 text-[#646469] hover:text-[#B91C1C] cursor-pointer"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </>
+                              )}
+
+                              {localSaveNotice && (
+                                <p className="text-[11px] font-medium text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] px-2.5 py-1.5 rounded-lg">
+                                  {localSaveNotice}
+                                </p>
+                              )}
+
+                              {formState.candidateName.trim() && (
+                                <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[#E3E3E3]/80">
+                                  <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
+                                    <span className="font-semibold text-[#646469] shrink-0">
+                                      Shared Folder:
+                                    </span>
+                                    <code className="px-1.5 py-0.5 bg-white border border-[#E3E3E3] rounded font-mono text-[10px] text-[#111111] truncate max-w-[340px]">
+                                      {buildCandidateFolderPath(
+                                        formState.departments,
+                                        formState.candidateName
+                                      )}
+                                    </code>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <a
+                                      href={buildCandidateFolderProtocolUrl(
+                                        buildCandidateFolderPath(
+                                          formState.departments,
+                                          formState.candidateName
+                                        )
+                                      )}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
+                                      title="Open candidate folder directly in Windows File Explorer"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      Open Folder
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const p = buildCandidateFolderPath(
+                                          formState.departments,
+                                          formState.candidateName
+                                        );
+                                        navigator.clipboard?.writeText(p).then(() => {
+                                          setCopiedUncPath(true);
+                                          setTimeout(() => setCopiedUncPath(false), 2000);
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-[#323233] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded cursor-pointer"
+                                    >
+                                      {copiedUncPath ? (
+                                        <Check className="w-3 h-3 text-[#15803D]" />
+                                      ) : (
+                                        <Copy className="w-3 h-3" />
+                                      )}
+                                      {copiedUncPath ? 'Copied' : 'Copy Path'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                       {sectionCols.map((col) => renderFieldInput(col))}
@@ -1372,16 +3235,16 @@ export function CVTrackerModule({
 
                     {/* Auto-Summed Package Helper for Final Offer */}
                     {section === 'Final Offer' && (
-                      <div className="p-3.5 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg flex items-center justify-between">
+                      <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg flex items-center justify-between">
                         <div>
-                          <p className="text-xs font-semibold text-[#0F172A]">
+                          <p className="text-xs font-semibold text-[#111111]">
                             Calculated Total Monthly Package
                           </p>
-                          <p className="text-[11px] text-[#64748B]">
+                          <p className="text-[11px] text-[#746661]">
                             Basic Salary + Housing + Transportation + Food + Other Allowance
                           </p>
                         </div>
-                        <p className="font-mono text-lg font-extrabold text-[#1D4ED8] tabular-nums">
+                        <p className="font-mono text-lg font-extrabold text-[#C84D00] tabular-nums">
                           {totalMonthlyPackage.toLocaleString(undefined, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
@@ -1460,13 +3323,478 @@ export function CVTrackerModule({
                         )}
                       </div>
                     )}
+
+                    {/* Quick bridge to log Department / Client outcome into Lineup History */}
+                    {(section === 'Department Status' || section === 'Client Status') &&
+                      editingRecord &&
+                      permissions.canEditCandidate && (
+                        <div className="p-3 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                          <p className="text-[11px] text-[#323233]">
+                            Need to record this {section === 'Department Status' ? 'department' : 'client'}{' '}
+                            lineup or rejection reason before assigning another department?
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAllSections(false);
+                              setActiveSection('Lineup History');
+                              openNewLineupForm(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-[#111111] bg-white hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5 text-[#C84D00]" />
+                            Log Outcome to Lineup History
+                          </button>
+                        </div>
+                      )}
                   </section>
                 );
               })}
+
+              {/* Lineup History Section (Cross-Department & Client Rejection Log) */}
+              {(activeSection === 'Lineup History' || showAllSections) && (
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E3E3] pb-2">
+                    <div>
+                      <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#111111]">
+                        Lineup History
+                      </h4>
+                      <p className="text-[11px] text-[#646469] mt-0.5">
+                        Track past department and client lineups with rejection reasons so recruitment
+                        and other departments can decide whether to re-lineup this candidate.
+                      </p>
+                    </div>
+                    {editingRecord && (
+                      <span className="text-[11px] text-[#646469] font-mono tabular-nums">
+                        {activeCandidateLineups.length} {activeCandidateLineups.length === 1 ? 'entry' : 'entries'}
+                      </span>
+                    )}
+                  </div>
+
+                  {!editingRecord ? (
+                    <div className="p-5 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-center space-y-1.5">
+                      <p className="text-xs font-bold text-[#111111]">
+                        Save this candidate record first to log Lineup History
+                      </p>
+                      <p className="text-[11px] text-[#646469] max-w-md mx-auto">
+                        Once created in CV Tracker, you can record every department and client lineup,
+                        interview result, and rejection reason here.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Cross-Department Decision Summary */}
+                      {(() => {
+                        const rejectedList = activeCandidateLineups.filter(
+                          (e) => e.outcome === 'Rejected'
+                        );
+                        const selectedOrActiveCount = activeCandidateLineups.filter(
+                          (e) =>
+                            e.outcome === 'Lined Up' ||
+                            e.outcome === 'Shortlisted' ||
+                            e.outcome === 'Interview Scheduled' ||
+                            e.outcome === 'Selected'
+                        ).length;
+                        const latestRejection = rejectedList[0];
+
+                        return (
+                          <div className="p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-4 text-xs">
+                                <div>
+                                  <span className="text-[#646469]">Total Lineups: </span>
+                                  <strong className="font-mono tabular-nums text-[#111111]">
+                                    {activeCandidateLineups.length}
+                                  </strong>
+                                </div>
+                                <span aria-hidden="true" className="text-[#D4D4D8]">·</span>
+                                <div>
+                                  <span className="text-[#646469]">Rejected: </span>
+                                  <strong
+                                    className={`font-mono tabular-nums ${
+                                      rejectedList.length > 0 ? 'text-[#B91C1C]' : 'text-[#111111]'
+                                    }`}
+                                  >
+                                    {rejectedList.length}
+                                  </strong>
+                                </div>
+                                <span aria-hidden="true" className="text-[#D4D4D8]">·</span>
+                                <div>
+                                  <span className="text-[#646469]">Active / Selected: </span>
+                                  <strong className="font-mono tabular-nums text-[#15803D]">
+                                    {selectedOrActiveCount}
+                                  </strong>
+                                </div>
+                              </div>
+
+                              {permissions.canEditCandidate && !lineupFormOpen && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {(formState.departments ||
+                                    formState.recruitmentInterviewSendCvTo ||
+                                    formState.interviewStatusClient ||
+                                    formState.interviewStatusDept) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openNewLineupForm(true)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                                    >
+                                      Capture Current ({formState.departments || 'Dept'})
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openNewLineupForm(false)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Add Lineup Entry
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {latestRejection && (
+                              <div className="pt-2 border-t border-[#E3E3E3] flex items-start gap-2 text-xs text-[#7F1D1D]">
+                                <Ban className="w-3.5 h-3.5 text-[#B91C1C] shrink-0 mt-0.5" />
+                                <p className="leading-relaxed">
+                                  <strong>Latest Rejection ({latestRejection.department}</strong>
+                                  {latestRejection.clientName && (
+                                    <strong> · {latestRejection.clientName}</strong>
+                                  )}
+                                  <strong>):</strong>{' '}
+                                  {latestRejection.rejectionReason || 'No reason specified'}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Inline Add / Edit Lineup Form */}
+                      {lineupFormOpen && (
+                        <div className="p-4 bg-white border border-[#FFD2B3] rounded-lg space-y-3.5">
+                          <div className="flex items-center justify-between border-b border-[#F0F0F0] pb-2">
+                            <h5 className="text-xs font-bold text-[#111111]">
+                              {editingLineupId ? 'Edit Lineup History Entry' : 'Log Department / Client Lineup'}
+                            </h5>
+                            <button
+                              type="button"
+                              onClick={resetLineupFormState}
+                              disabled={savingLineup}
+                              className="text-xs font-semibold text-[#646469] hover:text-[#111111] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div>
+                              <label
+                                htmlFor="lineup-dept-input"
+                                className="block text-[11px] font-semibold text-[#334155] mb-1"
+                              >
+                                Department <span className="text-[#DC2626]">*</span>
+                              </label>
+                              {renderDroplistControl({
+                                id: 'lineup-dept-input',
+                                fieldKey: 'lineup_department',
+                                value: lineupDepartment,
+                                options: datalistMap.departments ?? [],
+                                placeholder: 'Select Department...',
+                                customPlaceholder: 'e.g. TSS, QA/QC, NDT',
+                                onChange: setLineupDepartment,
+                              })}
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="lineup-client-input"
+                                className="block text-[11px] font-semibold text-[#334155] mb-1"
+                              >
+                                Client / Project
+                              </label>
+                              {renderDroplistControl({
+                                id: 'lineup-client-input',
+                                fieldKey: 'lineup_client',
+                                value: lineupClientName,
+                                options: clientProjectOptions,
+                                placeholder: 'Select Client / Project...',
+                                customPlaceholder: 'e.g. Aramco, SABIC, Maaden',
+                                onChange: setLineupClientName,
+                              })}
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="lineup-position-input"
+                                className="block text-[11px] font-semibold text-[#334155] mb-1"
+                              >
+                                Position Lined Up For
+                              </label>
+                              {renderDroplistControl({
+                                id: 'lineup-position-input',
+                                fieldKey: 'lineup_position',
+                                value: lineupPosition,
+                                options: datalistMap.positionApplied ?? [],
+                                placeholder: 'Select Position...',
+                                customPlaceholder: 'e.g. Welding Inspector',
+                                onChange: setLineupPosition,
+                              })}
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="lineup-date-input"
+                                className="block text-[11px] font-semibold text-[#334155] mb-1"
+                              >
+                                Lineup Date <span className="text-[#DC2626]">*</span>
+                              </label>
+                              <input
+                                id="lineup-date-input"
+                                type="date"
+                                value={lineupDate}
+                                onChange={(e) => setLineupDate(e.target.value)}
+                                className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="lineup-outcome-select"
+                                className="block text-[11px] font-semibold text-[#334155] mb-1"
+                              >
+                                Outcome / Status <span className="text-[#DC2626]">*</span>
+                              </label>
+                              <select
+                                id="lineup-outcome-select"
+                                value={lineupOutcome}
+                                onChange={(e) => setLineupOutcome(e.target.value as CVLineupOutcome)}
+                                className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                              >
+                                {CV_LINEUP_OUTCOMES.map((out) => (
+                                  <option key={out} value={out}>
+                                    {out}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="lineup-rejection-reason"
+                              className="block text-[11px] font-semibold text-[#334155] mb-1"
+                            >
+                              Reason of Rejection{' '}
+                              {lineupOutcome === 'Rejected' && (
+                                <span className="text-[#DC2626]">*</span>
+                              )}
+                            </label>
+                            <textarea
+                              id="lineup-rejection-reason"
+                              rows={2}
+                              value={lineupRejectionReason}
+                              onChange={(e) => setLineupRejectionReason(e.target.value)}
+                              placeholder="e.g. Rejected by TSS client due to rate expectation or missing CBT/offshore experience..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="lineup-remarks"
+                              className="block text-[11px] font-semibold text-[#334155] mb-1"
+                            >
+                              Notes for Recruitment / Other Departments
+                            </label>
+                            <textarea
+                              id="lineup-remarks"
+                              rows={2}
+                              value={lineupRemarks}
+                              onChange={(e) => setLineupRemarks(e.target.value)}
+                              placeholder="Optional feedback on candidate availability, salary expectation, or suitability for another client..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                            />
+                          </div>
+
+                          {!editingLineupId && (
+                            <label className="inline-flex items-center gap-2 text-xs text-[#323233] cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={lineupUpdateActiveDept}
+                                onChange={(e) => setLineupUpdateActiveDept(e.target.checked)}
+                                className="rounded border-[#E3E3E3] accent-[#FF6900]"
+                              />
+                              <span>
+                                Also update candidate&apos;s active Department &amp; Position Applied to this lineup
+                              </span>
+                            </label>
+                          )}
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={savingLineup}
+                              onClick={resetLineupFormState}
+                              className="px-3.5 py-2 text-xs font-semibold text-[#646469] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingLineup}
+                              onClick={() => void handleSaveLineupEntry()}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
+                            >
+                              {savingLineup && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              {editingLineupId ? 'Update Entry' : 'Save Lineup Entry'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Chronological Lineup History List */}
+                      {activeCandidateLineups.length === 0 ? (
+                        <div className="py-10 px-4 border border-dashed border-[#E3E3E3] rounded-lg text-center space-y-2">
+                          <p className="text-xs font-semibold text-[#111111]">
+                            No lineup history recorded yet for {editingRecord.candidateName}
+                          </p>
+                          <p className="text-[11px] text-[#646469] max-w-md mx-auto">
+                            Log each department and client lineup here—along with any rejection reason—so
+                            other departments know the candidate&apos;s history before lining them up.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {activeCandidateLineups.map((entry) => {
+                            const isRejected = entry.outcome === 'Rejected' || entry.outcome === 'Backed Out';
+                            const isSelected = entry.outcome === 'Selected';
+
+                            return (
+                              <div
+                                key={entry.id}
+                                className="p-4 bg-white border border-[#E3E3E3] rounded-lg space-y-2"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                                      <span className="font-bold text-[#111111]">
+                                        {entry.department}
+                                      </span>
+                                      {entry.clientName && (
+                                        <>
+                                          <span aria-hidden="true" className="text-[#CBD5E1]">/</span>
+                                          <span className="font-semibold text-[#323233]">
+                                            {entry.clientName}
+                                          </span>
+                                        </>
+                                      )}
+                                      {entry.positionApplied && (
+                                        <>
+                                          <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                                          <span className="text-[#646469]">{entry.positionApplied}</span>
+                                        </>
+                                      )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#646469]">
+                                      <span className="font-mono tabular-nums">{entry.lineupDate}</span>
+                                      {entry.linedUpByName && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span>Logged by {entry.linedUpByName}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    <span
+                                      className={`inline-flex items-center gap-1 text-xs font-bold ${getLineupOutcomeLabelColor(
+                                        entry.outcome
+                                      )}`}
+                                    >
+                                      {isRejected ? (
+                                        <Ban className="w-3.5 h-3.5" />
+                                      ) : isSelected ? (
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <AlertCircle className="w-3.5 h-3.5" />
+                                      )}
+                                      {entry.outcome}
+                                    </span>
+
+                                    {permissions.canEditCandidate && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditLineupForm(entry)}
+                                        className="px-2 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
+                                      >
+                                        Edit
+                                      </button>
+                                    )}
+
+                                    {permissions.canDeleteRecords && (
+                                      <>
+                                        {confirmDeleteLineupId === entry.id ? (
+                                          <div className="inline-flex items-center gap-1.5 bg-[#FEF2F2] border border-[#FECACA] px-2 py-0.5 rounded">
+                                            <button
+                                              type="button"
+                                              disabled={deletingLineupId === entry.id}
+                                              onClick={() => void handleDeleteLineupEntry(entry)}
+                                              className="text-[11px] font-semibold text-[#B91C1C] hover:underline cursor-pointer"
+                                            >
+                                              {deletingLineupId === entry.id ? 'Removing...' : 'Confirm'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteLineupId(null)}
+                                              className="text-[11px] text-[#646469] hover:text-[#111111] cursor-pointer"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteLineupId(entry.id)}
+                                            aria-label={`Delete ${entry.department} lineup entry`}
+                                            className="p-1 text-[#646469] hover:text-[#B91C1C] cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {entry.rejectionReason && (
+                                  <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-md text-xs text-[#7F1D1D]">
+                                    <span className="font-bold">Reason of Rejection: </span>
+                                    <span>{entry.rejectionReason}</span>
+                                  </div>
+                                )}
+
+                                {entry.remarks && (
+                                  <p className="text-xs text-[#646469] leading-relaxed">
+                                    <span className="font-semibold text-[#323233]">Remarks: </span>
+                                    {entry.remarks}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
             </div>
 
             {/* Modal Footer */}
-            <div className="px-6 py-3.5 bg-[#F8FAFC] border-t border-[#DCE2EC] flex flex-wrap items-center justify-between gap-3">
+            <div className="px-6 py-3.5 bg-[#F6F6F6] border-t border-[#E3E3E3] flex flex-wrap items-center justify-between gap-3">
               <div>
                 {editingRecord && permissions.canDeleteRecords && (
                   <>
@@ -1496,7 +3824,7 @@ export function CVTrackerModule({
                           type="button"
                           disabled={deleting}
                           onClick={() => setConfirmDelete(false)}
-                          className="px-2 py-1 text-[11px] font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer"
+                          className="px-2 py-1 text-[11px] font-semibold text-[#646469] hover:text-[#111111] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1511,7 +3839,7 @@ export function CVTrackerModule({
                   type="button"
                   onClick={closeModal}
                   disabled={saving || mobilizing || deleting}
-                  className="px-4 py-2 text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-[#646469] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1520,7 +3848,7 @@ export function CVTrackerModule({
                     type="button"
                     disabled={saving || mobilizing || deleting}
                     onClick={() => void handleSave()}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer disabled:opacity-60"
+                    className="px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
                   >
                     {saving
                       ? 'Saving...'
@@ -1534,6 +3862,220 @@ export function CVTrackerModule({
           </div>
         </div>
       )}
+
+      {/* Candidate Folder Pop-up Modal (Check Supporting Documents & Windows Shared Folder) */}
+      <CandidateFolderModal
+        isOpen={Boolean(folderTarget)}
+        candidateName={folderTarget?.candidateName || ''}
+        department={folderTarget?.departments}
+        positionApplied={folderTarget?.positionApplied}
+        saltNumber={folderTarget?.saltNumber}
+        docs={folderDocs}
+        loading={folderLoading}
+        canEdit={permissions.canEditCandidate}
+        localBaseDirName={localBaseDirHandle?.name ?? null}
+        savingToLocalDrive={savingToLocalDrive}
+        onClose={() => {
+          setFolderTarget(null);
+          setFolderDocs([]);
+        }}
+        onPreviewDoc={(docItem) => {
+          if (!folderTarget) return;
+          setPreviewTarget({
+            record: folderTarget,
+            candidateName: folderTarget.candidateName,
+            positionApplied: folderTarget.positionApplied,
+            department: folderTarget.departments,
+            saltNumber: folderTarget.saltNumber,
+            mode: docItem.role,
+            file: docItem.blob,
+            fileName: docItem.fileName,
+            loading: false,
+          });
+        }}
+        onUploadDocs={async (files) => {
+          if (!folderTarget) return;
+          const updated = await appendCandidateLocalDocuments(
+            folderTarget.id,
+            Array.from(files)
+          );
+          setFolderDocs(updated);
+          if (editingRecord?.id === folderTarget.id) {
+            setCandidateLocalDocs(
+              updated.map((d) => ({
+                id: d.id,
+                file: storedDocToFile(d),
+                role: d.role,
+                savedLocation: d.savedLocation || 'Saved locally on this browser',
+              }))
+            );
+          }
+          await refreshDocSummaryMap();
+          notify('success', `Added ${files.length} file${files.length === 1 ? '' : 's'} to ${folderTarget.candidateName}'s folder.`);
+        }}
+        onSetAsResume={async (docId) => {
+          if (!folderTarget) return;
+          const updated = await setCandidateDocAsResume(folderTarget.id, docId);
+          setFolderDocs(updated);
+          if (editingRecord?.id === folderTarget.id) {
+            setCandidateLocalDocs(
+              updated.map((d) => ({
+                id: d.id,
+                file: storedDocToFile(d),
+                role: d.role,
+                savedLocation: d.savedLocation || 'Saved locally on this browser',
+              }))
+            );
+          }
+          await refreshDocSummaryMap();
+          notify('success', 'Updated primary Resume / CV for this candidate.');
+        }}
+        onRemoveDoc={async (docId) => {
+          if (!folderTarget) return;
+          await deleteSingleCandidateLocalDoc(docId);
+          const updated = await getCandidateLocalFiles(folderTarget.id);
+          setFolderDocs(updated);
+          if (editingRecord?.id === folderTarget.id) {
+            setCandidateLocalDocs(
+              updated.map((d) => ({
+                id: d.id,
+                file: storedDocToFile(d),
+                role: d.role,
+                savedLocation: d.savedLocation || 'Saved locally on this browser',
+              }))
+            );
+          }
+          await refreshDocSummaryMap();
+        }}
+        onSaveAllToLocalFolder={async (forcePickNew) => {
+          if (!folderTarget) return;
+          const mapped: CandidateLocalDoc[] = folderDocs.map((d) => ({
+            id: d.id,
+            file: storedDocToFile(d),
+            role: d.role,
+            savedLocation: d.savedLocation,
+          }));
+          await saveAllDocsToLocalFolder(
+            forcePickNew,
+            mapped,
+            folderTarget.departments,
+            folderTarget.candidateName
+          );
+        }}
+        onScanLocalFolder={async () => {
+          if (!folderTarget) return;
+          const updated = await syncCandidateDocsFromConnectedFolder(folderTarget);
+          setFolderDocs(updated);
+          notify(
+            'info',
+            updated.length > 0
+              ? `Synced ${updated.length} file${updated.length === 1 ? '' : 's'} from connected local folder.`
+              : `No files found for ${folderTarget.candidateName} in connected local folder.`
+          );
+        }}
+      />
+
+      {/* Review Resume / Document Pop-up Viewer */}
+      <ResumePreviewModal
+        isOpen={Boolean(previewTarget)}
+        candidateName={previewTarget?.candidateName || ''}
+        positionApplied={previewTarget?.positionApplied}
+        department={previewTarget?.department}
+        saltNumber={previewTarget?.saltNumber}
+        mode={previewTarget?.mode || 'resume'}
+        file={previewTarget?.file ?? null}
+        fileName={previewTarget?.fileName || ''}
+        loading={Boolean(previewTarget?.loading)}
+        canEdit={permissions.canEditCandidate}
+        hasConnectedLocalFolder={Boolean(localBaseDirHandle)}
+        onClose={() => setPreviewTarget(null)}
+        onOpenCandidateFolder={
+          previewTarget?.record
+            ? () => {
+                const rec = previewTarget.record!;
+                setPreviewTarget(null);
+                void openCandidateFolderForRecord(rec);
+              }
+            : undefined
+        }
+        onAttachOrReplaceFile={async (pickedFile) => {
+          if (!previewTarget) return;
+          if (previewTarget.record) {
+            const saved = await addOrReplaceResumeLocalFile(
+              previewTarget.record.id,
+              pickedFile,
+              'Saved locally on this browser'
+            );
+            await refreshDocSummaryMap();
+            if (editingRecord?.id === previewTarget.record.id) {
+              const allDocs = await getCandidateLocalFiles(previewTarget.record.id);
+              setCandidateLocalDocs(
+                allDocs.map((d) => ({
+                  id: d.id,
+                  file: storedDocToFile(d),
+                  role: d.role,
+                  savedLocation: d.savedLocation || 'Saved locally on this browser',
+                }))
+              );
+            }
+            if (folderTarget?.id === previewTarget.record.id) {
+              setFolderDocs(await getCandidateLocalFiles(previewTarget.record.id));
+            }
+            setPreviewTarget((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    mode: 'resume',
+                    file: saved.blob,
+                    fileName: saved.fileName,
+                    loading: false,
+                  }
+                : prev
+            );
+            notify('success', `Attached "${pickedFile.name}" locally for ${previewTarget.candidateName}.`);
+          } else {
+            appendCandidateLocalFiles([pickedFile], pickedFile);
+            setPreviewTarget((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    mode: 'resume',
+                    file: pickedFile,
+                    fileName: pickedFile.name,
+                    loading: false,
+                  }
+                : prev
+            );
+          }
+        }}
+        onScanLocalFolder={
+          previewTarget?.record && localBaseDirHandle
+            ? async () => {
+                const rec = previewTarget.record!;
+                const synced = await syncCandidateDocsFromConnectedFolder(rec);
+                const found =
+                  synced.find((d) => d.role === 'resume') ||
+                  synced.find((d) => isParseableResumeFile(storedDocToFile(d))) ||
+                  null;
+                if (found) {
+                  setPreviewTarget((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          file: found.blob,
+                          fileName: found.fileName,
+                          loading: false,
+                        }
+                      : prev
+                  );
+                  notify('success', `Loaded "${found.fileName}" from local folder.`);
+                } else {
+                  notify('info', `No resume file found for ${rec.candidateName} in connected folder.`);
+                }
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

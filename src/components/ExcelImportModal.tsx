@@ -217,21 +217,21 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="excel-import-title"
     >
-      <div className="w-full max-w-4xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="w-full max-w-4xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <FileSpreadsheet className="w-5 h-5 text-[#1D4ED8]" />
+            <FileSpreadsheet className="w-5 h-5 text-[#C84D00]" />
             <div>
-              <h2 id="excel-import-title" className="font-display text-lg font-bold text-[#0F172A]">
+              <h2 id="excel-import-title" className="font-display text-lg font-bold text-[#111111]">
                 Excel Workbook Migration (.xlsx / .xlsm)
               </h2>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-xs text-[#646469]">
                 Supports CV Tracker (47 columns), Underprocess, Newly Joined, Closed Applicant,
                 Critical Position, _CV_Dropdown_Data, and Helper sheets
               </p>
@@ -241,7 +241,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close Excel import dialog"
-            className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+            className="p-2 text-[#646469] hover:text-[#111111] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -267,27 +267,27 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
               <h3 className="font-display text-xl font-bold text-[#0F172A] mt-2">
                 {preview?.fileName} imported into Cloud Firestore
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
                 <div>
-                  <p className="text-xs text-[#64748B]">New Records</p>
-                  <p className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums mt-1">
+                  <p className="text-xs text-[#646469]">New Records</p>
+                  <p className="font-mono text-2xl font-bold text-[#111111] tabular-nums mt-1">
                     {resultSummary.importedCount}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#64748B]">Updated</p>
-                  <p className="font-mono text-2xl font-bold text-[#1D4ED8] tabular-nums mt-1">
+                  <p className="text-xs text-[#646469]">Updated</p>
+                  <p className="font-mono text-2xl font-bold text-[#C84D00] tabular-nums mt-1">
                     {resultSummary.updatedCount}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#64748B]">Duplicates Skipped</p>
+                  <p className="text-xs text-[#646469]">Duplicates Skipped</p>
                   <p className="font-mono text-2xl font-bold text-[#B45309] tabular-nums mt-1">
                     {resultSummary.skippedDuplicates}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#64748B]">Row Errors</p>
+                  <p className="text-xs text-[#646469]">Row Errors</p>
                   <p className="font-mono text-2xl font-bold text-[#DC2626] tabular-nums mt-1">
                     {resultSummary.errorCount}
                   </p>
@@ -298,15 +298,15 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
             <div className="space-y-4">
               <label
                 htmlFor="workbook-file-input"
-                className="flex flex-col items-center justify-center p-10 border-2 border-dashed border-[#CBD5E1] hover:border-[#1D4ED8] bg-[#F8FAFC] rounded-xl cursor-pointer transition-colors text-center"
+                className="flex flex-col items-center justify-center p-10 border-2 border-dashed border-[#D1D5DB] hover:border-[#FF6900] bg-[#F6F6F6] rounded-xl cursor-pointer transition-colors text-center"
               >
-                <Upload className="w-8 h-8 text-[#1D4ED8] mb-3" />
-                <p className="font-display text-sm font-bold text-[#0F172A]">
+                <Upload className="w-8 h-8 text-[#C84D00] mb-3" />
+                <p className="font-display text-sm font-bold text-[#111111]">
                   {parsing
                     ? 'Inspecting workbook sheets and mapping columns...'
                     : 'Upload Mobilization(3).xlsm or .xlsx workbook'}
                 </p>
-                <p className="text-xs text-[#64748B] mt-1.5 max-w-md">
+                <p className="text-xs text-[#646469] mt-1.5 max-w-md">
                   Macros are safely ignored. Records are previewed, validated for duplicates, and
                   never written to Firestore until you explicitly confirm.
                 </p>
@@ -320,12 +320,12 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                 />
               </label>
 
-              <div className="flex items-center justify-between p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg">
+              <div className="flex items-center justify-between p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
                 <div>
-                  <p className="text-xs font-semibold text-[#0F172A]">
+                  <p className="text-xs font-semibold text-[#111111]">
                     Need a clean workbook structure?
                   </p>
-                  <p className="text-xs text-[#64748B] mt-0.5">
+                  <p className="text-xs text-[#646469] mt-0.5">
                     Download a multi-sheet .xlsx template with exact column headers matching all
                     system modules.
                   </p>
@@ -333,7 +333,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                 <button
                   type="button"
                   onClick={downloadWorkbookTemplate}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#111111] bg-white border border-[#E3E3E3] hover:bg-[#EEEEEE] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download Template
@@ -345,21 +345,21 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
               {/* Sheet Inspection Table */}
               <div>
                 <div className="flex items-center justify-between mb-2.5">
-                  <h3 className="font-display text-sm font-bold text-[#0F172A]">
+                  <h3 className="font-display text-sm font-bold text-[#111111]">
                     1. Detected Worksheets — {preview.fileName}
                   </h3>
                   <button
                     type="button"
                     onClick={() => setPreview(null)}
-                    className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
                   >
                     Choose Another File
                   </button>
                 </div>
-                <div className="border border-[#DCE2EC] rounded-lg overflow-x-auto">
+                <div className="border border-[#E3E3E3] rounded-lg overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+                      <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
                         <th className="text-left font-semibold px-4 py-2.5">Excel Sheet</th>
                         <th className="text-left font-semibold px-4 py-2.5">Target Module</th>
                         <th className="text-right font-semibold px-4 py-2.5">Rows Found</th>
@@ -367,11 +367,11 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                         <th className="text-left font-semibold px-4 py-2.5">Unmapped Headers</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#DCE2EC]">
+                    <tbody className="divide-y divide-[#E3E3E3]">
                       {preview.sheets.map((s) => (
                         <tr key={s.sheetName}>
-                          <td className="px-4 py-2.5 font-semibold text-[#0F172A]">{s.sheetName}</td>
-                          <td className="px-4 py-2.5 text-[#1D4ED8] font-medium">
+                          <td className="px-4 py-2.5 font-semibold text-[#111111]">{s.sheetName}</td>
+                          <td className="px-4 py-2.5 text-[#C84D00] font-medium">
                             {s.module === 'cv_tracker'
                               ? 'CV Tracker'
                               : s.module === 'underprocess'
@@ -394,7 +394,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                           <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                             {s.mappedCount} / {s.detectedHeaders.length}
                           </td>
-                          <td className="px-4 py-2.5 text-[#64748B] max-w-xs truncate">
+                          <td className="px-4 py-2.5 text-[#646469] max-w-xs truncate">
                             {s.unmappedHeaders.length > 0 ? s.unmappedHeaders.join(', ') : 'None'}
                           </td>
                         </tr>
@@ -405,40 +405,40 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
               </div>
 
               {/* Validation & Preview Summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
                 <div>
-                  <p className="text-[11px] text-[#64748B]">CV Tracker</p>
-                  <p className="font-mono text-lg font-bold text-[#1D4ED8] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">CV Tracker</p>
+                  <p className="font-mono text-lg font-bold text-[#C84D00] tabular-nums">
                     {preview.cvTrackerRows.length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64748B]">Underprocess</p>
-                  <p className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">Underprocess</p>
+                  <p className="font-mono text-lg font-bold text-[#111111] tabular-nums">
                     {preview.underprocessRows.length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64748B]">Newly Joined</p>
-                  <p className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">Newly Joined</p>
+                  <p className="font-mono text-lg font-bold text-[#111111] tabular-nums">
                     {preview.newlyJoinedRows.length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64748B]">Closed Applicant</p>
-                  <p className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">Closed Applicant</p>
+                  <p className="font-mono text-lg font-bold text-[#111111] tabular-nums">
                     {preview.closedRows.length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64748B]">Critical Positions</p>
-                  <p className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">Critical Positions</p>
+                  <p className="font-mono text-lg font-bold text-[#111111] tabular-nums">
                     {preview.criticalPositionRows.length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#64748B]">New Master Options</p>
-                  <p className="font-mono text-lg font-bold text-[#1D4ED8] tabular-nums">
+                  <p className="text-[11px] text-[#646469]">New Master Options</p>
+                  <p className="font-mono text-lg font-bold text-[#C84D00] tabular-nums">
                     {preview.masterDataRows.length}
                   </p>
                 </div>
@@ -481,7 +481,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                                 checked={Boolean(d.row.overwriteApproved)}
                                 onChange={() => toggleOverwrite(d.bucket, d.row.rowNumber)}
                                 aria-label={`Approve overwrite for ${d.name}`}
-                                className="w-4 h-4 accent-[#1D4ED8] cursor-pointer"
+                                className="w-4 h-4 accent-[#FF6900] cursor-pointer"
                               />
                             </td>
                           </tr>
@@ -550,8 +550,8 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex items-center justify-between gap-4">
-          <p className="text-xs text-[#64748B] tabular-nums">
+        <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex items-center justify-between gap-4">
+          <p className="text-xs text-[#646469] tabular-nums">
             {preview && !resultSummary
               ? `${totalValidReady} validated record(s) queued for Firestore write.`
               : 'All imports are logged to Activity Logs & Import History.'}
@@ -560,7 +560,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-[#334155] hover:text-[#0F172A] cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-[#323233] hover:text-[#111111] cursor-pointer"
             >
               {resultSummary ? 'Done' : 'Cancel'}
             </button>
@@ -569,7 +569,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                 type="button"
                 disabled={committing || totalValidReady === 0}
                 onClick={() => void handleConfirmImport()}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                className="px-5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 {committing
                   ? 'Importing into Firestore...'

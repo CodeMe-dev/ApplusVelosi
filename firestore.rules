@@ -390,7 +390,8 @@ service cloud.firestore {
       return data.keys().hasAll(['candidateName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'srNo', 'submissionDate', 'saltNumber', 'candidateName', 'positionApplied', 'positionLevel',
-          'departments', 'priority', 'nationality', 'email', 'contactNumber', 'driverLicense',
+          'departments', 'priority', 'nationality', 'age', 'totalYearsExperience', 'education',
+          'email', 'contactNumber', 'driverLicense',
           'recruiter', 'sourceAgent', 'recruitmentCvReviewResult', 'coordinator', 'recruitmentCvReviewRemarks',
           'offerAcceptance', 'statusOfHiringProcess', 'eta', 'recruitmentInterviewResult',
           'recruitmentInterviewSendCvTo', 'recruitmentInterviewRemarks', 'departmentEvaluationResult',
@@ -406,6 +407,9 @@ service cloud.firestore {
         && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 160
         && data.get('positionApplied', '') is string && data.get('positionApplied', '').size() <= 160
         && data.get('departments', '') is string && data.get('departments', '').size() <= 120
+        && data.get('age', '') is string && data.get('age', '').size() <= 20
+        && data.get('totalYearsExperience', '') is string && data.get('totalYearsExperience', '').size() <= 60
+        && data.get('education', '') is string && data.get('education', '').size() <= 240
         && data.get('email', '') is string && data.get('email', '').size() <= 160
         && data.get('contactNumber', '') is string && data.get('contactNumber', '').size() <= 200
         && data.get('coordinator', '') is string && data.get('coordinator', '').size() <= 600
@@ -452,6 +456,45 @@ service cloud.firestore {
         && data.get('otherAllowance', '') is string
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCVLineupOutcome(outcome) {
+      return outcome in [
+        'Lined Up',
+        'Shortlisted',
+        'Interview Scheduled',
+        'Selected',
+        'Rejected',
+        'On Hold',
+        'Backed Out'
+      ];
+    }
+
+    function isValidCVLineupHistory(data) {
+      return data.keys().hasAll([
+          'cvTrackerId', 'candidateName', 'department', 'lineupDate', 'outcome',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cvTrackerId', 'candidateName', 'saltNumber', 'department', 'clientName',
+          'positionApplied', 'lineupDate', 'outcome', 'rejectionReason', 'remarks',
+          'linedUpByName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.cvTrackerId)
+        && isReqString(data, 'candidateName', 1, 160)
+        && isOptString(data, 'saltNumber', 80)
+        && isReqString(data, 'department', 1, 120)
+        && isOptString(data, 'clientName', 160)
+        && isOptString(data, 'positionApplied', 160)
+        && isReqString(data, 'lineupDate', 1, 40)
+        && isValidCVLineupOutcome(data.outcome)
+        && isOptString(data, 'rejectionReason', 1000)
+        && isOptString(data, 'remarks', 1000)
+        && isOptString(data, 'linedUpByName', 120)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -517,7 +560,8 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'srNo', 'submissionDate', 'saltNumber', 'candidateName', 'positionApplied', 'positionLevel',
-            'departments', 'priority', 'nationality', 'email', 'contactNumber', 'driverLicense',
+            'departments', 'priority', 'nationality', 'age', 'totalYearsExperience', 'education',
+            'email', 'contactNumber', 'driverLicense',
             'recruiter', 'sourceAgent', 'recruitmentCvReviewResult', 'coordinator', 'recruitmentCvReviewRemarks',
             'offerAcceptance', 'statusOfHiringProcess', 'eta', 'recruitmentInterviewResult',
             'recruitmentInterviewSendCvTo', 'recruitmentInterviewRemarks', 'departmentEvaluationResult',
@@ -532,6 +576,39 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    match /cv_lineup_history/{lineupId} {
+      allow get: if isValidId(lineupId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(lineupId)
+        && isValidCVLineupHistory(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/cv_tracker/$(incoming().cvTrackerId));
+
+      allow update: if isValidId(lineupId)
+        && isValidCVLineupHistory(incoming())
+        && canManageCandidates()
+        && incoming().cvTrackerId == existing().cvTrackerId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'candidateName', 'saltNumber', 'department', 'clientName', 'positionApplied',
+            'lineupDate', 'outcome', 'rejectionReason', 'remarks', 'linedUpByName',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(lineupId) && isAdmin();
     }
 
     match /candidates/{candidateId} {

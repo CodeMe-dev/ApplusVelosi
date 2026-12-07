@@ -1009,13 +1009,13 @@ export function CriticalPositionModule({
   return (
     <div className="space-y-4">
       {/* Header & Summary Strip */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-4">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A]">
+            <h2 className="font-display text-base font-bold text-[#111111]">
               Critical Positions & Manpower Requirements
             </h2>
-            <p className="text-xs text-[#64748B] tabular-nums">
+            <p className="text-xs text-[#646469] tabular-nums">
               {filtered.length} positions · Required: {totals.required} · CV Develop:{' '}
               {totals.cvDevelop} · Under Hiring: {totals.underHiring} · Arrived/Joined:{' '}
               {totals.arrivedJoined} · Balance: {totals.balance}
@@ -1029,8 +1029,8 @@ export function CriticalPositionModule({
                 onClick={() => void handleSyncToDb()}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-50 ${
                   driftedIds.size > 0
-                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD] hover:bg-[#DBEAFE]'
-                    : 'bg-[#F8FAFC] text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]'
+                    ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3] hover:bg-[#FFE6D5]'
+                    : 'bg-[#F6F6F6] text-[#323233] border-[#E3E3E3] hover:bg-[#EEEEEE]'
                 }`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingDb ? 'animate-spin' : ''}`} />
@@ -1049,9 +1049,9 @@ export function CriticalPositionModule({
                 setOutlookLaunchNote(null);
                 setEmailModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#111111] bg-[#F6F6F6] hover:bg-[#EEEEEE] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
             >
-              <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <Mail className="w-3.5 h-3.5 text-[#C84D00]" />
               Send via Classic Outlook
             </button>
             {permissions.canExportExcel && (
@@ -1059,7 +1059,7 @@ export function CriticalPositionModule({
                 type="button"
                 disabled={filtered.length === 0}
                 onClick={() => handleExport(filtered)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EEEEEE] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export Excel
@@ -1069,7 +1069,7 @@ export function CriticalPositionModule({
               <button
                 type="button"
                 onClick={() => openEditor(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Add Critical Position
@@ -1079,35 +1079,35 @@ export function CriticalPositionModule({
         </div>
 
         {/* Live VBA Formula Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-xs">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="font-semibold text-[#0F172A]">Live Calculation Rule:</span>
-            <label className="inline-flex items-center gap-1.5 text-[#334155]">
-              <Calendar className="w-3.5 h-3.5 text-[#1D4ED8]" />
+            <span className="font-semibold text-[#111111]">Live Calculation Rule:</span>
+            <label className="inline-flex items-center gap-1.5 text-[#323233]">
+              <Calendar className="w-3.5 h-3.5 text-[#C84D00]" />
               <span>CV Cutoff ≥</span>
               <input
                 type="date"
                 value={criticalStartDate}
                 onChange={(e) => setCriticalStartDate(e.target.value || DEFAULT_CRITICAL_START_DATE)}
-                className="px-2 py-1 text-xs font-mono bg-white border border-[#CBD5E1] rounded focus:outline-none focus:border-[#1D4ED8]"
+                className="px-2 py-1 text-xs font-mono bg-white border border-[#E3E3E3] rounded focus:outline-none focus:border-[#FF6900]"
               />
             </label>
             {criticalStartDate !== DEFAULT_CRITICAL_START_DATE && (
               <button
                 type="button"
                 onClick={() => setCriticalStartDate(DEFAULT_CRITICAL_START_DATE)}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 Reset ({DEFAULT_CRITICAL_START_DATE})
               </button>
             )}
-            <span className="text-[#475569]">
-              Priority: <strong className="text-[#0F172A]">Top</strong> · Match:{' '}
-              <strong className="text-[#0F172A]">Position Level + Department</strong>
+            <span className="text-[#646469]">
+              Priority: <strong className="text-[#111111]">Top</strong> · Match:{' '}
+              <strong className="text-[#111111]">Position Level + Department</strong>
             </span>
           </div>
-          <div className="flex items-center gap-3 text-[11px] text-[#475569] tabular-nums">
+          <div className="flex items-center gap-3 text-[11px] text-[#646469] tabular-nums">
             <span>
               Sources: {cvTracker.length} CV · {activeUnderprocess.length} Underprocess ·{' '}
               {newlyJoined.length} Joined · {closedApplicants.length} Closed
@@ -1118,7 +1118,7 @@ export function CriticalPositionModule({
                 DB Synced
               </span>
             ) : (
-              <span className="font-semibold text-[#B45309]">
+              <span className="font-semibold text-[#C84D00]">
                 {driftedIds.size} updated live
               </span>
             )}
@@ -1128,19 +1128,19 @@ export function CriticalPositionModule({
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search position, department, project..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
             {departments.map((d) => (
@@ -1152,7 +1152,7 @@ export function CriticalPositionModule({
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Projects</option>
             {projects.map((p) => (
@@ -1164,7 +1164,7 @@ export function CriticalPositionModule({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Statuses</option>
             {statuses.map((s) => (
@@ -1177,15 +1177,15 @@ export function CriticalPositionModule({
       </div>
 
       {/* Full 22-Column Critical Position Table */}
-      <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
-              <tr className="bg-[#0F172A] text-white border-b border-[#1E293B]">
-                <th className="sticky left-0 z-20 bg-[#0F172A] text-left font-semibold px-3 py-2.5 whitespace-nowrap border-r border-[#1E293B]">
+              <tr className="bg-[#1E1E22] text-white border-b border-[#323233]">
+                <th className="sticky left-0 z-20 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap border-r border-[#323233]">
                   Sr. No
                 </th>
-                <th className="sticky left-[52px] z-20 bg-[#0F172A] text-left font-semibold px-3 py-2.5 whitespace-nowrap min-w-[210px] border-r border-[#334155]">
+                <th className="sticky left-[52px] z-20 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap min-w-[210px] border-r border-[#3E3E42]">
                   Position
                 </th>
                 <th className="text-left font-semibold px-2.5 py-2.5 whitespace-nowrap">Department</th>
@@ -1193,10 +1193,10 @@ export function CriticalPositionModule({
                 <th className="text-left font-semibold px-2.5 py-2.5 whitespace-nowrap">
                   Required Process
                 </th>
-                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#1E293B]">
+                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#2C2C31]">
                   Required
                 </th>
-                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#1E293B]">
+                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#2C2C31]">
                   Balance
                 </th>
                 <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap">CV Develop</th>
@@ -1222,7 +1222,7 @@ export function CriticalPositionModule({
                 <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap">
                   Recommended to Hire
                 </th>
-                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#1E3A8A]">
+                <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#C84D00]">
                   Under Hiring
                 </th>
                 <th className="text-right font-semibold px-2.5 py-2.5 whitespace-nowrap bg-[#14532D]">
@@ -1235,10 +1235,10 @@ export function CriticalPositionModule({
                 <th className="text-right font-semibold px-3 py-2.5 whitespace-nowrap">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
+            <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={23} className="px-6 py-12 text-center text-[#64748B]">
+                  <td colSpan={23} className="px-6 py-12 text-center text-[#646469]">
                     No critical positions match your filters. Click Add Critical Position or clear
                     active filters.
                   </td>
@@ -1247,26 +1247,26 @@ export function CriticalPositionModule({
                 filtered.map((pos, idx) => {
                   const isDrifted = driftedIds.has(pos.id);
                   return (
-                    <tr key={pos.id} className="hover:bg-[#F8FAFC] group">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-[#F8FAFC] px-3 py-2.5 font-mono text-[#64748B] tabular-nums border-r border-[#E2E8F0]">
+                    <tr key={pos.id} className="hover:bg-[#F6F6F6] group">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-[#F6F6F6] px-3 py-2.5 font-mono text-[#646469] tabular-nums border-r border-[#E3E3E3]">
                         <div className="flex items-center gap-1.5">
                           <span>{pos.srNo || idx + 1}</span>
                           {isDrifted && (
                             <span
                               title="Live count differs from stored Firestore snapshot — click Sync Counts to DB"
-                              className="w-1.5 h-1.5 rounded-full bg-[#2563EB] inline-block shrink-0"
+                              className="w-1.5 h-1.5 rounded-full bg-[#FF6900] inline-block shrink-0"
                             />
                           )}
                         </div>
                       </td>
-                      <td className="sticky left-[52px] z-10 bg-white group-hover:bg-[#F8FAFC] px-3 py-2.5 border-r border-[#CBD5E1] whitespace-nowrap">
+                      <td className="sticky left-[52px] z-10 bg-white group-hover:bg-[#F6F6F6] px-3 py-2.5 border-r border-[#E3E3E3] whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => {
                             setDetailTargetId(pos.id);
                             setDrilldownTab('cv_tracker');
                           }}
-                          className="text-left font-semibold text-[#0F172A] hover:text-[#1D4ED8] cursor-pointer"
+                          className="text-left font-semibold text-[#111111] hover:text-[#C84D00] cursor-pointer"
                         >
                           {pos.position}
                         </button>
@@ -1327,7 +1327,7 @@ export function CriticalPositionModule({
                       <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-[#0F172A]">
                         {pos.recommendedToHire}
                       </td>
-                      <td className="px-2.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#1D4ED8] bg-[#EFF6FF]/60">
+                      <td className="px-2.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#C84D00] bg-[#FFF4ED]/70">
                         {pos.underHiring}
                       </td>
                       <td className="px-2.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#15803D] bg-[#F0FDF4]/60">
@@ -1336,7 +1336,7 @@ export function CriticalPositionModule({
                       <td className="px-2.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#B91C1C] bg-[#FEF2F2]/60">
                         {pos.droppedBackout}
                       </td>
-                      <td className="px-2.5 py-2.5 font-semibold text-[#0F172A] whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 font-semibold text-[#111111] whitespace-nowrap">
                         {pos.status || '—'}
                       </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">
@@ -1345,7 +1345,7 @@ export function CriticalPositionModule({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 text-[11px] border border-[#CBD5E1] rounded cursor-pointer"
+                              className="px-2 py-1 text-[11px] border border-[#E3E3E3] rounded cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -1366,7 +1366,7 @@ export function CriticalPositionModule({
                                 setDrilldownTab('cv_tracker');
                               }}
                               aria-label={`Inspect ${pos.position}`}
-                              className="p-1.5 text-[#475569] hover:text-[#1D4ED8] hover:bg-[#EFF6FF] rounded cursor-pointer"
+                              className="p-1.5 text-[#646469] hover:text-[#C84D00] hover:bg-[#FFF4ED] rounded cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
@@ -1375,7 +1375,7 @@ export function CriticalPositionModule({
                                 type="button"
                                 onClick={() => openEditor(pos)}
                                 aria-label={`Edit ${pos.position}`}
-                                className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded cursor-pointer"
+                                className="p-1.5 text-[#646469] hover:text-[#111111] hover:bg-[#F6F6F6] rounded cursor-pointer"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
@@ -1385,7 +1385,7 @@ export function CriticalPositionModule({
                                 type="button"
                                 onClick={() => setConfirmDeleteId(pos.id)}
                                 aria-label={`Delete ${pos.position}`}
-                                className="p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded cursor-pointer"
+                                className="p-1.5 text-[#646469] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1400,10 +1400,10 @@ export function CriticalPositionModule({
             </tbody>
             {filtered.length > 0 && (
               <tfoot>
-                <tr className="bg-[#F1F5F9] border-t-2 border-[#CBD5E1] font-mono font-bold text-[#0F172A] tabular-nums">
+                <tr className="bg-[#F6F6F6] border-t-2 border-[#E3E3E3] font-mono font-bold text-[#111111] tabular-nums">
                   <td
                     colSpan={5}
-                    className="sticky left-0 z-10 bg-[#F1F5F9] px-3 py-2.5 font-sans text-right text-xs border-r border-[#CBD5E1]"
+                    className="sticky left-0 z-10 bg-[#F6F6F6] px-3 py-2.5 font-sans text-right text-xs border-r border-[#E3E3E3]"
                   >
                     Total ({filtered.length} Positions)
                   </td>
@@ -1420,7 +1420,7 @@ export function CriticalPositionModule({
                   <td className="px-2.5 py-2.5 text-right">{totals.pendingForInterviewByClient}</td>
                   <td className="px-2.5 py-2.5 text-right">{totals.rejected}</td>
                   <td className="px-2.5 py-2.5 text-right">{totals.recommendedToHire}</td>
-                  <td className="px-2.5 py-2.5 text-right text-[#1D4ED8]">{totals.underHiring}</td>
+                  <td className="px-2.5 py-2.5 text-right text-[#C84D00]">{totals.underHiring}</td>
                   <td className="px-2.5 py-2.5 text-right text-[#15803D]">
                     {totals.arrivedJoined}
                   </td>
@@ -1438,13 +1438,13 @@ export function CriticalPositionModule({
       {/* Add / Edit Critical Position Modal */}
       {editorTarget !== undefined && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-4xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#0F172A]">
+          <div className="w-full max-w-4xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-[#111111]">
                 {editorTarget
                   ? `Edit Critical Position: ${editorTarget.position}`
                   : 'Add Critical Position'}
@@ -1452,7 +1452,7 @@ export function CriticalPositionModule({
               <button
                 type="button"
                 onClick={() => setEditorTarget(undefined)}
-                className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer"
+                className="p-2 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1548,9 +1548,9 @@ export function CriticalPositionModule({
               </div>
 
               {/* Manual Targets */}
-              <div className="p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg space-y-3">
+              <div className="p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-[#0F172A]">
+                  <p className="text-xs font-bold text-[#111111]">
                     Manpower Targets (Manual)
                   </p>
                   <button
@@ -1565,7 +1565,7 @@ export function CriticalPositionModule({
                         };
                       })
                     }
-                    className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
                   >
                     Recalculate Balance (Required - Under Hiring - Arrived/Joined)
                   </button>
@@ -1678,15 +1678,15 @@ export function CriticalPositionModule({
               </div>
 
               {permissions.canAllowNegativeBalance && (
-                <div className="pt-2 border-t border-[#E2E8F0]">
-                  <label className="flex items-center gap-2 text-xs text-[#334155] cursor-pointer">
+                <div className="pt-2 border-t border-[#E3E3E3]">
+                  <label className="flex items-center gap-2 text-xs text-[#323233] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={form.allowNegativeBalance}
                       onChange={(e) =>
                         setForm((p) => ({ ...p, allowNegativeBalance: e.target.checked }))
                       }
-                      className="accent-[#1D4ED8]"
+                      className="accent-[#FF6900]"
                     />
                     Authorize negative balance override (over-hire approval)
                   </label>
@@ -1694,11 +1694,11 @@ export function CriticalPositionModule({
               )}
             </form>
 
-            <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex justify-end gap-2.5">
+            <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setEditorTarget(undefined)}
-                className="px-4 py-2 text-xs font-semibold text-[#475569] cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-[#646469] cursor-pointer"
               >
                 Cancel
               </button>
@@ -1706,7 +1706,7 @@ export function CriticalPositionModule({
                 type="submit"
                 form="critical-pos-form"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving ? 'Saving...' : 'Save Critical Position'}
@@ -1719,25 +1719,25 @@ export function CriticalPositionModule({
       {/* Position Details Drawer Showing 4-Sheet Exact Matched Candidates */}
       {detailTarget && detailBreakdown && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/55 backdrop-blur-[2px] flex justify-end"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/60 backdrop-blur-[2px] flex justify-end"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-3xl bg-white h-full border-l border-[#DCE2EC] shadow-2xl flex flex-col">
-            <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-start justify-between gap-4">
+          <div className="w-full max-w-3xl bg-white h-full border-l border-[#E3E3E3] shadow-2xl flex flex-col">
+            <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-start justify-between gap-4">
               <div>
-                <p className="text-[11px] font-mono text-[#1D4ED8]">
+                <p className="text-[11px] font-mono text-[#C84D00]">
                   Sr. #{detailTarget.srNo} · {detailTarget.department} ·{' '}
                   {detailTarget.project || 'No Project'} · {detailTarget.requiredProcess || 'Any'}
                 </p>
-                <h3 className="font-display text-lg font-bold text-[#0F172A] mt-0.5">
+                <h3 className="font-display text-lg font-bold text-[#111111] mt-0.5">
                   {detailTarget.position}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailTargetId(null)}
-                className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer"
+                className="p-2 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1745,22 +1745,22 @@ export function CriticalPositionModule({
 
             <div className="p-6 overflow-y-auto flex-1 space-y-5">
               {/* Top 4 KPIs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-xs">
                 <div>
-                  <p className="text-[#64748B]">Required</p>
-                  <p className="font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  <p className="text-[#646469]">Required</p>
+                  <p className="font-mono text-lg font-bold text-[#111111] tabular-nums">
                     {detailTarget.required}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#64748B]">Balance</p>
+                  <p className="text-[#646469]">Balance</p>
                   <p className="font-mono text-lg font-bold text-[#B45309] tabular-nums">
                     {detailTarget.balance}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#64748B]">Under Hiring</p>
-                  <p className="font-mono text-lg font-bold text-[#1D4ED8] tabular-nums">
+                  <p className="text-[#646469]">Under Hiring</p>
+                  <p className="font-mono text-lg font-bold text-[#C84D00] tabular-nums">
                     {detailBreakdown.underHiring}
                   </p>
                 </div>
@@ -1812,11 +1812,11 @@ export function CriticalPositionModule({
 
               {/* 4-Sheet Candidate Drill-Down Tabs */}
               <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
-                  <Users className="w-4 h-4 text-[#1D4ED8]" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#111111]">
+                  <Users className="w-4 h-4 text-[#C84D00]" />
                   Exact Matched Source Records
                 </div>
-                <div className="flex flex-wrap gap-1.5 border-b border-[#DCE2EC] pb-2">
+                <div className="flex flex-wrap gap-1.5 border-b border-[#E3E3E3] pb-2">
                   {(
                     [
                       ['cv_tracker', `CV Tracker (${detailBreakdown.matchedCvTracker.length})`],
@@ -1831,8 +1831,8 @@ export function CriticalPositionModule({
                       onClick={() => setDrilldownTab(tabKey)}
                       className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                         drilldownTab === tabKey
-                          ? 'bg-[#0F172A] text-white'
-                          : 'bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]'
+                          ? 'bg-[#2C2C31] text-white'
+                          : 'bg-[#F6F6F6] text-[#646469] hover:text-[#111111]'
                       }`}
                     >
                       {label}
@@ -1891,7 +1891,7 @@ export function CriticalPositionModule({
                               {c.visaStatus || c.currentStage || 'Underprocess'}
                             </p>
                           </div>
-                          <span className="font-mono text-[11px] font-semibold text-[#1D4ED8] whitespace-nowrap">
+                          <span className="font-mono text-[11px] font-semibold text-[#C84D00] whitespace-nowrap">
                             {c.finalStatus || 'Underprocess'}
                           </span>
                         </div>
@@ -1963,26 +1963,26 @@ export function CriticalPositionModule({
       {/* Urgent Position Email & Excel Report Modal (matches VBA SendMobilizationEmail) */}
       {emailModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-6xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-center justify-between gap-4">
+          <div className="w-full max-w-6xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-4">
               <div>
-                <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                <h3 className="font-display text-lg font-bold text-[#111111]">
                   Top Urgent Position Email & Excel Dispatch
                 </h3>
-                <p className="text-xs text-[#64748B] inline-flex items-center gap-1.5 mt-0.5">
-                  <Clock className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <p className="text-xs text-[#646469] inline-flex items-center gap-1.5 mt-0.5">
+                  <Clock className="w-3.5 h-3.5 text-[#C84D00]" />
                   Next VBA Schedule Slot (Sun / Tue / Thu 09:30 AM):{' '}
-                  <strong className="text-[#0F172A]">{nextScheduledRun}</strong>
+                  <strong className="text-[#111111]">{nextScheduledRun}</strong>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setEmailModalOpen(false)}
-                className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer"
+                className="p-2 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2009,18 +2009,18 @@ export function CriticalPositionModule({
               {/* 1-Click Classic Outlook + Download Folder Cleanup (Every Sunday & Instant Clean) */}
               <details
                 open
-                className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 text-xs text-[#1E3A8A]"
+                className="rounded-xl border border-[#FFD2B3] bg-[#FFF4ED]/70 text-xs text-[#7C2D12]"
               >
                 <summary className="px-4 py-2.5 font-semibold cursor-pointer flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2">
-                    <Trash2 className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    <Trash2 className="w-3.5 h-3.5 text-[#C84D00]" />
                     1-Click Classic Outlook & Download Folder Auto-Cleanup (Every Sunday)
                   </span>
-                  <span className="text-[11px] font-medium text-[#1D4ED8]">
+                  <span className="text-[11px] font-medium text-[#C84D00]">
                     No IT / Admin Permission Needed
                   </span>
                 </summary>
-                <div className="px-4 pb-4 pt-2.5 border-t border-[#BFDBFE] bg-white rounded-b-xl space-y-3 text-[#334155]">
+                <div className="px-4 pb-4 pt-2.5 border-t border-[#FFD2B3] bg-white rounded-b-xl space-y-3 text-[#323233]">
                   <p className="text-[11px] leading-relaxed">
                     <strong>1-Click Auto-Open Tip:</strong> Click{' '}
                     <strong>Open in Classic Outlook (Table + Excel Attached)</strong> once, click
@@ -2031,18 +2031,18 @@ export function CriticalPositionModule({
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
                     <div className="md:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                         Folder to Clean
                       </label>
                       <input
                         type="text"
                         value={cleanupFolderPath}
                         onChange={(e) => setCleanupFolderPath(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                         Files to Delete (Subfolders Kept Safe)
                       </label>
                       <select
@@ -2053,7 +2053,7 @@ export function CriticalPositionModule({
                           );
                           setPendingBrowserCleanup(null);
                         }}
-                        className="w-full px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+                        className="w-full px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg"
                       >
                         <option value="all_eml">All .eml files (*.eml)</option>
                         <option value="urgent_only">Only Urgent Position .eml & .xlsx</option>
@@ -2066,7 +2066,7 @@ export function CriticalPositionModule({
                     <button
                       type="button"
                       onClick={() => void handleCopyCleanupCommand('sunday')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
                     >
                       {copiedCleanupType === 'sunday' ? (
                         <Check className="w-3.5 h-3.5" />
@@ -2080,12 +2080,12 @@ export function CriticalPositionModule({
                     <button
                       type="button"
                       onClick={() => void handleCopyCleanupCommand('now')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#111111] bg-[#F6F6F6] hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
                     >
                       {copiedCleanupType === 'now' ? (
                         <Check className="w-3.5 h-3.5 text-[#15803D]" />
                       ) : (
-                        <Trash2 className="w-3.5 h-3.5 text-[#475569]" />
+                        <Trash2 className="w-3.5 h-3.5 text-[#646469]" />
                       )}
                       {copiedCleanupType === 'now'
                         ? 'Copied Clean-Now Command'
@@ -2094,17 +2094,17 @@ export function CriticalPositionModule({
                     <button
                       type="button"
                       onClick={() => void handleSelectMirFolderInBrowser()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
                       Clean Download Folder Directly in Chrome/Edge
                     </button>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#475569] ml-auto cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#646469] ml-auto cursor-pointer">
                       <input
                         type="checkbox"
                         checked={alsoCleanDownloads}
                         onChange={(e) => setAlsoCleanDownloads(e.target.checked)}
-                        className="rounded border-[#CBD5E1]"
+                        className="rounded border-[#E3E3E3] accent-[#FF6900]"
                       />
                       Also include Windows Downloads
                     </label>
@@ -2148,12 +2148,12 @@ export function CriticalPositionModule({
                   )}
 
                   {browserCleanupNote && (
-                    <p className="text-[11px] font-medium text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded px-3 py-2">
+                    <p className="text-[11px] font-medium text-[#7C2D12] bg-[#FFF4ED] border border-[#FFD2B3] rounded px-3 py-2">
                       {browserCleanupNote}
                     </p>
                   )}
 
-                  <p className="text-[11px] text-[#64748B]">
+                  <p className="text-[11px] text-[#646469]">
                     To schedule automatic Sunday cleanup once: Press <strong>Win + X</strong> →{' '}
                     <strong>Terminal / Windows PowerShell</strong> → right-click to paste → press{' '}
                     <strong>Enter</strong>.
@@ -2163,13 +2163,13 @@ export function CriticalPositionModule({
 
               {/* Optional Microsoft 365 Direct Sync (shown prominently only if configured or connected) */}
               {(msStatus?.configured || msStatus?.connected) && (
-                <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-xl border border-[#E3E3E3] bg-[#F6F6F6] p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5">
                     <div
                       className={`p-2 rounded-lg shrink-0 ${
                         msStatus?.connected
                           ? 'bg-[#DCFCE7] text-[#15803D]'
-                          : 'bg-[#DBEAFE] text-[#1D4ED8]'
+                          : 'bg-[#FFF4ED] text-[#C84D00]'
                       }`}
                     >
                       {msStatus?.connected ? (
@@ -2179,12 +2179,12 @@ export function CriticalPositionModule({
                       )}
                     </div>
                     <div>
-                      <p className="text-xs font-bold text-[#0F172A]">
+                      <p className="text-xs font-bold text-[#111111]">
                         {msStatus?.connected
                           ? `Microsoft 365 Outlook Connected: ${msStatus.user?.displayName || 'Mailbox'} (${msStatus.user?.email || ''})`
                           : 'Microsoft 365 Outlook Direct Sync Available'}
                       </p>
-                      <p className="text-[11px] text-[#475569] mt-0.5">
+                      <p className="text-[11px] text-[#646469] mt-0.5">
                         {msStatus?.connected
                           ? 'Save directly to Classic Outlook Drafts or send immediately with zero file downloads.'
                           : 'Sign in with Microsoft 365 to create Outlook drafts with zero file downloads.'}
@@ -2196,7 +2196,7 @@ export function CriticalPositionModule({
                       <button
                         type="button"
                         onClick={() => void handleDisconnectMicrosoft365()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#475569] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#646469] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
                       >
                         <LogOut className="w-3.5 h-3.5" />
                         Disconnect
@@ -2206,7 +2206,7 @@ export function CriticalPositionModule({
                         type="button"
                         disabled={msBusyMode !== null}
                         onClick={() => void handleConnectMicrosoft365()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-white hover:bg-[#EFF6FF] border border-[#93C5FD] disabled:opacity-50 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#C84D00] bg-white hover:bg-[#FFF4ED] border border-[#FFD2B3] disabled:opacity-50 rounded-lg cursor-pointer"
                       >
                         {msBusyMode === 'connect' ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2223,18 +2223,18 @@ export function CriticalPositionModule({
               {/* Recipients, CC, Subject & Scope */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     To (Classic Outlook Recipients)
                   </label>
                   <input
                     type="text"
                     value={emailRecipients}
                     onChange={(e) => setEmailRecipients(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     CC (Optional, semicolon or comma separated)
                   </label>
                   <input
@@ -2242,28 +2242,28 @@ export function CriticalPositionModule({
                     value={emailCc}
                     onChange={(e) => setEmailCc(e.target.value)}
                     placeholder="manager@applus.com; hr@applus.com"
-                    className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     Subject
                   </label>
                   <input
                     type="text"
                     value={emailSubject}
                     onChange={(e) => setEmailSubject(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     Positions Included
                   </label>
                   <select
                     value={emailScope}
                     onChange={(e) => setEmailScope(e.target.value as EmailScope)}
-                    className="w-full px-3 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg"
                   >
                     <option value="filtered">Current Filtered View ({filtered.length})</option>
                     <option value="open">Open Positions Only ({openPositions.length})</option>
@@ -2273,97 +2273,97 @@ export function CriticalPositionModule({
               </div>
 
               {/* Safe React Preview of Exact VBA Email Body */}
-              <div className="border border-[#CBD5E1] rounded-xl overflow-hidden bg-white">
-                <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#0F172A]">
+              <div className="border border-[#E3E3E3] rounded-xl overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-[#F6F6F6] border-b border-[#E3E3E3] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#111111]">
                     Email Preview ({emailRows.length} positions)
                   </span>
-                  <span className="font-mono text-[11px] text-[#475569]">
+                  <span className="font-mono text-[11px] text-[#646469]">
                     Attachment: {emailDraft.fileName} (auto-fitted columns)
                   </span>
                 </div>
-                <div className="p-4 space-y-3 text-xs text-[#0F172A]">
+                <div className="p-4 space-y-3 text-xs text-[#111111]">
                   <p>Dear Team,</p>
                   <p>
                     The below positions are urgent; please prioritize sourcing for these positions
                     below.
                   </p>
-                  <div className="overflow-x-auto border border-[#CBD5E1] rounded">
+                  <div className="overflow-x-auto border border-[#E3E3E3] rounded">
                     <table ref={emailTableRef} className="w-full text-[11px] border-collapse">
                       <thead>
-                        <tr className="bg-[#0F172A] text-white">
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Sr. No</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-left whitespace-nowrap">Position</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-left whitespace-nowrap">Department</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-left whitespace-nowrap">Project</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-left whitespace-nowrap">Required Process</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Required</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Balance</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">CV Develop</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">CV Suitable</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">CV Pending</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">CV Shortlisted</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Pending for Interview</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">CV Rejected</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Start Hiring</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">For Client Interview</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Pending for Interview by Client</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Rejected</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Recommended to Hire</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Under Hiring</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Arrived/Joined</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Dropped/Backout</th>
-                          <th className="border border-[#334155] px-2 py-1.5 text-center whitespace-nowrap">Status</th>
+                        <tr className="bg-[#1E1E22] text-white">
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Sr. No</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-left whitespace-nowrap">Position</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-left whitespace-nowrap">Department</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-left whitespace-nowrap">Project</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-left whitespace-nowrap">Required Process</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Required</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Balance</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">CV Develop</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">CV Suitable</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">CV Pending</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">CV Shortlisted</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Pending for Interview</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">CV Rejected</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Start Hiring</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">For Client Interview</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Pending for Interview by Client</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Rejected</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Recommended to Hire</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Under Hiring</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Arrived/Joined</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Dropped/Backout</th>
+                          <th className="border border-[#323233] px-2 py-1.5 text-center whitespace-nowrap">Status</th>
                         </tr>
                       </thead>
                       <tbody>
                         {emailRows.map((p, idx) => (
-                          <tr key={p.id} className={idx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'}>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.srNo || idx + 1}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 font-semibold whitespace-nowrap">{p.position}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 whitespace-nowrap">{p.department}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 whitespace-nowrap">{p.project}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 whitespace-nowrap">{p.requiredProcess}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono font-bold tabular-nums">{p.required}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono font-bold tabular-nums">{p.balance}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.cvDevelop}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.cvSuitable}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.cvPending}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.cvShortlisted}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.pendingForInterview}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.cvRejected}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.startHiring}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.forClientInterview}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.pendingForInterviewByClient}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.rejected}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.recommendedToHire}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono font-semibold text-[#1D4ED8] tabular-nums">{p.underHiring}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono font-semibold text-[#15803D] tabular-nums">{p.arrivedJoined}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-mono tabular-nums">{p.droppedBackout}</td>
-                            <td className="border border-[#CBD5E1] px-2 py-1 text-center font-semibold whitespace-nowrap">{p.status}</td>
+                          <tr key={p.id} className={idx % 2 === 1 ? 'bg-[#F6F6F6]' : 'bg-white'}>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.srNo || idx + 1}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 font-semibold whitespace-nowrap">{p.position}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 whitespace-nowrap">{p.department}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 whitespace-nowrap">{p.project}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 whitespace-nowrap">{p.requiredProcess}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono font-bold tabular-nums">{p.required}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono font-bold tabular-nums">{p.balance}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.cvDevelop}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.cvSuitable}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.cvPending}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.cvShortlisted}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.pendingForInterview}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.cvRejected}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.startHiring}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.forClientInterview}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.pendingForInterviewByClient}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.rejected}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.recommendedToHire}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono font-semibold text-[#C84D00] tabular-nums">{p.underHiring}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono font-semibold text-[#15803D] tabular-nums">{p.arrivedJoined}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-mono tabular-nums">{p.droppedBackout}</td>
+                            <td className="border border-[#E3E3E3] px-2 py-1 text-center font-semibold whitespace-nowrap">{p.status}</td>
                           </tr>
                         ))}
-                        <tr className="bg-[#E2E8F0] font-bold">
-                          <td colSpan={5} className="border border-[#CBD5E1] px-2 py-1.5 text-right">
+                        <tr className="bg-[#EEEEEE] font-bold">
+                          <td colSpan={5} className="border border-[#E3E3E3] px-2 py-1.5 text-right">
                             Total ({emailRows.length} Positions)
                           </td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.required}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.balance}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvDevelop}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvSuitable}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvPending}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvShortlisted}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.pendingForInterview}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvRejected}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.startHiring}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.forClientInterview}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.pendingForInterviewByClient}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.rejected}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.recommendedToHire}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.underHiring}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.arrivedJoined}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.droppedBackout}</td>
-                          <td className="border border-[#CBD5E1] px-2 py-1.5" />
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.required}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.balance}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvDevelop}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvSuitable}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvPending}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvShortlisted}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.pendingForInterview}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.cvRejected}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.startHiring}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.forClientInterview}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.pendingForInterviewByClient}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.rejected}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.recommendedToHire}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.underHiring}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.arrivedJoined}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5 text-center font-mono tabular-nums">{emailTotals.droppedBackout}</td>
+                          <td className="border border-[#E3E3E3] px-2 py-1.5" />
                         </tr>
                       </tbody>
                     </table>
@@ -2377,7 +2377,7 @@ export function CriticalPositionModule({
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex flex-wrap items-center justify-between gap-2.5">
               {/* Hidden mailto anchor for optional fallback */}
               <a
                 ref={directMailtoRef}
@@ -2392,7 +2392,7 @@ export function CriticalPositionModule({
                 <button
                   type="button"
                   onClick={() => handleExport(emailRows)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download Excel
@@ -2400,7 +2400,7 @@ export function CriticalPositionModule({
                 <button
                   type="button"
                   onClick={() => void handleCopyFormattedEmail()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
                 >
                   {copiedEmail ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedEmail ? 'Table Copied' : 'Copy HTML Table'}
@@ -2410,9 +2410,9 @@ export function CriticalPositionModule({
                     type="button"
                     disabled={emailRows.length === 0}
                     onClick={() => void handleOpenDirectInClassicOutlook()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F172A] bg-white hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#CBD5E1] rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#111111] bg-white hover:bg-[#EEEEEE] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
                   >
-                    <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    <Mail className="w-3.5 h-3.5 text-[#C84D00]" />
                     Copy Table + Excel & Open New Email
                   </button>
                 )}
@@ -2425,7 +2425,7 @@ export function CriticalPositionModule({
                       type="button"
                       disabled={emailRows.length === 0 || msBusyMode !== null}
                       onClick={() => void handleMicrosoftOutlookDispatch(false)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg cursor-pointer"
                     >
                       {msBusyMode === 'draft' ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2455,7 +2455,7 @@ export function CriticalPositionModule({
                     type="button"
                     disabled={emailRows.length === 0}
                     onClick={() => void handleOpenFullClassicOutlookEmail()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     Open in Classic Outlook (Table + Excel Attached)

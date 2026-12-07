@@ -81,12 +81,12 @@ export function ActivityLogsModule() {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex bg-white border border-[#DCE2EC] rounded-lg p-1">
+          <div className="inline-flex bg-white border border-[#E3E3E3] rounded-lg p-1">
             <button
               type="button"
               onClick={() => setTab('audit')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
-                tab === 'audit' ? 'bg-[#0F1E36] text-white' : 'text-[#475569] hover:bg-[#F8FAFC]'
+                tab === 'audit' ? 'bg-[#FF6900] text-[#18181B] font-bold' : 'text-[#646469] hover:bg-[#F6F6F6]'
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
@@ -96,7 +96,7 @@ export function ActivityLogsModule() {
               type="button"
               onClick={() => setTab('imports')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
-                tab === 'imports' ? 'bg-[#0F1E36] text-white' : 'text-[#475569] hover:bg-[#F8FAFC]'
+                tab === 'imports' ? 'bg-[#FF6900] text-[#18181B] font-bold' : 'text-[#646469] hover:bg-[#F6F6F6]'
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -108,7 +108,7 @@ export function ActivityLogsModule() {
             <button
               type="button"
               onClick={handleExportLogs}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F1E36] bg-white border border-[#DCE2EC] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1E1E22] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export
@@ -119,21 +119,21 @@ export function ActivityLogsModule() {
 
       {tab === 'audit' ? (
         <>
-          <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 flex flex-col sm:flex-row gap-3">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl p-4 flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search by user, record reference, action, or changed values..."
-                className="w-full pl-9 pr-3 py-2 text-xs border border-[#DCE2EC] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full pl-9 pr-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
               />
             </div>
             <select
               value={moduleFilter}
               onChange={(e) => setModuleFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white"
+              className="px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
             >
               <option value="">All Modules</option>
               {moduleOptions.map((m) => (
@@ -145,7 +145,7 @@ export function ActivityLogsModule() {
             <select
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-[#DCE2EC] rounded-lg bg-white"
+              className="px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
             >
               <option value="">All Actions</option>
               {actionOptions.map((a) => (
@@ -156,11 +156,11 @@ export function ActivityLogsModule() {
             </select>
           </div>
 
-          <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
+                  <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                     <th className="py-2.5 px-4">Timestamp</th>
                     <th className="py-2.5 px-4">User · Role</th>
                     <th className="py-2.5 px-4">Module</th>
@@ -169,27 +169,27 @@ export function ActivityLogsModule() {
                     <th className="py-2.5 px-4">Change Details</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EEF2F7] text-xs">
+                <tbody className="divide-y divide-[#E3E3E3] text-xs">
                   {filteredLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-[#64748B]">
+                      <td colSpan={6} className="py-10 text-center text-[#646469]">
                         No activity logs recorded yet.
                       </td>
                     </tr>
                   ) : (
                     filteredLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-[#F8FAFC] align-top">
-                        <td className="py-2.5 px-4 font-mono text-[11px] text-[#64748B] whitespace-nowrap">
+                      <tr key={log.id} className="hover:bg-[#F6F6F6] align-top">
+                        <td className="py-2.5 px-4 font-mono text-[11px] text-[#646469] whitespace-nowrap">
                           {log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}
                         </td>
                         <td className="py-2.5 px-4">
-                          <p className="font-semibold text-[#0F172A]">{log.userName}</p>
-                          <p className="text-[11px] text-[#64748B]">{log.userRole}</p>
+                          <p className="font-semibold text-[#111111]">{log.userName}</p>
+                          <p className="text-[11px] text-[#646469]">{log.userRole}</p>
                         </td>
-                        <td className="py-2.5 px-4 font-medium text-[#334155] whitespace-nowrap">
+                        <td className="py-2.5 px-4 font-medium text-[#323233] whitespace-nowrap">
                           {log.module}
                         </td>
-                        <td className="py-2.5 px-4 font-semibold text-[#1D4ED8] whitespace-nowrap">
+                        <td className="py-2.5 px-4 font-semibold text-[#C84D00] whitespace-nowrap">
                           {log.action}
                         </td>
                         <td className="py-2.5 px-4 font-medium text-[#0F172A]">{log.recordRef}</td>
@@ -212,11 +212,11 @@ export function ActivityLogsModule() {
           </div>
         </>
       ) : (
-        <div className="bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
+                <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                   <th className="py-2.5 px-4">Timestamp</th>
                   <th className="py-2.5 px-4">Workbook File</th>
                   <th className="py-2.5 px-4">Imported By</th>
@@ -226,7 +226,7 @@ export function ActivityLogsModule() {
                   <th className="py-2.5 px-4">Summary</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EEF2F7] text-xs">
+              <tbody className="divide-y divide-[#E3E3E3] text-xs">
                 {importJobs.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-10 text-center text-[#64748B]">

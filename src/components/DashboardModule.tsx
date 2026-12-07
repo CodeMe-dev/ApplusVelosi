@@ -154,15 +154,15 @@ export function DashboardModule({
   }, [activeUnderprocess]);
 
   const kpiCards = [
-    { label: 'Candidates Underprocess', value: metrics.totalUnderprocess, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
+    { label: 'Candidates Underprocess', value: metrics.totalUnderprocess, accent: 'text-[#111111]', target: 'underprocess' as ModuleKey },
     { label: 'Newly Joined Employees', value: metrics.totalNewlyJoined, accent: 'text-[#15803D]', target: 'newly_joined' as ModuleKey },
-    { label: 'Closed Applicants', value: metrics.totalClosed, accent: 'text-[#475569]', target: 'closed_applicant' as ModuleKey },
-    { label: 'Open Critical Positions', value: metrics.openCriticalCount, accent: 'text-[#1D4ED8]', target: 'critical_position' as ModuleKey },
-    { label: 'Total Required Positions', value: metrics.totalRequired, accent: 'text-[#0F172A]', target: 'critical_position' as ModuleKey },
+    { label: 'Closed Applicants', value: metrics.totalClosed, accent: 'text-[#52525B]', target: 'closed_applicant' as ModuleKey },
+    { label: 'Open Critical Positions', value: metrics.openCriticalCount, accent: 'text-[#C84D00]', target: 'critical_position' as ModuleKey },
+    { label: 'Total Required Positions', value: metrics.totalRequired, accent: 'text-[#111111]', target: 'critical_position' as ModuleKey },
     { label: 'Remaining Requirements', value: metrics.totalRemaining, accent: 'text-[#B45309]', target: 'critical_position' as ModuleKey },
-    { label: 'Awaiting Medical', value: metrics.awaitingMedical, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
-    { label: 'Awaiting Biometric', value: metrics.awaitingBiometric, accent: 'text-[#0F172A]', target: 'underprocess' as ModuleKey },
-    { label: 'Under Visa Processing', value: metrics.underVisa, accent: 'text-[#1D4ED8]', target: 'underprocess' as ModuleKey },
+    { label: 'Awaiting Medical', value: metrics.awaitingMedical, accent: 'text-[#111111]', target: 'underprocess' as ModuleKey },
+    { label: 'Awaiting Biometric', value: metrics.awaitingBiometric, accent: 'text-[#111111]', target: 'underprocess' as ModuleKey },
+    { label: 'Under Visa Processing', value: metrics.underVisa, accent: 'text-[#C84D00]', target: 'underprocess' as ModuleKey },
     { label: 'Awaiting Travel', value: metrics.awaitingTravel, accent: 'text-[#15803D]', target: 'underprocess' as ModuleKey },
     { label: 'Overdue Actions', value: metrics.overdueCount, accent: 'text-[#DC2626]', target: 'underprocess' as ModuleKey },
   ];
@@ -177,10 +177,10 @@ export function DashboardModule({
     <div className="space-y-6">
       {/* Empty Database Onboarding Banner (No fake demo data seeded!) */}
       {isEmptyDatabase && (
-        <div className="bg-white border border-[#DCE2EC] rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold text-[#1D4ED8]">Live Cloud Firestore Connected</p>
-            <h2 className="font-display text-lg font-bold text-[#0F172A] mt-1">
+            <p className="text-xs font-semibold text-[#C84D00]">Live Cloud Firestore Connected</p>
+            <h2 className="font-display text-lg font-bold text-[#111111] mt-1">
               Ready to migrate Mobilization(3).xlsm or register candidates
             </h2>
             <p className="text-xs text-[#64748B] mt-1 max-w-2xl">
@@ -194,7 +194,7 @@ export function DashboardModule({
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 Import Mobilization(3).xlsm
@@ -203,7 +203,7 @@ export function DashboardModule({
             <button
               type="button"
               onClick={() => onNavigate('underprocess')}
-              className="px-4 py-2 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-[#111111] bg-[#F6F6F6] hover:bg-[#EFEFEF] border border-[#E3E3E3] rounded-lg cursor-pointer"
             >
               Open Underprocess
             </button>
@@ -219,7 +219,7 @@ export function DashboardModule({
               key={kpi.label}
               type="button"
               onClick={() => onNavigate(kpi.target)}
-              className="text-left bg-white border border-[#DCE2EC] hover:border-[#1D4ED8] rounded-xl p-4 transition-colors cursor-pointer"
+              className="text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer"
             >
               <p className="text-[11px] font-medium text-[#64748B] leading-snug">{kpi.label}</p>
               <p className={`font-display text-2xl font-extrabold mt-2 tabular-nums ${kpi.accent}`}>
@@ -232,10 +232,10 @@ export function DashboardModule({
 
       {/* Row 2: Processing Overview Chart + Mobilization Funnel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 bg-white border border-[#DCE2EC] rounded-xl p-5">
+        <section className="lg:col-span-7 bg-white border border-[#E3E3E3] rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="font-display text-sm font-bold text-[#0F172A]">
+              <h2 className="font-display text-sm font-bold text-[#111111]">
                 Candidate Processing Overview
               </h2>
               <p className="text-xs text-[#64748B]">
@@ -245,7 +245,7 @@ export function DashboardModule({
             <button
               type="button"
               onClick={() => onNavigate('underprocess')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
             >
               View All
               <ArrowRight className="w-3.5 h-3.5" />
@@ -267,36 +267,36 @@ export function DashboardModule({
                 <Tooltip
                   contentStyle={{
                     borderRadius: 8,
-                    border: '1px solid #DCE2EC',
+                    border: '1px solid #E3E3E3',
                     fontSize: 12,
                   }}
                 />
-                <Bar dataKey="count" name="Candidates" fill="#1D4ED8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="count" name="Candidates" fill="#FF6900" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </section>
 
         {/* B. Mobilization Pipeline Funnel */}
-        <section className="lg:col-span-5 bg-white border border-[#DCE2EC] rounded-xl p-5">
-          <h2 className="font-display text-sm font-bold text-[#0F172A]">Mobilization Pipeline</h2>
+        <section className="lg:col-span-5 bg-white border border-[#E3E3E3] rounded-xl p-5">
+          <h2 className="font-display text-sm font-bold text-[#111111]">Mobilization Pipeline</h2>
           <p className="text-xs text-[#64748B] mb-4">
             Progression from active processing to employee joining
           </p>
           <div className="space-y-3">
             {[
-              { label: 'Active Underprocess', value: metrics.totalUnderprocess, color: 'bg-[#0F1E36]' },
+              { label: 'Active Underprocess', value: metrics.totalUnderprocess, color: 'bg-[#2C2C31]' },
               {
                 label: 'Medical Cleared / Fit',
                 value: metrics.totalUnderprocess - metrics.awaitingMedical,
-                color: 'bg-[#1D4ED8]',
+                color: 'bg-[#FF6900]',
               },
               {
                 label: 'Biometric Completed',
                 value: metrics.totalUnderprocess - metrics.awaitingBiometric,
-                color: 'bg-[#2563EB]',
+                color: 'bg-[#FF8533]',
               },
-              { label: 'Under Visa Processing', value: metrics.underVisa, color: 'bg-[#0284C7]' },
+              { label: 'Under Visa Processing', value: metrics.underVisa, color: 'bg-[#746661]' },
               { label: 'Visa Stamped / Awaiting Travel', value: metrics.awaitingTravel, color: 'bg-[#0D9488]' },
               { label: 'Newly Joined Employees', value: metrics.totalNewlyJoined, color: 'bg-[#16A34A]' },
             ].map((row) => {
@@ -305,12 +305,12 @@ export function DashboardModule({
               return (
                 <div key={row.label}>
                   <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-medium text-[#334155]">{row.label}</span>
-                    <span className="font-mono text-[#0F172A] font-semibold tabular-nums">
+                    <span className="font-medium text-[#323233]">{row.label}</span>
+                    <span className="font-mono text-[#111111] font-semibold tabular-nums">
                       {row.value} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-2 bg-[#EEF2F6] rounded-full overflow-hidden">
+                  <div className="h-2 bg-[#EFEFEF] rounded-full overflow-hidden">
                     <div className={`h-full rounded-full ${row.color}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
@@ -322,13 +322,13 @@ export function DashboardModule({
 
       {/* Row 3: Department Overview + Processing Agent Overview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-6 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
-            <h2 className="font-display text-sm font-bold text-[#0F172A]">Department Overview</h2>
+        <section className="lg:col-span-6 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between">
+            <h2 className="font-display text-sm font-bold text-[#111111]">Department Overview</h2>
             <button
               type="button"
               onClick={() => onNavigate('critical_position')}
-              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
             >
               Critical Positions
             </button>
@@ -336,7 +336,7 @@ export function DashboardModule({
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+                <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#64748B]">
                   <th className="text-left font-semibold px-5 py-2.5">Department</th>
                   <th className="text-right font-semibold px-4 py-2.5">Underprocess</th>
                   <th className="text-right font-semibold px-4 py-2.5">Joined</th>
@@ -344,7 +344,7 @@ export function DashboardModule({
                   <th className="text-right font-semibold px-5 py-2.5">Balance</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#DCE2EC]">
+              <tbody className="divide-y divide-[#E3E3E3]">
                 {departmentSummary.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-5 py-8 text-center text-[#64748B]">
@@ -353,8 +353,8 @@ export function DashboardModule({
                   </tr>
                 ) : (
                   departmentSummary.slice(0, 8).map((d) => (
-                    <tr key={d.department} className="hover:bg-[#F8FAFC]">
-                      <td className="px-5 py-2.5 font-semibold text-[#0F172A]">{d.department}</td>
+                    <tr key={d.department} className="hover:bg-[#F6F6F6]">
+                      <td className="px-5 py-2.5 font-semibold text-[#111111]">{d.department}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{d.underprocess}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#15803D]">
                         {d.joined}
@@ -371,15 +371,15 @@ export function DashboardModule({
           </div>
         </section>
 
-        <section className="lg:col-span-6 bg-white border border-[#DCE2EC] rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#DCE2EC] flex items-center justify-between">
-            <h2 className="font-display text-sm font-bold text-[#0F172A]">
+        <section className="lg:col-span-6 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between">
+            <h2 className="font-display text-sm font-bold text-[#111111]">
               Processing Agent Overview
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('reports')}
-              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
             >
               Agent Report
             </button>
@@ -387,14 +387,14 @@ export function DashboardModule({
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
+                <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#64748B]">
                   <th className="text-left font-semibold px-5 py-2.5">Processing Agent</th>
                   <th className="text-right font-semibold px-4 py-2.5">Active Workload</th>
                   <th className="text-right font-semibold px-4 py-2.5">Travel Ready</th>
                   <th className="text-right font-semibold px-5 py-2.5">Overdue Alerts</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#DCE2EC]">
+              <tbody className="divide-y divide-[#E3E3E3]">
                 {agentSummary.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-5 py-8 text-center text-[#64748B]">
@@ -403,8 +403,8 @@ export function DashboardModule({
                   </tr>
                 ) : (
                   agentSummary.slice(0, 8).map((a) => (
-                    <tr key={a.agent} className="hover:bg-[#F8FAFC]">
-                      <td className="px-5 py-2.5 font-semibold text-[#0F172A]">{a.agent}</td>
+                    <tr key={a.agent} className="hover:bg-[#F6F6F6]">
+                      <td className="px-5 py-2.5 font-semibold text-[#111111]">{a.agent}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">{a.total}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#15803D]">
                         {a.visaReady}
@@ -423,25 +423,25 @@ export function DashboardModule({
 
       {/* Row 4: Upcoming Mobilizations + Overdue Activities + Recent Activities */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+        <section className="lg:col-span-4 bg-white border border-[#E3E3E3] rounded-xl p-5">
           <div className="flex items-center gap-2 mb-3">
-            <Calendar className="w-4 h-4 text-[#1D4ED8]" />
-            <h2 className="font-display text-sm font-bold text-[#0F172A]">Upcoming Mobilizations</h2>
+            <Calendar className="w-4 h-4 text-[#FF6900]" />
+            <h2 className="font-display text-sm font-bold text-[#111111]">Upcoming Mobilizations</h2>
           </div>
           {upcomingMobilizations.length === 0 ? (
             <p className="text-xs text-[#64748B] py-6 text-center">
               No tentative travel or expected joining dates scheduled.
             </p>
           ) : (
-            <div className="divide-y divide-[#E2E8F0]">
+            <div className="divide-y divide-[#E3E3E3]">
               {upcomingMobilizations.map((c) => (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => onSelectCandidate(c.id)}
-                  className="w-full text-left py-2.5 hover:bg-[#F8FAFC] -mx-2 px-2 rounded cursor-pointer"
+                  className="w-full text-left py-2.5 hover:bg-[#F6F6F6] -mx-2 px-2 rounded cursor-pointer"
                 >
-                  <p className="text-xs font-semibold text-[#0F172A]">{c.name}</p>
+                  <p className="text-xs font-semibold text-[#111111]">{c.name}</p>
                   <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
                     {c.department} · Travel: {c.tentativeTravelDate || '—'} · Join:{' '}
                     {c.joinedDate || '—'}
@@ -452,10 +452,10 @@ export function DashboardModule({
           )}
         </section>
 
-        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+        <section className="lg:col-span-4 bg-white border border-[#E3E3E3] rounded-xl p-5">
           <div className="flex items-center gap-2 mb-3">
             <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
-            <h2 className="font-display text-sm font-bold text-[#0F172A]">
+            <h2 className="font-display text-sm font-bold text-[#111111]">
               Overdue & Pending Actions
             </h2>
           </div>
@@ -464,7 +464,7 @@ export function DashboardModule({
               No overdue candidate actions flagged.
             </p>
           ) : (
-            <div className="divide-y divide-[#E2E8F0]">
+            <div className="divide-y divide-[#E3E3E3]">
               {metrics.overdueList.slice(0, 7).map(({ candidate, alerts }) => (
                 <button
                   key={candidate.id}
@@ -472,7 +472,7 @@ export function DashboardModule({
                   onClick={() => onSelectCandidate(candidate.id)}
                   className="w-full text-left py-2.5 hover:bg-[#FEF2F2]/50 -mx-2 px-2 rounded cursor-pointer"
                 >
-                  <p className="text-xs font-semibold text-[#0F172A]">{candidate.name}</p>
+                  <p className="text-xs font-semibold text-[#111111]">{candidate.name}</p>
                   <p className="text-[11px] text-[#DC2626] mt-0.5">
                     {alerts.slice(0, 2).join(' · ')}
                   </p>
@@ -482,14 +482,14 @@ export function DashboardModule({
           )}
         </section>
 
-        <section className="lg:col-span-4 bg-white border border-[#DCE2EC] rounded-xl p-5">
+        <section className="lg:col-span-4 bg-white border border-[#E3E3E3] rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-display text-sm font-bold text-[#0F172A]">Recent Activities</h2>
+            <h2 className="font-display text-sm font-bold text-[#111111]">Recent Activities</h2>
             {permissions.canViewActivityLogs && (
               <button
                 type="button"
                 onClick={() => onNavigate('activity_logs')}
-                className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
               >
                 Full Log
               </button>

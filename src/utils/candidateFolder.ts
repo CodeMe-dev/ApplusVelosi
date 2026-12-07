@@ -3,13 +3,21 @@ export const CANDIDATE_FOLDER_BASE_UNC =
 
 export const FOLDER_OPENER_PROTOCOL = 'applusfolder';
 
-function sanitizeFolderSegment(value: string): string {
+export function sanitizeFolderSegment(value: string): string {
   return value
     .trim()
     .replace(/[<>:"/\\|?*]+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\.+$/, '')
     .trim();
+}
+
+export function sanitizeLocalFileName(fileName: string): string {
+  const cleaned = fileName
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+    .replace(/^\.+/, '');
+  return cleaned || 'candidate-document';
 }
 
 export function buildCandidateFolderPath(department?: string, candidateName?: string): string {

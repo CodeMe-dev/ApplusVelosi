@@ -238,7 +238,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             required={required}
             value={val}
             onChange={(e) => updateField(field, e.target.value as never)}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
           >
             <option value="">Select {label}...</option>
             {options.map((opt) => (
@@ -255,7 +255,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             value={val}
             onChange={(e) => updateField(field, e.target.value as never)}
             placeholder={`Enter ${label}`}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
           />
         )}
       </div>
@@ -285,7 +285,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
               (type === 'number' ? Number(e.target.value) : e.target.value) as never
             )
           }
-          className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC] tabular-nums"
+          className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] tabular-nums"
         />
       </div>
     );
@@ -295,23 +295,23 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B1629]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="candidate-modal-title"
     >
-      <div className="w-full max-w-5xl bg-white border border-[#DCE2EC] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="w-full max-w-5xl bg-white border border-[#E3E3E3] rounded-xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#DCE2EC] flex items-start justify-between gap-4">
+        <div className="px-6 py-4 border-b border-[#E3E3E3] flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-[11px] font-mono text-[#64748B] tabular-nums">
+            <p className="text-[11px] font-mono text-[#746661] tabular-nums">
               {isEditing && candidate
                 ? `ID: ${candidate.id} · SALT: ${form.salt || 'Pending'} · Days Passed: ${computeDaysPassed(form.interviewResultSentDate, form.daysPassed)}`
                 : 'New Candidate Registration — Underprocess'}
             </p>
             <h2
               id="candidate-modal-title"
-              className="font-display text-lg font-bold text-[#0F172A] mt-0.5 truncate"
+              className="font-display text-lg font-bold text-[#111111] mt-0.5 truncate"
             >
               {isEditing ? form.name || 'Candidate Profile' : 'Register Candidate'}
             </h2>
@@ -320,7 +320,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             type="button"
             onClick={onClose}
             aria-label="Close candidate modal"
-            className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg cursor-pointer shrink-0"
+            className="p-2 text-[#646469] hover:text-[#111111] hover:bg-[#F6F6F6] rounded-lg cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -337,13 +337,13 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         )}
 
         {/* Candidate HR Folder Location Strip */}
-        <div className="px-6 py-2.5 bg-[#EFF6FF]/70 border-b border-[#BFDBFE] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-6 py-2.5 bg-[#FFF4ED] border-b border-[#FFD2B3] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            <FolderOpen className="w-4 h-4 text-[#1D4ED8] shrink-0" />
-            <span className="font-semibold text-[#1E3A8A] shrink-0">Candidate Folder:</span>
+            <FolderOpen className="w-4 h-4 text-[#C84D00] shrink-0" />
+            <span className="font-semibold text-[#7C2D12] shrink-0">Candidate Folder:</span>
             <code
               title={candidateFolderPath}
-              className="px-2 py-0.5 bg-white border border-[#BFDBFE] rounded font-mono text-[11px] text-[#0F172A] truncate max-w-[460px]"
+              className="px-2 py-0.5 bg-white border border-[#FFD2B3] rounded font-mono text-[11px] text-[#111111] truncate max-w-[460px]"
             >
               {candidateFolderPath}
             </code>
@@ -351,7 +351,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <a
               href={candidateFolderProtocolUrl}
-              className="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded"
+              className="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
               title={`Open directly in Windows File Explorer: ${candidateFolderPath}`}
             >
               <ExternalLink className="w-3 h-3" />
@@ -360,7 +360,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             <button
               type="button"
               onClick={() => void handleCopyFolderPath()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded cursor-pointer"
             >
               {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
               {copiedFolderPath ? 'Copied' : 'Copy Path'}
@@ -368,7 +368,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             <button
               type="button"
               onClick={() => void handleCopySetupCommand()}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
               title="Run once in Windows PowerShell (no admin needed) so Open Folder launches Windows File Explorer in 1 click"
             >
               {copiedSetupCmd ? 'Setup Copied (Paste in PowerShell)' : 'First time? Enable 1-Click Open'}
@@ -377,7 +377,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         </div>
 
         {/* Tabs */}
-        <div className="px-6 py-2.5 bg-[#F8FAFC] border-b border-[#DCE2EC] flex items-center gap-1.5 overflow-x-auto">
+        <div className="px-6 py-2.5 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
               { key: 'basic', label: 'Basic & Sourcing' },
@@ -393,8 +393,8 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
               onClick={() => setActiveTab(t.key)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === t.key
-                  ? 'bg-[#0F1E36] text-white'
-                  : 'text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A]'
+                  ? 'bg-[#2C2C31] text-white'
+                  : 'text-[#646469] hover:bg-[#E3E3E3] hover:text-[#111111]'
               }`}
             >
               {t.label}
@@ -549,18 +549,18 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
 
           {activeTab === 'history' ? (
             <div className="space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#0F172A]">
-                <Clock className="w-4 h-4 text-[#1D4ED8]" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#111111]">
+                <Clock className="w-4 h-4 text-[#C84D00]" />
                 Immutable Candidate Processing Timeline
               </div>
               {loadingHistory ? (
-                <p className="text-xs text-[#64748B] py-6">Loading processing history...</p>
+                <p className="text-xs text-[#646469] py-6">Loading processing history...</p>
               ) : history.length === 0 ? (
-                <p className="text-xs text-[#64748B] py-6">
+                <p className="text-xs text-[#646469] py-6">
                   No historical events logged for this candidate yet.
                 </p>
               ) : (
-                <div className="divide-y divide-[#E2E8F0] border border-[#DCE2EC] rounded-lg">
+                <div className="divide-y divide-[#E3E3E3] border border-[#E3E3E3] rounded-lg">
                   {history.map((h) => (
                     <div key={h.id} className="p-3.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
@@ -605,7 +605,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                       disabled={!canEdit}
                       value={form.criticalPositionId}
                       onChange={(e) => updateField('criticalPositionId', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
                     >
                       <option value="">Not linked to a Critical Position</option>
                       {criticalPositions.map((pos) => (
@@ -682,7 +682,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                         disabled={!canEdit}
                         value={form.joinedDate}
                         onChange={(e) => updateField('joinedDate', e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
                       />
                       <p className="text-[10px] text-[#64748B] mt-1">
                         Entering a date does NOT auto-transfer to Newly Joined. Use Transfer button.
@@ -697,7 +697,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                         disabled={!canEdit}
                         value={form.currentStage}
                         onChange={(e) => updateField('currentStage', e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
                       >
                         {MOBILIZATION_STAGES.map((st) => (
                           <option key={st} value={st}>
@@ -720,7 +720,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                       value={form.finalRemarks}
                       onChange={(e) => updateField('finalRemarks', e.target.value)}
                       placeholder="Operational mobilization notes, embassy feedback, travel instructions..."
-                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8] disabled:bg-[#F8FAFC]"
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
                     />
                   </div>
                 </div>
@@ -730,7 +730,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-[#DCE2EC] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-4 border-t border-[#E3E3E3] bg-[#F6F6F6] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {isEditing && candidate?.recordStatus === 'Underprocess' && permissions.canTransferCandidate && (
               <button
@@ -764,7 +764,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-[#646469] hover:text-[#111111] cursor-pointer"
             >
               Close
             </button>
@@ -773,7 +773,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                 type="submit"
                 form="candidate-profile-form"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving ? 'Saving...' : isEditing ? 'Save Updates' : 'Register Candidate'}

@@ -22,6 +22,7 @@ import {
 } from '../firebase';
 import {
   computeDaysPassed,
+  CV_LINEUP_OUTCOMES,
   DEFAULT_SYSTEM_SETTINGS,
   deriveMobilizationStage,
   EMPTY_CANDIDATE_FIELDS,
@@ -32,6 +33,8 @@ import {
   type CandidateRecord,
   type ClosedApplicantRecord,
   type CriticalPositionRecord,
+  type CVLineupHistoryEntry,
+  type CVLineupOutcome,
   type CVTrackerBaseFields,
   type CVTrackerRecord,
   type ImportJobRecord,
@@ -1597,6 +1600,9 @@ function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBa
     departments: clampStr(m.departments, 120),
     priority: clampStr(m.priority, 60),
     nationality: clampStr(m.nationality, 80),
+    age: clampStr(m.age, 20),
+    totalYearsExperience: clampStr(m.totalYearsExperience, 60),
+    education: clampStr(m.education, 240),
     email: clampStr(m.email, 160),
     contactNumber: clampStr(m.contactNumber, 200),
     driverLicense: clampStr(m.driverLicense, 80),
@@ -1825,3 +1831,199 @@ export async function mobilizeCVTrackerToUnderprocess(
   }
 }
 
+// =========================================================================
+// CV LINEUP HISTORY OPERATIONS
+// =========================================================================
+
+function normalizeLineupOutcome(val: unknown): CVLineupOutcome {
+  const str = String(val ?? '').trim();
+  if ((CV_LINEUP_OUTCOMES as string[]).includes(str)) {
+    return str as CVLineupOutcome;
+  }
+  return 'Lined Up';
+}
+
+export function mapCVLineupHistoryDoc(
+  id: string,
+  data: Record<string, unknown>
+): CVLineupHistoryEntry {
+  return {
+    id,
+    cvTrackerId: clampStr(data.cvTrackerId, 128),
+    candidateName: clampStr(data.candidateName, 160),
+    saltNumber: clampStr(data.saltNumber, 80),
+    department: clampStr(data.department, 120),
+    clientName: clampStr(data.clientName, 160),
+    positionApplied: clampStr(data.positionApplied, 160),
+    lineupDate: clampStr(data.lineupDate, 40),
+    outcome: normalizeLineupOutcome(data.outcome),
+    rejectionReason: clampStr(data.rejectionReason, 1000),
+    remarks: clampStr(data.remarks, 1000),
+    linedUpByName: clampStr(data.linedUpByName, 120),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export interface CVLineupHistoryInput {
+  department: string;
+  clientName: string;
+  positionApplied: string;
+  lineupDate: string;
+  outcome: CVLineupOutcome;
+  rejectionReason: string;
+  remarks: string;
+  updateActiveTracker?: boolean;
+}
+
+export async function createCVLineupHistoryEntry(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  input: CVLineupHistoryInput
+): Promise<string> {
+  const department = clampStr(input.department, 120);
+  const clientName = clampStr(input.clientName, 160);
+  const positionApplied = clampStr(input.positionApplied || record.positionApplied, 160);
+  const lineupDate = clampStr(input.lineupDate || new Date().toISOString().slice(0, 10), 40);
+  const outcome = normalizeLineupOutcome(input.outcome);
+  const rejectionReason = clampStr(input.rejectionReason, 1000);
+  const remarks = clampStr(input.remarks, 1000);
+
+  if (!department) {
+    throw new Error('Department is required for a lineup entry.');
+  }
+  if (outcome === 'Rejected' && !rejectionReason) {
+    throw new Error('Please enter the reason of rejection so other departments can review it.');
+  }
+
+  const id = generateDocId('lnp');
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'cv_lineup_history', id), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber, 80),
+      department,
+      clientName,
+      positionApplied,
+      lineupDate,
+      outcome,
+      rejectionReason,
+      remarks,
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (input.updateActiveTracker) {
+      batch.update(doc(db, 'cv_tracker', record.id), {
+        departments: department,
+        positionApplied: positionApplied || record.positionApplied,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Lineup History Added',
+      module: 'CV Tracker',
+      recordId: record.id,
+      recordRef: clampStr(`${record.candidateName}${record.saltNumber ? ` (${record.saltNumber})` : ''}`, 160),
+      previousValue: clampStr(`Dept: ${record.departments || '—'}`, 1000),
+      updatedValue: clampStr(
+        `Lineup: ${department}${clientName ? ` / ${clientName}` : ''} (${outcome})${rejectionReason ? ` — ${rejectionReason}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cv_lineup_history/${id}`);
+  }
+}
+
+export async function updateCVLineupHistoryEntry(
+  actor: UserProfile,
+  existing: CVLineupHistoryEntry,
+  input: Omit<CVLineupHistoryInput, 'updateActiveTracker'>
+): Promise<void> {
+  const department = clampStr(input.department, 120);
+  const clientName = clampStr(input.clientName, 160);
+  const positionApplied = clampStr(input.positionApplied, 160);
+  const lineupDate = clampStr(input.lineupDate || existing.lineupDate, 40);
+  const outcome = normalizeLineupOutcome(input.outcome);
+  const rejectionReason = clampStr(input.rejectionReason, 1000);
+  const remarks = clampStr(input.remarks, 1000);
+
+  if (!department) {
+    throw new Error('Department is required for a lineup entry.');
+  }
+  if (outcome === 'Rejected' && !rejectionReason) {
+    throw new Error('Please enter the reason of rejection so other departments can review it.');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_lineup_history', existing.id), {
+      department,
+      clientName,
+      positionApplied,
+      lineupDate,
+      outcome,
+      rejectionReason,
+      remarks,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Lineup History Updated',
+      module: 'CV Tracker',
+      recordId: existing.cvTrackerId,
+      recordRef: clampStr(existing.candidateName, 160),
+      previousValue: clampStr(`${existing.department}${existing.clientName ? ` / ${existing.clientName}` : ''}: ${existing.outcome}`, 1000),
+      updatedValue: clampStr(
+        `${department}${clientName ? ` / ${clientName}` : ''}: ${outcome}${rejectionReason ? ` — ${rejectionReason}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_lineup_history/${existing.id}`);
+  }
+}
+
+export async function deleteCVLineupHistoryEntry(
+  actor: UserProfile,
+  entry: CVLineupHistoryEntry
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'cv_lineup_history', entry.id));
+    await recordActivityLog(actor, {
+      action: 'Lineup History Deleted',
+      module: 'CV Tracker',
+      recordId: entry.cvTrackerId,
+      recordRef: entry.candidateName,
+      previousValue: `${entry.department}${entry.clientName ? ` / ${entry.clientName}` : ''} (${entry.outcome})`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cv_lineup_history/${entry.id}`);
+  }
+}

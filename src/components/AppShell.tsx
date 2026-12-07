@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import type { ModuleKey } from '../types/mobilization';
+import { ApplusLogo, ApplusMark } from './ApplusLogo';
 
 interface AppShellProps {
   activeModule: ModuleKey;
@@ -194,29 +195,34 @@ export function AppShell({
     NAV_ITEMS.find((i) => i.key === activeModule)?.label ?? 'Dashboard';
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex">
-      {/* Desktop Dark Navy Collapsible Sidebar */}
+    <div className="min-h-screen bg-[#F6F6F6] text-[#222222] flex">
+      {/* Desktop Dark Charcoal Collapsible Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col bg-[#0B1629] text-white border-r border-[#172844] transition-[width] duration-200 shrink-0 ${
+        className={`hidden lg:flex flex-col bg-[#1E1E22] text-white border-r border-[#323233] transition-[width] duration-200 shrink-0 ${
           collapsed ? 'w-[72px]' : 'w-64'
         }`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
-          {!collapsed && (
+          {!collapsed ? (
             <div className="min-w-0 pr-2">
-              <p className="font-display text-sm font-extrabold tracking-tight text-white truncate">
-                Applus Velosi
-              </p>
-              <p className="text-[11px] text-slate-400 truncate">
+              <div className="flex items-center gap-2">
+                <ApplusLogo variant="dark" className="h-5 w-auto shrink-0" />
+                <span className="font-display text-xs font-semibold tracking-wide text-zinc-300 truncate">
+                  Velosi
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                 Recruitment & Mobilization
               </p>
             </div>
+          ) : (
+            <ApplusMark className="w-5 h-5 shrink-0" />
           )}
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-md cursor-pointer shrink-0"
+            className="p-1.5 text-zinc-300 hover:text-white hover:bg-white/10 rounded-md cursor-pointer shrink-0"
           >
             {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
@@ -235,8 +241,8 @@ export function AppShell({
                 onClick={() => onSelectModule(item.key)}
                 className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#1D4ED8] text-white font-semibold'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white font-medium'
+                    ? 'bg-[#FF6900] text-[#18181B] font-bold'
+                    : 'text-zinc-300 hover:bg-white/10 hover:text-white font-medium'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
@@ -244,7 +250,11 @@ export function AppShell({
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </span>
                 {!collapsed && typeof count === 'number' && (
-                  <span className="font-mono text-xs tabular-nums text-slate-300/90">
+                  <span
+                    className={`font-mono text-xs tabular-nums ${
+                      active ? 'text-[#18181B]/80 font-semibold' : 'text-zinc-400'
+                    }`}
+                  >
                     {count}
                   </span>
                 )}
@@ -254,9 +264,9 @@ export function AppShell({
         </nav>
 
         {!collapsed && (
-          <div className="p-4 border-t border-white/10 text-xs text-slate-400">
-            <p className="font-medium text-slate-200 truncate">{settings.organizationName}</p>
-            <p className="mt-0.5 text-[11px] text-slate-400">Cloud Firestore Live Sync</p>
+          <div className="p-4 border-t border-white/10 text-xs text-zinc-400">
+            <p className="font-medium text-zinc-200 truncate">{settings.organizationName}</p>
+            <p className="mt-0.5 text-[11px] text-zinc-400">Cloud Firestore Live Sync</p>
           </div>
         )}
       </aside>
@@ -265,19 +275,22 @@ export function AppShell({
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-[#0B1629]/60"
+            className="fixed inset-0 bg-[#1E1E22]/70"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-64 bg-[#0B1629] text-white flex flex-col h-full">
+          <aside className="relative z-10 w-64 bg-[#1E1E22] text-white flex flex-col h-full border-r border-[#323233]">
             <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
-              <span className="font-display text-sm font-extrabold truncate pr-2">
-                Applus Velosi
-              </span>
+              <div className="flex items-center gap-2 min-w-0 pr-2">
+                <ApplusLogo variant="dark" className="h-5 w-auto shrink-0" />
+                <span className="font-display text-xs font-semibold text-zinc-300 truncate">
+                  Velosi
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                className="p-1.5 text-zinc-300 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -296,8 +309,8 @@ export function AppShell({
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm cursor-pointer ${
                       active
-                        ? 'bg-[#1D4ED8] text-white font-semibold'
-                        : 'text-slate-300 hover:bg-white/10'
+                        ? 'bg-[#FF6900] text-[#18181B] font-bold'
+                        : 'text-zinc-300 hover:bg-white/10'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
@@ -313,24 +326,24 @@ export function AppShell({
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-[#DCE2EC] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-16 bg-white border-b border-[#E3E3E3] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 text-[#334155] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+              className="lg:hidden p-2 text-[#323233] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline font-display font-bold text-[#0F172A] truncate">
+              <span className="hidden sm:inline font-display font-bold text-[#111111] truncate">
                 Recruitment & Mobilization Management System
               </span>
-              <span className="hidden sm:inline text-[#CBD5E1] shrink-0" aria-hidden="true">
+              <span className="hidden sm:inline text-[#D1D5DB] shrink-0" aria-hidden="true">
                 /
               </span>
-              <h1 className="font-display font-semibold text-[#475569] sm:text-[#64748B] truncate shrink-0">
+              <h1 className="font-display font-semibold text-[#C84D00] truncate shrink-0">
                 {activeNavTitle}
               </h1>
             </div>
@@ -338,17 +351,17 @@ export function AppShell({
 
           {/* Global Cross-Module Search */}
           <div className="relative flex-1 max-w-md hidden md:block">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#746661] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={globalQuery}
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="Global search: candidate, SALT, department, position..."
               aria-label="Global search across all modules"
-              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg focus:bg-white focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
             {globalResults.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-[#DCE2EC] rounded-xl shadow-lg overflow-hidden z-50 max-h-80 overflow-y-auto">
+              <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-[#E3E3E3] rounded-xl shadow-lg overflow-hidden z-50 max-h-80 overflow-y-auto">
                 {globalResults.map((res) => (
                   <button
                     key={`${res.module}-${res.id}`}
@@ -357,11 +370,11 @@ export function AppShell({
                       onQuickSelectCandidate(res.module, res.id);
                       setGlobalQuery('');
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-[#F8FAFC] border-b border-[#F1F5F9] last:border-b-0 cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-[#F6F6F6] border-b border-[#EFEFEF] last:border-b-0 cursor-pointer"
                   >
-                    <p className="text-xs font-semibold text-[#0F172A]">{res.title}</p>
+                    <p className="text-xs font-semibold text-[#111111]">{res.title}</p>
                     <p className="text-[11px] text-[#64748B] mt-0.5">
-                      <span className="font-semibold text-[#1D4ED8]">{res.moduleLabel}</span> ·{' '}
+                      <span className="font-semibold text-[#C84D00]">{res.moduleLabel}</span> ·{' '}
                       {res.subtitle}
                     </p>
                   </button>
@@ -376,9 +389,9 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenImportModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F1E36] hover:bg-[#182C4D] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#FF6900]" />
                 Import Excel
               </button>
             )}
@@ -387,9 +400,9 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => setProfileMenuOpen((o) => !o)}
-                className="flex items-center gap-2.5 pl-2.5 pr-3 py-1.5 rounded-lg border border-[#DCE2EC] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                className="flex items-center gap-2.5 pl-2.5 pr-3 py-1.5 rounded-lg border border-[#E3E3E3] hover:bg-[#F6F6F6] transition-colors cursor-pointer"
               >
-                <span className="w-7 h-7 rounded-md bg-[#0F1E36] text-white font-display text-xs font-bold flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-md bg-[#2C2C31] text-white font-display text-xs font-bold flex items-center justify-center shrink-0">
                   {(profile?.displayName || 'U').slice(0, 2).toUpperCase()}
                 </span>
                 <span className="hidden sm:block text-left leading-tight">
@@ -403,16 +416,16 @@ export function AppShell({
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-60 bg-white border border-[#DCE2EC] rounded-xl shadow-lg p-3 z-50">
-                  <p className="text-xs font-semibold text-[#0F172A] truncate">
+                <div className="absolute right-0 mt-1.5 w-60 bg-white border border-[#E3E3E3] rounded-xl shadow-lg p-3 z-50">
+                  <p className="text-xs font-semibold text-[#111111] truncate">
                     {profile?.displayName}
                   </p>
                   <p className="text-[11px] text-[#64748B] truncate">{profile?.email}</p>
-                  <p className="text-[11px] text-[#1D4ED8] font-semibold mt-1">
+                  <p className="text-[11px] text-[#C84D00] font-semibold mt-1">
                     {profile?.role}
                     {profile?.department ? ` · ${profile.department}` : ''}
                   </p>
-                  <div className="mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                  <div className="mt-3 pt-2.5 border-t border-[#E3E3E3]">
                     {firebaseUser ? (
                       <button
                         type="button"
@@ -432,7 +445,7 @@ export function AppShell({
                           setProfileMenuOpen(false);
                           void signInWithGoogle();
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF] rounded-md cursor-pointer"
+                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-[#C84D00] hover:bg-[#FFF4ED] rounded-md cursor-pointer"
                       >
                         <Shield className="w-3.5 h-3.5" />
                         Sign in with Google (Optional)
@@ -463,7 +476,7 @@ export function AppShell({
                   ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
                   : toast.type === 'error'
                     ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
-                    : 'bg-white border-[#DCE2EC] text-[#0F172A]'
+                    : 'bg-white border-[#E3E3E3] text-[#111111]'
               }`}
             >
               <span className="leading-relaxed">{toast.message}</span>

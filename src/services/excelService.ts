@@ -4,6 +4,7 @@ import type {
   CandidateRecord,
   ClosedApplicantRecord,
   CriticalPositionRecord,
+  CVLineupHistoryEntry,
   CVTrackerBaseFields,
   CVTrackerRecord,
   MasterDataCategory,
@@ -212,6 +213,9 @@ const CV_TRACKER_HEADER_MAP: Array<{
   { match: ['departments', 'department', 'dept'], field: 'departments' },
   { match: ['priority'], field: 'priority' },
   { match: ['nationality'], field: 'nationality' },
+  { match: ['age'], field: 'age' },
+  { match: ['total years experience', 'total experience', 'years of experience', 'years experience', 'experience'], field: 'totalYearsExperience' },
+  { match: ['education', 'highest education', 'qualification', 'degree'], field: 'education' },
   { match: ['email', 'email address'], field: 'email' },
   { match: ['contact number', 'contact no', 'phone', 'mobile'], field: 'contactNumber' },
   { match: ['driver license', 'driving license'], field: 'driverLicense' },
@@ -818,7 +822,8 @@ export function exportGenericReportToExcel(
 
 export function exportCVTrackerToExcel(
   rows: CVTrackerBaseFields[],
-  fileName = 'cv-tracker'
+  fileName = 'cv-tracker',
+  lineupHistory?: CVLineupHistoryEntry[]
 ): void {
   const formatted = rows.map((r, i) => ({
     'SR No': r.srNo || i + 1,
@@ -830,6 +835,9 @@ export function exportCVTrackerToExcel(
     Departments: r.departments,
     Priority: r.priority,
     Nationality: r.nationality,
+    Age: r.age,
+    'Total Years Experience': r.totalYearsExperience,
+    Education: r.education,
     Email: r.email,
     'Contact Number': r.contactNumber,
     'Driver License': r.driverLicense,
@@ -872,6 +880,24 @@ export function exportCVTrackerToExcel(
   const ws = XLSX.utils.json_to_sheet(formatted);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'CV Tracker');
+
+  if (lineupHistory && lineupHistory.length > 0) {
+    const lineupRows = lineupHistory.map((h, idx) => ({
+      '#': idx + 1,
+      'Candidate Name': h.candidateName,
+      'SALT Number': h.saltNumber,
+      Department: h.department,
+      'Client / Project': h.clientName,
+      Position: h.positionApplied,
+      'Lineup Date': h.lineupDate,
+      Outcome: h.outcome,
+      'Reason of Rejection': h.rejectionReason,
+      Remarks: h.remarks,
+      'Recorded By': h.linedUpByName,
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lineupRows), 'Lineup History');
+  }
+
   XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
