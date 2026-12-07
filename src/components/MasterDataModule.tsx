@@ -11,6 +11,8 @@ import {
   type MasterDataCategory,
   type MasterDataItem,
 } from '../types/mobilization';
+import { capitalizeUserTextOnCommit } from '../utils/textFormat';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 const MIRRORED_CATEGORIES = new Set<MasterDataCategory>([
   'departments',
@@ -87,7 +89,7 @@ export function MasterDataModule() {
     e.preventDefault();
     if (!profile || !permissions.canManageMasterData) return;
 
-    const trimmed = formValue.trim();
+    const trimmed = capitalizeUserTextOnCommit(formValue);
     if (!trimmed) {
       notify('error', 'Option value is required.');
       return;
@@ -296,9 +298,12 @@ export function MasterDataModule() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <ScrollableTableWrapper
+            watchKey={`${selectedCategory}-${currentItems.length}`}
+            ariaLabel="Master data table horizontal scrollbar"
+          >
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                   <th className="py-2.5 px-4 w-16">Order</th>
                   <th className="py-2.5 px-4">Option Value</th>
@@ -373,7 +378,7 @@ export function MasterDataModule() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       </div>
 
@@ -408,8 +413,12 @@ export function MasterDataModule() {
                   required
                   value={formValue}
                   onChange={(e) => setFormValue(e.target.value)}
+                  onBlur={(e) => {
+                    const formatted = capitalizeUserTextOnCommit(e.target.value);
+                    if (formatted !== e.target.value) setFormValue(formatted);
+                  }}
                   placeholder={`Enter ${activeCategoryMeta.label.toLowerCase()} value`}
-                  className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                  className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg capitalize focus:outline-none focus:border-[#FF6900]"
                 />
               </div>
 

@@ -6,9 +6,16 @@ import { exportCandidatesToExcel } from '../services/excelService';
 import {
   fetchCandidateHistory,
   recordActivityLog,
+  STANDARD_MASTER_DATA_CATALOG,
   updateNewlyJoinedRecord,
 } from '../services/firestoreService';
 import type { CandidateHistoryEntry, NewlyJoinedRecord } from '../types/mobilization';
+import {
+  capitalizeUserTextOnCommit,
+  mergeUniqueDropdownOptions,
+} from '../utils/textFormat';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
+import { SmartDroplistControl } from './SmartDroplistControl';
 
 interface NewlyJoinedModuleProps {
   initialSelectedId?: string | null;
@@ -81,6 +88,29 @@ export function NewlyJoinedModule({
     });
   }, [newlyJoined, search, deptFilter, agentFilter, docsPendingOnly]);
 
+  const statusOptions = useMemo(
+    () =>
+      mergeUniqueDropdownOptions(
+        ['Joined', 'Active', 'Onboarded', 'Probation'],
+        newlyJoined.map((n) => n.status)
+      ),
+    [newlyJoined]
+  );
+
+  const finalStatusOptions = useMemo(
+    () =>
+      mergeUniqueDropdownOptions(
+        STANDARD_MASTER_DATA_CATALOG.final_status,
+        newlyJoined.map((n) => n.finalStatus)
+      ),
+    [newlyJoined]
+  );
+
+  const outstandingDocsOptions = useMemo(
+    () => mergeUniqueDropdownOptions(newlyJoined.map((n) => n.outstandingDocs)),
+    [newlyJoined]
+  );
+
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
     if (!selected || !profile || !permissions.canEditCandidate) return;
@@ -88,10 +118,10 @@ export function NewlyJoinedModule({
     try {
       await updateNewlyJoinedRecord(profile, selected, {
         joinedDate: editJoinedDate,
-        status: editStatus,
-        finalStatus: editFinalStatus,
-        outstandingDocs: editOutstandingDocs,
-        finalRemarks: editRemarks,
+        status: capitalizeUserTextOnCommit(editStatus),
+        finalStatus: capitalizeUserTextOnCommit(editFinalStatus),
+        outstandingDocs: capitalizeUserTextOnCommit(editOutstandingDocs),
+        finalRemarks: capitalizeUserTextOnCommit(editRemarks),
       });
       notify('success', `Updated newly joined record for ${selected.name}.`);
       setSelected(null);
@@ -196,19 +226,22 @@ export function NewlyJoinedModule({
       </div>
 
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={filtered.length}
+          ariaLabel="Newly Joined table horizontal scrollbar"
+        >
           <table className="w-full text-xs">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
-                <th className="text-left font-semibold px-4 py-3">Sr.</th>
-                <th className="text-left font-semibold px-4 py-3">Employee Name</th>
-                <th className="text-left font-semibold px-4 py-3">Nationality</th>
-                <th className="text-left font-semibold px-4 py-3">Department & Position</th>
-                <th className="text-left font-semibold px-4 py-3">SALT</th>
-                <th className="text-left font-semibold px-4 py-3">Joined Date</th>
-                <th className="text-left font-semibold px-4 py-3">Outstanding Docs</th>
-                <th className="text-left font-semibold px-4 py-3">Transferred By</th>
-                <th className="text-left font-semibold px-4 py-3">Final Status</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-0 z-30 bg-[#F6F6F6] w-[58px] min-w-[58px] max-w-[58px] border-r border-[#E3E3E3]">Sr.</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-[58px] z-30 bg-[#F6F6F6] min-w-[180px] border-r border-[#E3E3E3] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)]">Employee Name</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Nationality</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Department & Position</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">SALT</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Joined Date</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Outstanding Docs</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Transferred By</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Final Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E3E3]">
@@ -223,28 +256,28 @@ export function NewlyJoinedModule({
                   <tr
                     key={n.id}
                     onClick={() => openProfile(n)}
-                    className="hover:bg-[#F8FAFC] cursor-pointer"
+                    className="hover:bg-[#F8FAFC] cursor-pointer group"
                   >
-                    <td className="px-4 py-3 font-mono text-[#64748B] tabular-nums">
+                    <td className="px-4 py-3 font-mono text-[#64748B] tabular-nums whitespace-nowrap sticky left-0 z-10 bg-white group-hover:bg-[#F8FAFC] w-[58px] min-w-[58px] max-w-[58px] border-r border-[#F1F5F9]">
                       {n.srNo || idx + 1}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap">
+                    <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap sticky left-[58px] z-10 bg-white group-hover:bg-[#F8FAFC] min-w-[180px] border-r border-[#E2E8F0] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
                       {n.name}
                     </td>
-                    <td className="px-4 py-3 text-[#334155]">{n.nationality || '—'}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 text-[#334155] whitespace-nowrap">{n.nationality || '—'}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <p className="font-medium text-[#0F172A]">{n.positionDisc || '—'}</p>
                       <p className="text-[11px] text-[#64748B]">{n.department}</p>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[#475569]">{n.salt || '—'}</td>
+                    <td className="px-4 py-3 font-mono text-[#475569] whitespace-nowrap">{n.salt || '—'}</td>
                     <td className="px-4 py-3 font-mono font-semibold text-[#15803D] tabular-nums whitespace-nowrap">
                       {n.joinedDate || '—'}
                     </td>
-                    <td className="px-4 py-3 text-[#B45309]">
+                    <td className="px-4 py-3 text-[#B45309] whitespace-nowrap">
                       {n.outstandingDocs || <span className="text-[#16A34A]">Complete</span>}
                     </td>
-                    <td className="px-4 py-3 text-[#475569]">{n.transferredByName || '—'}</td>
-                    <td className="px-4 py-3 font-semibold text-[#15803D]">
+                    <td className="px-4 py-3 text-[#475569] whitespace-nowrap">{n.transferredByName || '—'}</td>
+                    <td className="px-4 py-3 font-semibold text-[#15803D] whitespace-nowrap">
                       {n.finalStatus || 'Joined'}
                     </td>
                   </tr>
@@ -252,7 +285,7 @@ export function NewlyJoinedModule({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Employee Profile & Historical Processing Modal */}
@@ -329,24 +362,30 @@ export function NewlyJoinedModule({
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                       Status
                     </label>
-                    <input
-                      type="text"
-                      disabled={!permissions.canEditCandidate}
+                    <SmartDroplistControl
                       value={editStatus}
-                      onChange={(e) => setEditStatus(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                      options={statusOptions}
+                      placeholder="Select Status..."
+                      customPlaceholder="Enter new Status..."
+                      disabled={!permissions.canEditCandidate}
+                      allowSingleDropdown
+                      capitalize
+                      onChange={setEditStatus}
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                       Final Status
                     </label>
-                    <input
-                      type="text"
-                      disabled={!permissions.canEditCandidate}
+                    <SmartDroplistControl
                       value={editFinalStatus}
-                      onChange={(e) => setEditFinalStatus(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                      options={finalStatusOptions}
+                      placeholder="Select Final Status..."
+                      customPlaceholder="Enter new Final Status..."
+                      disabled={!permissions.canEditCandidate}
+                      allowSingleDropdown
+                      capitalize
+                      onChange={setEditFinalStatus}
                     />
                   </div>
                 </div>
@@ -355,13 +394,15 @@ export function NewlyJoinedModule({
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                     Outstanding Onboarding Documentation
                   </label>
-                  <input
-                    type="text"
-                    disabled={!permissions.canEditCandidate}
+                  <SmartDroplistControl
                     value={editOutstandingDocs}
-                    onChange={(e) => setEditOutstandingDocs(e.target.value)}
-                    placeholder="Leave blank if all onboarding documents are complete"
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    options={outstandingDocsOptions}
+                    placeholder="Select or leave blank..."
+                    customPlaceholder="Leave blank if all onboarding documents are complete"
+                    disabled={!permissions.canEditCandidate}
+                    allowSingleDropdown={false}
+                    capitalize
+                    onChange={setEditOutstandingDocs}
                   />
                 </div>
 
@@ -374,7 +415,8 @@ export function NewlyJoinedModule({
                     disabled={!permissions.canEditCandidate}
                     value={editRemarks}
                     onChange={(e) => setEditRemarks(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    onBlur={(e) => setEditRemarks(capitalizeUserTextOnCommit(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg capitalize"
                   />
                 </div>
               </form>

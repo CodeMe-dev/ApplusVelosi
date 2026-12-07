@@ -10,6 +10,7 @@ import {
   type UserRole,
   type UserStatus,
 } from '../types/mobilization';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 const STATUS_OPTIONS: UserStatus[] = ['Active', 'Pending', 'Suspended'];
 
@@ -194,9 +195,12 @@ export function UserManagementModule() {
 
       {/* Users Table */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={filtered.length}
+          ariaLabel="Users table horizontal scrollbar"
+        >
           <table className="w-full text-left border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                 <th className="py-3 px-4">User</th>
                 <th className="py-3 px-4">Department</th>
@@ -265,7 +269,7 @@ export function UserManagementModule() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Role Permissions Matrix */}
@@ -278,9 +282,12 @@ export function UserManagementModule() {
             Permissions are enforced at both the interface layer and Cloud Firestore security rules.
           </p>
         </div>
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={USER_ROLES.length}
+          ariaLabel="Role permissions matrix horizontal scrollbar"
+        >
           <table className="w-full text-left border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                 <th className="py-2.5 px-4">Role</th>
                 <th className="py-2.5 px-3 text-center">Edit Candidates</th>
@@ -289,6 +296,7 @@ export function UserManagementModule() {
                 <th className="py-2.5 px-3 text-center">Critical Pos.</th>
                 <th className="py-2.5 px-3 text-center">Excel Import</th>
                 <th className="py-2.5 px-3 text-center">Master Data</th>
+                <th className="py-2.5 px-3 text-center">Department</th>
                 <th className="py-2.5 px-3 text-center">Audit Logs</th>
                 <th className="py-2.5 px-3 text-center">Users & Settings</th>
               </tr>
@@ -313,6 +321,9 @@ export function UserManagementModule() {
                     </td>
                     <td className="py-2.5 px-3 text-center">{cell(p.canImportExcel)}</td>
                     <td className="py-2.5 px-3 text-center">{cell(p.canManageMasterData)}</td>
+                    <td className="py-2.5 px-3 text-center">
+                      {cell(p.canManageDepartmentDirectory)}
+                    </td>
                     <td className="py-2.5 px-3 text-center">{cell(p.canViewActivityLogs)}</td>
                     <td className="py-2.5 px-3 text-center">{cell(p.canManageUsers)}</td>
                   </tr>
@@ -320,7 +331,7 @@ export function UserManagementModule() {
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Edit User Modal */}

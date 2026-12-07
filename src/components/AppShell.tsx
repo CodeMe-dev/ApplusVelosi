@@ -3,11 +3,14 @@ import {
   Activity,
   BarChart3,
   Briefcase,
+  Building2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Database,
   FileSpreadsheet,
+  FolderKanban,
+  IdCard,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -20,6 +23,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
+import {
+  MASTER_HR_EMPLOYEES_SEED,
+  MASTER_HR_TEMP_IDS_SEED,
+} from '../data/masterHrSeed';
+import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
 import type { ModuleKey } from '../types/mobilization';
 import { ApplusLogo, ApplusMark } from './ApplusLogo';
 
@@ -40,10 +49,13 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'cv_tracker', label: 'CV Tracker', icon: ClipboardList },
+  { key: 'recruitment_plan', label: 'Recruitment Plan', icon: FolderKanban },
   { key: 'underprocess', label: 'Underprocess', icon: Users },
   { key: 'newly_joined', label: 'Newly Joined', icon: UserCheck },
   { key: 'closed_applicant', label: 'Closed Applicant', icon: UserMinus },
   { key: 'critical_position', label: 'Critical Position', icon: Briefcase },
+  { key: 'master_hr_record', label: 'Master HR Record', icon: IdCard },
+  { key: 'department_directory', label: 'Department', icon: Building2 },
   { key: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
   { key: 'users', label: 'User Management', icon: Shield, adminOnly: true },
   { key: 'master_data', label: 'Master Data', icon: Database },
@@ -63,10 +75,14 @@ export function AppShell({
     profile,
     permissions,
     cvTracker,
+    recruitmentPlan,
     activeUnderprocess,
     newlyJoined,
     closedApplicants,
     criticalPositions,
+    masterHrEmployees,
+    masterHrTempIds,
+    departmentDirectory,
     settings,
     signInWithGoogle,
     signOutUser,
@@ -180,15 +196,149 @@ export function AppShell({
       if (results.length >= 19) break;
     }
 
+    const planSource =
+      recruitmentPlan.length > 0
+        ? recruitmentPlan
+        : RECRUITMENT_PLAN_SEED_ROWS.map((r) => ({
+            ...r,
+            id: `rp_${String(r.rowOrder).padStart(4, '0')}`,
+          }));
+
+    for (const rp of planSource) {
+      if (
+        rp.name.toLowerCase().includes(q) ||
+        rp.saltNo.toLowerCase().includes(q) ||
+        rp.contractNo.toLowerCase().includes(q) ||
+        rp.department.toLowerCase().includes(q) ||
+        rp.actualPosition.toLowerCase().includes(q) ||
+        rp.badgeNo.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: rp.id,
+          module: 'recruitment_plan',
+          moduleLabel: 'Recruitment Plan',
+          title: rp.name || rp.contractNo || `Slot #${rp.rowOrder}`,
+          subtitle: `${rp.department} · ${rp.actualPosition || rp.saltPosition || 'Contract Slot'}${rp.contractNo ? ` · ${rp.contractNo}` : ''}`,
+        });
+      }
+      if (results.length >= 23) break;
+    }
+
+    const empSource =
+      masterHrEmployees.length > 0
+        ? masterHrEmployees
+        : MASTER_HR_EMPLOYEES_SEED.map((r) => ({
+            ...r,
+            id: `mhemp_${String(r.rowOrder).padStart(5, '0')}`,
+          }));
+
+    for (const emp of empSource) {
+      if (
+        emp.name.toLowerCase().includes(q) ||
+        emp.badgeNo.toLowerCase().includes(q) ||
+        emp.saltNumber.toLowerCase().includes(q) ||
+        emp.visaNumber.toLowerCase().includes(q) ||
+        emp.agent.toLowerCase().includes(q) ||
+        emp.iqamaNumber.toLowerCase().includes(q) ||
+        emp.department.toLowerCase().includes(q) ||
+        emp.position.toLowerCase().includes(q) ||
+        emp.email.toLowerCase().includes(q) ||
+        emp.companyEmail.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: emp.id,
+          module: 'master_hr_record',
+          moduleLabel: 'Master HR · All Employees',
+          title: emp.name || emp.badgeNo || `Sr. ${emp.srNo}`,
+          subtitle: `${emp.department || '—'} · ${emp.position || 'Employee'}${emp.badgeNo ? ` · Badge ${emp.badgeNo}` : ''}`,
+        });
+      }
+      if (results.length >= 27) break;
+    }
+
+    const tempSource =
+      masterHrTempIds.length > 0
+        ? masterHrTempIds
+        : MASTER_HR_TEMP_IDS_SEED.map((r) => ({
+            ...r,
+            id: `mhtemp_${String(r.rowOrder).padStart(5, '0')}`,
+          }));
+
+    for (const tmp of tempSource) {
+      if (
+        tmp.name.toLowerCase().includes(q) ||
+        tmp.badgeNo.toLowerCase().includes(q) ||
+        tmp.department.toLowerCase().includes(q) ||
+        tmp.position.toLowerCase().includes(q) ||
+        tmp.project.toLowerCase().includes(q) ||
+        tmp.email.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: tmp.id,
+          module: 'master_hr_record',
+          moduleLabel: 'Master HR · Temporary ID',
+          title: tmp.name || tmp.badgeNo || `Sr. ${tmp.srNo}`,
+          subtitle: `${tmp.department || '—'} · ${tmp.position || 'Temp ID'}${tmp.badgeNo ? ` · Badge ${tmp.badgeNo}` : ''}`,
+        });
+      }
+      if (results.length >= 30) break;
+    }
+
+    const deptSource =
+      departmentDirectory.length > 0
+        ? departmentDirectory
+        : DEPARTMENT_DIRECTORY_SEED.map((r) => ({
+            ...r,
+            id: `dept_${String(r.rowOrder).padStart(4, '0')}`,
+          }));
+
+    for (const d of deptSource) {
+      if (
+        d.name.toLowerCase().includes(q) ||
+        d.email.toLowerCase().includes(q) ||
+        d.department.toLowerCase().includes(q) ||
+        d.role.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: d.id,
+          module: 'department_directory',
+          moduleLabel: 'Department',
+          title: d.name,
+          subtitle: `${d.department} · ${d.role} · ${d.email}`,
+        });
+      }
+      if (results.length >= 34) break;
+    }
+
     return results;
-  }, [globalQuery, cvTracker, activeUnderprocess, newlyJoined, closedApplicants, criticalPositions]);
+  }, [
+    globalQuery,
+    cvTracker,
+    recruitmentPlan,
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    masterHrEmployees,
+    masterHrTempIds,
+    departmentDirectory,
+  ]);
 
   const countsByModule: Partial<Record<ModuleKey, number>> = {
     cv_tracker: cvTracker.length,
+    recruitment_plan:
+      recruitmentPlan.length > 0 ? recruitmentPlan.length : RECRUITMENT_PLAN_SEED_ROWS.length,
     underprocess: activeUnderprocess.length,
     newly_joined: newlyJoined.length,
     closed_applicant: closedApplicants.filter((c) => !c.isReopened).length,
     critical_position: criticalPositions.filter((p) => p.status.toLowerCase() !== 'closed').length,
+    master_hr_record:
+      (masterHrEmployees.length > 0 ? masterHrEmployees.length : MASTER_HR_EMPLOYEES_SEED.length) +
+      (masterHrTempIds.length > 0 ? masterHrTempIds.length : MASTER_HR_TEMP_IDS_SEED.length),
+    department_directory:
+      departmentDirectory.length > 0
+        ? departmentDirectory.length
+        : DEPARTMENT_DIRECTORY_SEED.length,
   };
 
   const activeNavTitle =

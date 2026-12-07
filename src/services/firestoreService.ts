@@ -24,9 +24,17 @@ import {
   computeDaysPassed,
   CV_LINEUP_OUTCOMES,
   DEFAULT_SYSTEM_SETTINGS,
+  DEPARTMENT_MEMBER_ROLES,
+  deriveMasterHRAgentFromVisa,
   deriveMobilizationStage,
   EMPTY_CANDIDATE_FIELDS,
   EMPTY_CV_TRACKER_FIELDS,
+  EMPTY_DEPARTMENT_DIRECTORY_FIELDS,
+  EMPTY_MASTER_HR_EMPLOYEE_FIELDS,
+  EMPTY_MASTER_HR_TEMP_ID_FIELDS,
+  EMPTY_RECRUITMENT_PLAN_FIELDS,
+  getMissingTransferMandatoryFields,
+  isLocalTransferCandidate,
   type ActivityLogEntry,
   type CandidateBaseFields,
   type CandidateHistoryEntry,
@@ -37,10 +45,19 @@ import {
   type CVLineupOutcome,
   type CVTrackerBaseFields,
   type CVTrackerRecord,
+  type DepartmentDirectoryBaseFields,
+  type DepartmentDirectoryRecord,
+  type DepartmentMemberRole,
   type ImportJobRecord,
   type MasterDataCategory,
   type MasterDataItem,
+  type MasterHREmployeeBaseFields,
+  type MasterHREmployeeRecord,
+  type MasterHRTempIdBaseFields,
+  type MasterHRTempIdRecord,
   type NewlyJoinedRecord,
+  type RecruitmentPlanBaseFields,
+  type RecruitmentPlanRecord,
   type SystemSettings,
   type UserProfile,
   type UserRole,
@@ -475,6 +492,21 @@ export async function updateCandidate(
   updates: Partial<CandidateBaseFields>
 ): Promise<void> {
   const base = sanitizeCandidateBase({ ...existing, ...updates });
+  const nextFinalLower = (base.finalStatus || '').trim().toLowerCase();
+  const isCompletingHiring =
+    nextFinalLower === 'joined' ||
+    nextFinalLower === 'hired' ||
+    nextFinalLower === 'completed';
+  if (isCompletingHiring && isLocalTransferCandidate(base)) {
+    const missingMandatory = getMissingTransferMandatoryFields(base);
+    if (missingMandatory.length > 0) {
+      throw new Error(
+        `Cannot complete hiring for Local Transfer candidate. Mandatory requirements not met: ${missingMandatory
+          .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
+          .join(', ')}.`
+      );
+    }
+  }
   const changedFields: string[] = [];
   const trackKeys: Array<keyof CandidateBaseFields> = [
     'biStatus',
@@ -551,6 +583,18 @@ export async function transferCandidateToNewlyJoined(
     throw new Error('Actual joining date is required before transferring to Newly Joined.');
   }
 
+  const missingMandatory = getMissingTransferMandatoryFields(candidate);
+  if (missingMandatory.length > 0) {
+    const details = missingMandatory
+      .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
+      .join(', ');
+    throw new Error(
+      isLocalTransferCandidate(candidate)
+        ? `Cannot complete hiring for Local Transfer candidate. Required: ${details}.`
+        : `Cannot move candidate to Newly Joined. Mandatory fields required: ${details}.`
+    );
+  }
+
   // Duplicate guard using deterministic ID equal to candidate.id
   const targetRef = doc(db, 'newly_joined', candidate.id);
   try {
@@ -581,10 +625,8 @@ export async function transferCandidateToNewlyJoined(
     });
 
     batch.update(doc(db, 'candidates', candidate.id), {
+      ...base,
       recordStatus: 'Transferred',
-      finalStatus: base.finalStatus,
-      status: base.status,
-      joinedDate: base.joinedDate,
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
@@ -1154,10 +1196,10 @@ export const STANDARD_MASTER_DATA_CATALOG: Record<MasterDataCategory, string[]> 
   nationalities: ['India', 'Philippines', 'Pakistan', 'Egypt', 'Saudi Arabia', 'Jordan', 'United Kingdom', 'Spain', 'Nepal', 'Bangladesh'],
   projects: ['Aramco Inspection Services', 'SABIC Turnaround', 'NEOM Infrastructure QA', 'Offshore Asset Integrity', 'Maaden Industrial'],
   sources: ['Direct Application', 'Agency', 'Employee Referral', 'LinkedIn', 'SRACO', 'Internal Transfer'],
-  process_methods: ['Overseas Mobilization', 'Local Transfer (Iqama)', 'Business Visa', 'Direct Hire'],
+  process_methods: ['Overseas Mobilization', 'Local Transfer', 'Local Transfer (Iqama)', 'Business Visa', 'Direct Hire'],
   processing_agents: ['Direct / Internal HR', 'SRACO', 'VFS / Enjaz Partner', 'Manila Recruitment Agency', 'Mumbai Mobilization Desk'],
-  bi_status: ['Not Started', 'Submitted', 'In Progress', 'Cleared', 'Hold', 'N/A'],
-  medical_status: ['Pending', 'Scheduled', 'Under Review', 'Completed', 'Re-Medical Required'],
+  bi_status: ['Not Started', 'Submitted', 'In Progress', 'Cleared', 'Completed', 'Done', 'Hold', 'N/A'],
+  medical_status: ['Pending', 'Scheduled', 'Under Review', 'Medically Fit', 'Completed', 'Re-Medical Required'],
   medical_result: ['Pending', 'Fit', 'Unfit', 'Deferred'],
   job_offer_attestation: ['Not Required', 'Pending', 'In Progress', 'Attested'],
   apostille_status: ['Not Required', 'Pending', 'Submitted', 'Attested / Apostilled'],
@@ -1166,7 +1208,7 @@ export const STANDARD_MASTER_DATA_CATALOG: Record<MasterDataCategory, string[]> 
   visa_status: ['Not Started', 'Wakala Issued', 'Submitted to Consulate', 'Under Processing', 'Visa Stamped', 'Rejected'],
   oec_clearance: ['Not Applicable', 'Pending', 'Submitted', 'Cleared'],
   immigration_clearance: ['Not Applicable', 'Pending', 'Cleared'],
-  elearning_status: ['Not Sent', 'Sent', 'In Progress', 'Done'],
+  elearning_status: ['Not Sent', 'Sent', 'In Progress', 'Completed', 'Done'],
   driving_license: ['None', 'Home Country Valid', 'GCC / Saudi Valid', 'International'],
   final_status: ['Underprocess', 'Ready to Travel', 'Joined', 'On Hold', 'Backed Out', 'Rejected', 'Medical Unfit', 'Closed'],
   critical_position_status: ['Open', 'In Progress', 'On Hold', 'Filled', 'Closed'],
@@ -2027,3 +2069,773 @@ export async function deleteCVLineupHistoryEntry(
     handleFirestoreError(error, OperationType.DELETE, `cv_lineup_history/${entry.id}`);
   }
 }
+
+// =========================================================================
+// RECRUITMENT PLAN OPERATIONS
+// =========================================================================
+
+function sanitizeRecruitmentPlanBase(
+  input: Partial<RecruitmentPlanBaseFields>
+): RecruitmentPlanBaseFields {
+  const m = { ...EMPTY_RECRUITMENT_PLAN_FIELDS, ...input };
+  return {
+    rowOrder: clampNum(m.rowOrder, 0, 1000000),
+    srNo: clampStr(m.srNo, 20),
+    saltNo: clampStr(m.saltNo, 160),
+    dateReqRaised: clampStr(m.dateReqRaised, 80),
+    department: clampStr(m.department || 'General', 120),
+    saltPosition: clampStr(m.saltPosition, 200),
+    actualPosition: clampStr(m.actualPosition, 200),
+    contractNo: clampStr(m.contractNo, 120),
+    name: clampStr(m.name, 160),
+    status: clampStr(m.status, 80),
+    joiningDate: clampStr(m.joiningDate, 60),
+    badgeNo: clampStr(m.badgeNo, 60),
+    remarks: clampStr(m.remarks, 500),
+  };
+}
+
+export function mapRecruitmentPlanDoc(
+  id: string,
+  data: Record<string, unknown>
+): RecruitmentPlanRecord {
+  const base = sanitizeRecruitmentPlanBase(data as Partial<RecruitmentPlanBaseFields>);
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createRecruitmentPlanRecord(
+  actor: UserProfile,
+  input: Partial<RecruitmentPlanBaseFields>
+): Promise<string> {
+  const id = generateDocId('rplan');
+  const base = sanitizeRecruitmentPlanBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'recruitment_plan', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Recruitment Plan Row Added',
+      module: 'Recruitment Plan',
+      recordId: id,
+      recordRef: clampStr(
+        base.contractNo || base.name || base.saltNo || `${base.department} #${base.rowOrder}`,
+        160
+      ),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Dept: ${base.department}, Status: ${base.status || 'Open'}${base.name ? `, Name: ${base.name}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `recruitment_plan/${id}`);
+  }
+}
+
+export async function createRecruitmentPlanSaltSlots(
+  actor: UserProfile,
+  rows: Array<Partial<RecruitmentPlanBaseFields>>
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const first = sanitizeRecruitmentPlanBase(rows[0]);
+  try {
+    for (let i = 0; i < rows.length; i += 200) {
+      const slice = rows.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const id = generateDocId('rplan');
+        const base = sanitizeRecruitmentPlanBase(row);
+        batch.set(doc(db, 'recruitment_plan', id), {
+          ...base,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'SALT Added',
+      module: 'Recruitment Plan',
+      recordRef: clampStr(
+        `${first.saltNo || first.department}${first.srNo ? ` (Sr No ${first.srNo})` : ''}`,
+        160
+      ),
+      updatedValue: clampStr(
+        `Dept: ${first.department}, SALT Position: ${first.saltPosition || '—'}, Slots: ${rows.length}`,
+        1000
+      ),
+    });
+
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'recruitment_plan');
+  }
+}
+
+export async function updateRecruitmentPlanRecord(
+  actor: UserProfile,
+  existing: RecruitmentPlanRecord,
+  updates: Partial<RecruitmentPlanBaseFields>
+): Promise<void> {
+  const base = sanitizeRecruitmentPlanBase({ ...existing, ...updates });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'recruitment_plan', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Recruitment Plan Updated',
+      module: 'Recruitment Plan',
+      recordId: existing.id,
+      recordRef: clampStr(
+        base.contractNo || base.name || base.saltNo || `${base.department} #${base.rowOrder}`,
+        160
+      ),
+      previousValue: clampStr(
+        `Name: ${existing.name || 'Open'}, Status: ${existing.status || 'Open'}`,
+        1000
+      ),
+      updatedValue: clampStr(
+        `Name: ${base.name || 'Open'}, Status: ${base.status || 'Open'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `recruitment_plan/${existing.id}`);
+  }
+}
+
+export async function deleteRecruitmentPlanRecord(
+  actor: UserProfile,
+  record: RecruitmentPlanRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'recruitment_plan', record.id));
+    await recordActivityLog(actor, {
+      action: 'Recruitment Plan Row Deleted',
+      module: 'Recruitment Plan',
+      recordId: record.id,
+      recordRef: record.contractNo || record.name || `${record.department} #${record.rowOrder}`,
+      previousValue: `Dept: ${record.department}, Name: ${record.name || 'Open'}`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `recruitment_plan/${record.id}`);
+  }
+}
+
+export async function seedRecruitmentPlanBaseline(
+  actor: UserProfile,
+  rows: RecruitmentPlanBaseFields[]
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  try {
+    for (let i = 0; i < rows.length; i += 200) {
+      const slice = rows.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const docId = `rp_${String(row.rowOrder).padStart(4, '0')}`;
+        const base = sanitizeRecruitmentPlanBase(row);
+        batch.set(doc(db, 'recruitment_plan', docId), {
+          ...base,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Recruitment Plan Baseline Synced',
+      module: 'Recruitment Plan',
+      recordRef: `${rows.length} contract slot rows`,
+      updatedValue: 'Saved Recruitment Plan dataset to Cloud Firestore',
+    });
+
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'recruitment_plan');
+  }
+}
+
+// =========================================================================
+// MASTER HR RECORD OPERATIONS (ALL EMPLOYEES & TEMPORARY ID)
+// =========================================================================
+
+function sanitizeMasterHREmployeeBase(
+  input: Partial<MasterHREmployeeBaseFields>
+): MasterHREmployeeBaseFields {
+  const m = { ...EMPTY_MASTER_HR_EMPLOYEE_FIELDS, ...input };
+  return {
+    rowOrder: clampNum(m.rowOrder, 0, 1000000),
+    srNo: clampStr(m.srNo, 20),
+    name: clampStr(m.name, 160),
+    department: clampStr(m.department, 120),
+    position: clampStr(m.position, 200),
+    badgeNo: clampStr(m.badgeNo, 60),
+    location: clampStr(m.location, 120),
+    doj: clampStr(m.doj, 60),
+    nationality: clampStr(m.nationality, 80),
+    saltNumber: clampStr(m.saltNumber, 80),
+    agent: clampStr(
+      (m.agent && String(m.agent).trim()) || deriveMasterHRAgentFromVisa(String(m.visa ?? '')),
+      120
+    ),
+    visa: clampStr(m.visa, 120),
+    visaNumber: clampStr(m.visaNumber, 80),
+    contractor: clampStr(m.contractor, 80),
+    contractorDesc: clampStr(m.contractorDesc, 160),
+    mobileNumber: clampStr(m.mobileNumber, 120),
+    countryNumber: clampStr(m.countryNumber, 80),
+    ksaNumber: clampStr(m.ksaNumber, 80),
+    email: clampStr(m.email, 160),
+    companyEmail: clampStr(m.companyEmail, 160),
+    temporaryPassword: clampStr(m.temporaryPassword, 100),
+    manager: clampStr(m.manager, 120),
+    costCenter: clampStr(m.costCenter, 60),
+    managerEmail: clampStr(m.managerEmail, 160),
+    iqamaNumber: clampStr(m.iqamaNumber, 60),
+    iqamaProfession: clampStr(m.iqamaProfession, 120),
+    iqamaExpiryDate: clampStr(m.iqamaExpiryDate, 60),
+    address: clampStr(m.address, 300),
+    shortAddress: clampStr(m.shortAddress, 120),
+    remarks: clampStr(m.remarks, 500),
+  };
+}
+
+export function mapMasterHREmployeeDoc(
+  id: string,
+  data: Record<string, unknown>
+): MasterHREmployeeRecord {
+  const base = sanitizeMasterHREmployeeBase(data as Partial<MasterHREmployeeBaseFields>);
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createMasterHREmployeeRecord(
+  actor: UserProfile,
+  input: Partial<MasterHREmployeeBaseFields>
+): Promise<string> {
+  const id = generateDocId('mhemp');
+  const base = sanitizeMasterHREmployeeBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'master_hr_employees', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Master HR Employee Added',
+      module: 'Master HR Record',
+      recordId: id,
+      recordRef: clampStr(
+        base.name || base.badgeNo || `Emp #${base.srNo || base.rowOrder}`,
+        160
+      ),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Dept: ${base.department || '—'}, Badge: ${base.badgeNo || '—'}, Pos: ${base.position || '—'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `master_hr_employees/${id}`);
+  }
+}
+
+export async function updateMasterHREmployeeRecord(
+  actor: UserProfile,
+  existing: MasterHREmployeeRecord,
+  updates: Partial<MasterHREmployeeBaseFields>
+): Promise<void> {
+  const base = sanitizeMasterHREmployeeBase({ ...existing, ...updates });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'master_hr_employees', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Master HR Employee Updated',
+      module: 'Master HR Record',
+      recordId: existing.id,
+      recordRef: clampStr(
+        base.name || base.badgeNo || `Emp #${base.srNo || base.rowOrder}`,
+        160
+      ),
+      previousValue: clampStr(
+        `Dept: ${existing.department || '—'}, Badge: ${existing.badgeNo || '—'}`,
+        1000
+      ),
+      updatedValue: clampStr(
+        `Dept: ${base.department || '—'}, Badge: ${base.badgeNo || '—'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `master_hr_employees/${existing.id}`);
+  }
+}
+
+export async function deleteMasterHREmployeeRecord(
+  actor: UserProfile,
+  record: MasterHREmployeeRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'master_hr_employees', record.id));
+    await recordActivityLog(actor, {
+      action: 'Master HR Employee Deleted',
+      module: 'Master HR Record',
+      recordId: record.id,
+      recordRef: record.name || record.badgeNo || `Emp #${record.srNo || record.rowOrder}`,
+      previousValue: `Dept: ${record.department || '—'}, Badge: ${record.badgeNo || '—'}`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `master_hr_employees/${record.id}`);
+  }
+}
+
+export async function seedMasterHREmployeesBaseline(
+  actor: UserProfile,
+  rows: MasterHREmployeeBaseFields[]
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  try {
+    for (let i = 0; i < rows.length; i += 200) {
+      const slice = rows.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const docId = `mhemp_${String(row.rowOrder).padStart(5, '0')}`;
+        const base = sanitizeMasterHREmployeeBase(row);
+        batch.set(doc(db, 'master_hr_employees', docId), {
+          ...base,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Master HR All Employees Synced',
+      module: 'Master HR Record',
+      recordRef: `${rows.length} employee rows`,
+      updatedValue: 'Saved Master HR All Employees roster to Cloud Firestore',
+    });
+
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'master_hr_employees');
+  }
+}
+
+function sanitizeMasterHRTempIdBase(
+  input: Partial<MasterHRTempIdBaseFields>
+): MasterHRTempIdBaseFields {
+  const m = { ...EMPTY_MASTER_HR_TEMP_ID_FIELDS, ...input };
+  return {
+    rowOrder: clampNum(m.rowOrder, 0, 1000000),
+    srNo: clampStr(m.srNo, 20),
+    name: clampStr(m.name, 160),
+    department: clampStr(m.department, 120),
+    position: clampStr(m.position, 200),
+    badgeNo: clampStr(m.badgeNo, 60),
+    project: clampStr(m.project, 160),
+    dojArrivalDate: clampStr(m.dojArrivalDate, 60),
+    nationality: clampStr(m.nationality, 80),
+    contractor: clampStr(m.contractor, 120),
+    contactNumber: clampStr(m.contactNumber, 120),
+    email: clampStr(m.email, 160),
+    companyEmail: clampStr(m.companyEmail, 160),
+    temporaryPassword: clampStr(m.temporaryPassword, 100),
+    manager: clampStr(m.manager, 120),
+    costCenter: clampStr(m.costCenter, 60),
+    managerEmail: clampStr(m.managerEmail, 160),
+  };
+}
+
+export function mapMasterHRTempIdDoc(
+  id: string,
+  data: Record<string, unknown>
+): MasterHRTempIdRecord {
+  const base = sanitizeMasterHRTempIdBase(data as Partial<MasterHRTempIdBaseFields>);
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createMasterHRTempIdRecord(
+  actor: UserProfile,
+  input: Partial<MasterHRTempIdBaseFields>
+): Promise<string> {
+  const id = generateDocId('mhtemp');
+  const base = sanitizeMasterHRTempIdBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'master_hr_temp_ids', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Master HR Temporary ID Added',
+      module: 'Master HR Record',
+      recordId: id,
+      recordRef: clampStr(
+        base.name || base.badgeNo || `Temp #${base.srNo || base.rowOrder}`,
+        160
+      ),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Dept: ${base.department || '—'}, Temp Badge: ${base.badgeNo || '—'}, Project: ${base.project || '—'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `master_hr_temp_ids/${id}`);
+  }
+}
+
+export async function updateMasterHRTempIdRecord(
+  actor: UserProfile,
+  existing: MasterHRTempIdRecord,
+  updates: Partial<MasterHRTempIdBaseFields>
+): Promise<void> {
+  const base = sanitizeMasterHRTempIdBase({ ...existing, ...updates });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'master_hr_temp_ids', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Master HR Temporary ID Updated',
+      module: 'Master HR Record',
+      recordId: existing.id,
+      recordRef: clampStr(
+        base.name || base.badgeNo || `Temp #${base.srNo || base.rowOrder}`,
+        160
+      ),
+      previousValue: clampStr(
+        `Dept: ${existing.department || '—'}, Badge: ${existing.badgeNo || '—'}`,
+        1000
+      ),
+      updatedValue: clampStr(
+        `Dept: ${base.department || '—'}, Badge: ${base.badgeNo || '—'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `master_hr_temp_ids/${existing.id}`);
+  }
+}
+
+export async function deleteMasterHRTempIdRecord(
+  actor: UserProfile,
+  record: MasterHRTempIdRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'master_hr_temp_ids', record.id));
+    await recordActivityLog(actor, {
+      action: 'Master HR Temporary ID Deleted',
+      module: 'Master HR Record',
+      recordId: record.id,
+      recordRef: record.name || record.badgeNo || `Temp #${record.srNo || record.rowOrder}`,
+      previousValue: `Dept: ${record.department || '—'}, Badge: ${record.badgeNo || '—'}`,
+      updatedValue: 'Deleted by Administrator',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `master_hr_temp_ids/${record.id}`);
+  }
+}
+
+export async function seedMasterHRTempIdsBaseline(
+  actor: UserProfile,
+  rows: MasterHRTempIdBaseFields[]
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  try {
+    for (let i = 0; i < rows.length; i += 200) {
+      const slice = rows.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const docId = `mhtemp_${String(row.rowOrder).padStart(5, '0')}`;
+        const base = sanitizeMasterHRTempIdBase(row);
+        batch.set(doc(db, 'master_hr_temp_ids', docId), {
+          ...base,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Master HR Temporary ID Synced',
+      module: 'Master HR Record',
+      recordRef: `${rows.length} temporary ID rows`,
+      updatedValue: 'Saved Master HR Temporary ID roster to Cloud Firestore',
+    });
+
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'master_hr_temp_ids');
+  }
+}
+
+function sanitizeDepartmentDirectoryBase(
+  input: Partial<DepartmentDirectoryBaseFields>
+): DepartmentDirectoryBaseFields {
+  const m = { ...EMPTY_DEPARTMENT_DIRECTORY_FIELDS, ...input };
+  const rawRole = String(m.role ?? '').trim() as DepartmentMemberRole;
+  const role: DepartmentMemberRole = DEPARTMENT_MEMBER_ROLES.includes(rawRole)
+    ? rawRole
+    : 'Member';
+  return {
+    rowOrder: clampNum(m.rowOrder, 0, 1000000),
+    srNo: clampStr(m.srNo, 20),
+    department: clampStr(m.department, 120),
+    role,
+    name: clampStr(m.name, 160),
+    email: clampStr(m.email, 160),
+    notes: clampStr(m.notes, 500),
+  };
+}
+
+export function mapDepartmentDirectoryDoc(
+  id: string,
+  data: Record<string, unknown>
+): DepartmentDirectoryRecord {
+  const base = sanitizeDepartmentDirectoryBase(
+    data as Partial<DepartmentDirectoryBaseFields>
+  );
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createDepartmentDirectoryRecord(
+  actor: UserProfile,
+  input: Partial<DepartmentDirectoryBaseFields>
+): Promise<string> {
+  const id = generateDocId('dept');
+  const base = sanitizeDepartmentDirectoryBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'department_directory', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Department Contact Added',
+      module: 'Department',
+      recordId: id,
+      recordRef: clampStr(`${base.department} · ${base.name}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Role: ${base.role}, Email: ${base.email || '—'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `department_directory/${id}`);
+  }
+}
+
+export async function updateDepartmentDirectoryRecord(
+  actor: UserProfile,
+  existing: DepartmentDirectoryRecord,
+  updates: Partial<DepartmentDirectoryBaseFields>
+): Promise<void> {
+  const base = sanitizeDepartmentDirectoryBase({ ...existing, ...updates });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'department_directory', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Department Contact Updated',
+      module: 'Department',
+      recordId: existing.id,
+      recordRef: clampStr(`${base.department} · ${base.name}`, 160),
+      previousValue: clampStr(
+        `Dept: ${existing.department}, Role: ${existing.role}, Email: ${existing.email}`,
+        1000
+      ),
+      updatedValue: clampStr(
+        `Dept: ${base.department}, Role: ${base.role}, Email: ${base.email}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `department_directory/${existing.id}`
+    );
+  }
+}
+
+export async function deleteDepartmentDirectoryRecord(
+  actor: UserProfile,
+  record: DepartmentDirectoryRecord
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'department_directory', record.id));
+    await recordActivityLog(actor, {
+      action: 'Department Contact Deleted',
+      module: 'Department',
+      recordId: record.id,
+      recordRef: `${record.department} · ${record.name}`,
+      previousValue: `Role: ${record.role}, Email: ${record.email}`,
+      updatedValue: `Deleted by ${actor.role}`,
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `department_directory/${record.id}`
+    );
+  }
+}
+
+export async function seedDepartmentDirectoryBaseline(
+  actor: UserProfile,
+  rows: DepartmentDirectoryBaseFields[]
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  try {
+    for (let i = 0; i < rows.length; i += 200) {
+      const slice = rows.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const docId = `dept_${String(row.rowOrder).padStart(4, '0')}`;
+        const base = sanitizeDepartmentDirectoryBase(row);
+        batch.set(doc(db, 'department_directory', docId), {
+          ...base,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Department Directory Seeded',
+      module: 'Department',
+      recordRef: `${rows.length} contacts`,
+      updatedValue: 'Saved initial Department stakeholder directory to Cloud Firestore',
+    });
+
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'department_directory');
+  }
+}
+

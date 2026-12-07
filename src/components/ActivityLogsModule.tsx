@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Activity, Download, FileSpreadsheet, Search, Shield } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { exportGenericReportToExcel } from '../services/excelService';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 export function ActivityLogsModule() {
   const { activityLogs, importJobs, permissions, notify } = useAppData();
@@ -157,9 +158,12 @@ export function ActivityLogsModule() {
           </div>
 
           <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
+            <ScrollableTableWrapper
+              watchKey={`${tab}-${filteredLogs.length}`}
+              ariaLabel="Activity logs table horizontal scrollbar"
+            >
               <table className="w-full text-left border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-20">
                   <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                     <th className="py-2.5 px-4">Timestamp</th>
                     <th className="py-2.5 px-4">User · Role</th>
@@ -208,14 +212,17 @@ export function ActivityLogsModule() {
                   )}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTableWrapper>
           </div>
         </>
       ) : (
         <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
+          <ScrollableTableWrapper
+            watchKey={`${tab}-${importJobs.length}`}
+            ariaLabel="Import jobs table horizontal scrollbar"
+          >
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[11px] uppercase tracking-wider text-[#646469]">
                   <th className="py-2.5 px-4">Timestamp</th>
                   <th className="py-2.5 px-4">Workbook File</th>
@@ -256,7 +263,7 @@ export function ActivityLogsModule() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
     </div>

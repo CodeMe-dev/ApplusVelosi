@@ -26,6 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
+import { SmartDroplistControl } from './SmartDroplistControl';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
   buildUrgentPositionEmailDraft,
@@ -43,6 +45,7 @@ import {
   exportCriticalPositionsToExcel,
 } from '../services/excelService';
 import {
+  STANDARD_MASTER_DATA_CATALOG,
   calculatePositionBalance,
   deleteCriticalPosition,
   recordActivityLog,
@@ -57,6 +60,10 @@ import {
   type MicrosoftStatusResponse,
 } from '../services/microsoftGraphClient';
 import type { CriticalPositionRecord } from '../types/mobilization';
+import {
+  capitalizeUserTextOnCommit,
+  mergeUniqueDropdownOptions,
+} from '../utils/textFormat';
 
 interface CriticalPositionModuleProps {
   initialSelectedId?: string | null;
@@ -338,12 +345,20 @@ export function CriticalPositionModule({
 
     setSaving(true);
     try {
-      await saveCriticalPosition(profile, form, editorTarget);
+      const normalizedForm = {
+        ...form,
+        position: capitalizeUserTextOnCommit(form.position),
+        department: capitalizeUserTextOnCommit(form.department),
+        project: capitalizeUserTextOnCommit(form.project),
+        requiredProcess: capitalizeUserTextOnCommit(form.requiredProcess),
+        status: capitalizeUserTextOnCommit(form.status),
+      };
+      await saveCriticalPosition(profile, normalizedForm, editorTarget);
       notify(
         'success',
         editorTarget
-          ? `Updated Critical Position: ${form.position}`
-          : `Added Critical Position: ${form.position}`
+          ? `Updated Critical Position: ${normalizedForm.position}`
+          : `Added Critical Position: ${normalizedForm.position}`
       );
       setEditorTarget(undefined);
     } catch (err) {
@@ -390,36 +405,54 @@ export function CriticalPositionModule({
     }
   }
 
+  const positions = useMemo(
+    () =>
+      mergeUniqueDropdownOptions(
+        getDropdownOptions('positions'),
+        criticalPositions.map((p) => p.position),
+        STANDARD_MASTER_DATA_CATALOG.positions
+      ),
+    [criticalPositions, getDropdownOptions]
+  );
+
   const departments = useMemo(
     () =>
-      Array.from(
-        new Set([...getDropdownOptions('departments'), ...criticalPositions.map((p) => p.department)])
-      )
-        .filter(Boolean)
-        .sort(),
+      mergeUniqueDropdownOptions(
+        getDropdownOptions('departments'),
+        criticalPositions.map((p) => p.department),
+        STANDARD_MASTER_DATA_CATALOG.departments
+      ),
     [criticalPositions, getDropdownOptions]
   );
 
   const projects = useMemo(
     () =>
-      Array.from(
-        new Set([...getDropdownOptions('projects'), ...criticalPositions.map((p) => p.project)])
-      )
-        .filter(Boolean)
-        .sort(),
+      mergeUniqueDropdownOptions(
+        getDropdownOptions('projects'),
+        criticalPositions.map((p) => p.project),
+        STANDARD_MASTER_DATA_CATALOG.projects
+      ),
+    [criticalPositions, getDropdownOptions]
+  );
+
+  const requiredProcesses = useMemo(
+    () =>
+      mergeUniqueDropdownOptions(
+        getDropdownOptions('process_methods'),
+        criticalPositions.map((p) => p.requiredProcess),
+        STANDARD_MASTER_DATA_CATALOG.process_methods,
+        ['Local Transfer / Any']
+      ),
     [criticalPositions, getDropdownOptions]
   );
 
   const statuses = useMemo(
     () =>
-      Array.from(
-        new Set([
-          ...getDropdownOptions('critical_position_status'),
-          ...criticalPositions.map((p) => p.status),
-        ])
-      )
-        .filter(Boolean)
-        .sort(),
+      mergeUniqueDropdownOptions(
+        getDropdownOptions('critical_position_status'),
+        ['Open', 'In Progress', 'On Hold', 'Filled', 'Closed'],
+        criticalPositions.map((p) => p.status)
+      ),
     [criticalPositions, getDropdownOptions]
   );
 
@@ -1178,14 +1211,17 @@ export function CriticalPositionModule({
 
       {/* Full 22-Column Critical Position Table */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={filtered.length}
+          ariaLabel="Critical Positions table horizontal scrollbar"
+        >
           <table className="w-full text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="bg-[#1E1E22] text-white border-b border-[#323233]">
-                <th className="sticky left-0 z-20 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap border-r border-[#323233]">
+                <th className="sticky left-0 z-30 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap border-r border-[#323233] w-[52px] min-w-[52px] max-w-[52px]">
                   Sr. No
                 </th>
-                <th className="sticky left-[52px] z-20 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap min-w-[210px] border-r border-[#3E3E42]">
+                <th className="sticky left-[52px] z-30 bg-[#1E1E22] text-left font-semibold px-3 py-2.5 whitespace-nowrap min-w-[210px] border-r border-[#3E3E42] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.35)]">
                   Position
                 </th>
                 <th className="text-left font-semibold px-2.5 py-2.5 whitespace-nowrap">Department</th>
@@ -1232,7 +1268,7 @@ export function CriticalPositionModule({
                   Dropped/Backout
                 </th>
                 <th className="text-left font-semibold px-2.5 py-2.5 whitespace-nowrap">Status</th>
-                <th className="text-right font-semibold px-3 py-2.5 whitespace-nowrap">Actions</th>
+                <th className="text-right font-semibold px-3 py-2.5 whitespace-nowrap sticky right-0 z-30 bg-[#1E1E22] shadow-[-2px_0_4px_-2px_rgba(0,0,0,0.35)]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E3E3]">
@@ -1339,7 +1375,7 @@ export function CriticalPositionModule({
                       <td className="px-2.5 py-2.5 font-semibold text-[#111111] whitespace-nowrap">
                         {pos.status || '—'}
                       </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap sticky right-0 z-10 bg-white group-hover:bg-[#F6F6F6] border-l border-[#E3E3E3] shadow-[-2px_0_4px_-2px_rgba(15,23,42,0.06)]">
                         {confirmDeleteId === pos.id ? (
                           <div className="inline-flex items-center gap-1.5">
                             <button
@@ -1432,7 +1468,7 @@ export function CriticalPositionModule({
               </tfoot>
             )}
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Add / Edit Critical Position Modal */}
@@ -1489,60 +1525,58 @@ export function CriticalPositionModule({
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                     Position * (matches CV Tracker Position Level & Mobilization Position Disc)
                   </label>
-                  <input
-                    type="text"
-                    required
+                  <SmartDroplistControl
                     value={form.position}
-                    onChange={(e) => setForm((p) => ({ ...p, position: e.target.value }))}
-                    placeholder="e.g. Welding/Piping - Onshore"
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    options={positions}
+                    onChange={(nextVal) => setForm((p) => ({ ...p, position: nextVal }))}
+                    placeholder="Select Position..."
+                    customPlaceholder="e.g. Welding/Piping - Onshore"
+                    required
+                    allowSingleDropdown={false}
+                    inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                     Department *
                   </label>
-                  <input
-                    type="text"
-                    required
-                    list="dept-options-list"
+                  <SmartDroplistControl
                     value={form.department}
-                    onChange={(e) => setForm((p) => ({ ...p, department: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    options={departments}
+                    onChange={(nextVal) => setForm((p) => ({ ...p, department: nextVal }))}
+                    placeholder="Select Department..."
+                    customPlaceholder="Enter new department..."
+                    required
+                    allowSingleDropdown={false}
+                    inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
-                  <datalist id="dept-options-list">
-                    {departments.map((d) => (
-                      <option key={d} value={d} />
-                    ))}
-                  </datalist>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                     Project
                   </label>
-                  <input
-                    type="text"
-                    list="proj-options-list"
+                  <SmartDroplistControl
                     value={form.project}
-                    onChange={(e) => setForm((p) => ({ ...p, project: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    options={projects}
+                    onChange={(nextVal) => setForm((p) => ({ ...p, project: nextVal }))}
+                    placeholder="Select Project..."
+                    customPlaceholder="Enter new project..."
+                    allowSingleDropdown={false}
+                    inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
-                  <datalist id="proj-options-list">
-                    {projects.map((p) => (
-                      <option key={p} value={p} />
-                    ))}
-                  </datalist>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                     Required Process
                   </label>
-                  <input
-                    type="text"
+                  <SmartDroplistControl
                     value={form.requiredProcess}
-                    onChange={(e) => setForm((p) => ({ ...p, requiredProcess: e.target.value }))}
-                    placeholder="e.g. Local Transfer / Any"
-                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                    options={requiredProcesses}
+                    onChange={(nextVal) => setForm((p) => ({ ...p, requiredProcess: nextVal }))}
+                    placeholder="Select Required Process..."
+                    customPlaceholder="e.g. Local Transfer / Any"
+                    allowSingleDropdown={false}
+                    inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
                 </div>
               </div>
@@ -1614,20 +1648,15 @@ export function CriticalPositionModule({
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                       Position Status
                     </label>
-                    <select
+                    <SmartDroplistControl
                       value={form.status}
-                      onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                      className="w-full px-3 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg"
-                    >
-                      {(statuses.length > 0
-                        ? statuses
-                        : ['Open', 'In Progress', 'On Hold', 'Filled', 'Closed']
-                      ).map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
+                      options={statuses}
+                      onChange={(nextVal) => setForm((p) => ({ ...p, status: nextVal }))}
+                      placeholder="Select Position Status..."
+                      customPlaceholder="Enter new status..."
+                      allowSingleDropdown
+                      inputClassName="px-3 py-1.5 text-xs border-[#CBD5E1]"
+                    />
                   </div>
                 </div>
               </div>
@@ -2288,7 +2317,12 @@ export function CriticalPositionModule({
                     The below positions are urgent; please prioritize sourcing for these positions
                     below.
                   </p>
-                  <div className="overflow-x-auto border border-[#E3E3E3] rounded">
+                  <div className="border border-[#E3E3E3] rounded overflow-hidden">
+                    <ScrollableTableWrapper
+                      scrollClassName="overflow-auto max-h-[45vh]"
+                      watchKey={emailRows.length}
+                      ariaLabel="Email preview table horizontal scrollbar"
+                    >
                     <table ref={emailTableRef} className="w-full text-[11px] border-collapse">
                       <thead>
                         <tr className="bg-[#1E1E22] text-white">
@@ -2367,6 +2401,7 @@ export function CriticalPositionModule({
                         </tr>
                       </tbody>
                     </table>
+                    </ScrollableTableWrapper>
                   </div>
                   <p className="font-bold pt-1">
                     This is an automatically generated email. If you have any urgent positions that

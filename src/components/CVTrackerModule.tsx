@@ -76,6 +76,11 @@ import {
   type CVTrackerEditSection,
   type CVTrackerRecord,
 } from '../types/mobilization';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
+import {
+  capitalizeUserTextOnCommit,
+  mergeUniqueDropdownOptions,
+} from '../utils/textFormat';
 
 interface CVTrackerModuleProps {
   initialSelectedId?: string | null;
@@ -85,24 +90,20 @@ interface CVTrackerModuleProps {
 
 const CUSTOM_OPTION_SENTINEL = '__custom_entry__';
 
+const NON_CAPITALIZED_CV_FIELDS = new Set<keyof CVTrackerBaseFields>([
+  'srNo',
+  'saltNumber',
+  'email',
+  'contactNumber',
+  'age',
+  'timeStart',
+  'timeEnd',
+]);
+
 function mergeUniqueOptions(
   ...sources: Array<ReadonlyArray<string | undefined | null> | undefined>
 ): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const list of sources) {
-    if (!list) continue;
-    for (const raw of list) {
-      const cleaned = (raw ?? '').trim();
-      if (!cleaned) continue;
-      const key = cleaned.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        result.push(cleaned);
-      }
-    }
-  }
-  return result;
+  return mergeUniqueDropdownOptions(...sources);
 }
 
 const DATE_FIELDS = new Set<keyof CVTrackerBaseFields>([
@@ -974,49 +975,55 @@ export function CVTrackerModule({
 
     setSavingLineup(true);
     try {
+      const normalizedDepartment = capitalizeUserTextOnCommit(lineupDepartment);
+      const normalizedClientName = capitalizeUserTextOnCommit(lineupClientName);
+      const normalizedPosition = capitalizeUserTextOnCommit(lineupPosition);
+      const normalizedRejectionReason = capitalizeUserTextOnCommit(lineupRejectionReason);
+      const normalizedRemarks = capitalizeUserTextOnCommit(lineupRemarks);
+
       if (editingLineupId) {
         const target = activeCandidateLineups.find((e) => e.id === editingLineupId);
         if (!target) {
           throw new Error('Lineup entry not found.');
         }
         await updateCVLineupHistoryEntry(profile, target, {
-          department: lineupDepartment,
-          clientName: lineupClientName,
-          positionApplied: lineupPosition,
+          department: normalizedDepartment,
+          clientName: normalizedClientName,
+          positionApplied: normalizedPosition,
           lineupDate,
           outcome: lineupOutcome,
-          rejectionReason: lineupRejectionReason,
-          remarks: lineupRemarks,
+          rejectionReason: normalizedRejectionReason,
+          remarks: normalizedRemarks,
         });
-        notify('success', `Updated lineup entry for ${lineupDepartment}.`);
+        notify('success', `Updated lineup entry for ${normalizedDepartment}.`);
       } else {
         await createCVLineupHistoryEntry(profile, editingRecord, {
-          department: lineupDepartment,
-          clientName: lineupClientName,
-          positionApplied: lineupPosition,
+          department: normalizedDepartment,
+          clientName: normalizedClientName,
+          positionApplied: normalizedPosition,
           lineupDate,
           outcome: lineupOutcome,
-          rejectionReason: lineupRejectionReason,
-          remarks: lineupRemarks,
+          rejectionReason: normalizedRejectionReason,
+          remarks: normalizedRemarks,
           updateActiveTracker: lineupUpdateActiveDept,
         });
         if (lineupUpdateActiveDept) {
           setFormState((prev) => ({
             ...prev,
-            departments: lineupDepartment.trim(),
-            positionApplied: lineupPosition.trim() || prev.positionApplied,
+            departments: normalizedDepartment,
+            positionApplied: normalizedPosition || prev.positionApplied,
           }));
           setEditingRecord((prev) =>
             prev
               ? {
                   ...prev,
-                  departments: lineupDepartment.trim(),
-                  positionApplied: lineupPosition.trim() || prev.positionApplied,
+                  departments: normalizedDepartment,
+                  positionApplied: normalizedPosition || prev.positionApplied,
                 }
               : prev
           );
         }
-        notify('success', `Logged ${lineupDepartment} lineup history for ${editingRecord.candidateName}.`);
+        notify('success', `Logged ${normalizedDepartment} lineup history for ${editingRecord.candidateName}.`);
       }
       resetLineupFormState();
     } catch (err) {
@@ -1546,22 +1553,40 @@ export function CVTrackerModule({
     }
     setSaving(true);
     try {
+      const normalizedForm: CVTrackerBaseFields = { ...formState };
+      for (const col of CV_TRACKER_COLUMNS) {
+        const k = col.key;
+        if (
+          k === 'srNo' ||
+          DATE_FIELDS.has(k) ||
+          SALARY_FIELDS.includes(k) ||
+          NON_CAPITALIZED_CV_FIELDS.has(k)
+        ) {
+          continue;
+        }
+        const raw = normalizedForm[k];
+        if (typeof raw === 'string' && raw.trim()) {
+          (normalizedForm as unknown as Record<string, unknown>)[k] =
+            capitalizeUserTextOnCommit(raw);
+        }
+      }
+
       let targetRecordId = editingRecord?.id ?? '';
       if (editingRecord) {
         await updateCVTrackerRecord(
           profile,
           editingRecord,
-          { ...formState, srNo: editingRecord.srNo },
+          { ...normalizedForm, srNo: editingRecord.srNo },
           showAllSections ? 'All Sections' : activeSection
         );
-        notify('success', `Updated CV Tracker record for ${formState.candidateName}.`);
+        notify('success', `Updated CV Tracker record for ${normalizedForm.candidateName}.`);
       } else {
         const nextSrNo =
           cvTracker.reduce((max, r) => (r.srNo > max ? r.srNo : max), 0) + 1;
-        targetRecordId = await createCVTrackerRecord(profile, { ...formState, srNo: nextSrNo });
+        targetRecordId = await createCVTrackerRecord(profile, { ...normalizedForm, srNo: nextSrNo });
         notify(
           'success',
-          `Added ${formState.candidateName} to CV Tracker (SR #${nextSrNo}).`
+          `Added ${normalizedForm.candidateName} to CV Tracker (SR #${nextSrNo}).`
         );
       }
 
@@ -1678,8 +1703,7 @@ export function CVTrackerModule({
       departments: deptList,
       positionApplied: positionList,
       positionLevel: mergeUniqueOptions(
-        criticalPositions.map((p) => p.position),
-        cvTracker.map((r) => r.positionLevel)
+        criticalPositions.map((p) => p.position)
       ),
       priority: mergeUniqueOptions(
         ['Top', 'Urgent', 'High', 'Medium', 'Low'],
@@ -1818,6 +1842,12 @@ export function CVTrackerModule({
         cvTracker.map((r) => r.candidateFinalStatus),
         STANDARD_MASTER_DATA_CATALOG.final_status
       ),
+      ...(mergeUniqueOptions(cvTracker.map((r) => r.education)).length >= 2
+        ? { education: mergeUniqueOptions(cvTracker.map((r) => r.education)) }
+        : {}),
+      ...(mergeUniqueOptions(cvTracker.map((r) => r.eta)).length >= 2
+        ? { eta: mergeUniqueOptions(cvTracker.map((r) => r.eta)) }
+        : {}),
     } as Partial<Record<keyof CVTrackerBaseFields, string[]>>;
   }, [criticalPositions, cvLineupHistory, cvTracker, getDropdownOptions, profile?.displayName]);
 
@@ -1829,6 +1859,7 @@ export function CVTrackerModule({
     placeholder: string;
     customPlaceholder?: string;
     disabled?: boolean;
+    allowCustom?: boolean;
     onChange: (nextVal: string) => void;
   }) {
     const {
@@ -1839,10 +1870,11 @@ export function CVTrackerModule({
       placeholder,
       customPlaceholder,
       disabled = false,
+      allowCustom = true,
       onChange,
     } = params;
 
-    const isCustomMode = customInputFields.has(fieldKey);
+    const isCustomMode = allowCustom && customInputFields.has(fieldKey);
     const trimmedVal = value.trim();
     const hasExactOption = trimmedVal !== '' && options.includes(value);
 
@@ -1854,10 +1886,14 @@ export function CVTrackerModule({
             type="text"
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onBlur={(e) => {
+              const formatted = capitalizeUserTextOnCommit(e.target.value);
+              if (formatted !== e.target.value) onChange(formatted);
+            }}
             disabled={disabled}
             placeholder={customPlaceholder || placeholder}
             autoFocus
-            className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-[#FF6900] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+            className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-[#FF6900] rounded-lg capitalize focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
           />
           <button
             type="button"
@@ -1877,7 +1913,7 @@ export function CVTrackerModule({
         id={id}
         value={value}
         onChange={(e) => {
-          if (e.target.value === CUSTOM_OPTION_SENTINEL) {
+          if (allowCustom && e.target.value === CUSTOM_OPTION_SENTINEL) {
             enableCustomInput(fieldKey);
           } else {
             onChange(e.target.value);
@@ -1893,7 +1929,7 @@ export function CVTrackerModule({
             {opt}
           </option>
         ))}
-        <option value={CUSTOM_OPTION_SENTINEL}>+ Type custom value...</option>
+        {allowCustom && <option value={CUSTOM_OPTION_SENTINEL}>+ Enter new option...</option>}
       </select>
     );
   }
@@ -1918,8 +1954,12 @@ export function CVTrackerModule({
             rows={3}
             value={String(val ?? '')}
             onChange={(e) => handleFieldChange(col.key, e.target.value)}
+            onBlur={(e) => {
+              const formatted = capitalizeUserTextOnCommit(e.target.value);
+              if (formatted !== e.target.value) handleFieldChange(col.key, formatted);
+            }}
             disabled={isDisabled}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+            className="w-full px-3 py-2 text-xs bg-white border border-[#D4D4D8] rounded-lg capitalize focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
           />
         </div>
       );
@@ -1927,7 +1967,8 @@ export function CVTrackerModule({
 
     const strVal = String(val ?? '');
 
-    if (dropdownOptions && dropdownOptions.length > 0) {
+    if (col.key === 'positionLevel' || (dropdownOptions && dropdownOptions.length > 0)) {
+      const isPositionLevel = col.key === 'positionLevel';
       return (
         <div key={col.key}>
           <label
@@ -1941,10 +1982,13 @@ export function CVTrackerModule({
             id: `cvt-field-${col.key}`,
             fieldKey: col.key,
             value: strVal,
-            options: dropdownOptions,
-            placeholder: `Select ${col.header}...`,
-            customPlaceholder: `Enter custom ${col.header}...`,
+            options: dropdownOptions ?? [],
+            placeholder: isPositionLevel
+              ? 'Select from Critical Positions...'
+              : `Select ${col.header}...`,
+            customPlaceholder: `Enter new ${col.header}...`,
             disabled: isDisabled,
+            allowCustom: !isPositionLevel,
             onChange: (nextVal) => handleFieldChange(col.key, nextVal),
           })}
         </div>
@@ -1985,6 +2029,11 @@ export function CVTrackerModule({
         : col.key === 'email'
           ? 'email'
           : 'text';
+    const shouldCapitalize =
+      inputType === 'text' &&
+      !DATE_FIELDS.has(col.key) &&
+      !SALARY_FIELDS.includes(col.key) &&
+      !NON_CAPITALIZED_CV_FIELDS.has(col.key);
 
     return (
       <div key={col.key}>
@@ -2000,6 +2049,11 @@ export function CVTrackerModule({
           type={inputType}
           value={strVal}
           onChange={(e) => handleFieldChange(col.key, e.target.value)}
+          onBlur={(e) => {
+            if (!shouldCapitalize) return;
+            const formatted = capitalizeUserTextOnCommit(e.target.value);
+            if (formatted !== e.target.value) handleFieldChange(col.key, formatted);
+          }}
           disabled={isDisabled}
           placeholder={
             col.key === 'timeStart'
@@ -2018,7 +2072,7 @@ export function CVTrackerModule({
           }
           className={`w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6] ${
             SALARY_FIELDS.includes(col.key) ? 'font-mono tabular-nums' : ''
-          }`}
+          } ${shouldCapitalize ? 'capitalize' : ''}`}
         />
       </div>
     );
@@ -2424,18 +2478,33 @@ export function CVTrackerModule({
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ScrollableTableWrapper
+              watchKey={`${visibleColumns.length}-${safePage}-${paginatedRows.length}`}
+              ariaLabel="CV Tracker horizontal scrollbar"
+            >
+              {(() => {
+                const hasSrNoCol = visibleColumns.some((c) => c.key === 'srNo');
+                const nameLeftClass = hasSrNoCol ? 'left-[58px]' : 'left-0';
+                return (
               <table className="w-full text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-20">
                   <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#475569]">
-                    {visibleColumns.map((col) => (
+                    {visibleColumns.map((col) => {
+                      const stickyLeftHeaderClass =
+                        col.key === 'srNo'
+                          ? 'sticky left-0 z-30 bg-[#F8FAFC] w-[58px] min-w-[58px] max-w-[58px]'
+                          : col.key === 'candidateName'
+                            ? `sticky ${nameLeftClass} z-30 bg-[#F8FAFC] min-w-[185px] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)]`
+                            : '';
+                      return (
                       <th
                         key={col.key}
-                        className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7] last:border-r-0"
+                        className={`text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7] last:border-r-0 ${stickyLeftHeaderClass}`}
                       >
                         {col.header}
                       </th>
-                    ))}
+                      );
+                    })}
                     <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
                       Line
                     </th>
@@ -2448,7 +2517,7 @@ export function CVTrackerModule({
                     <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
                       Candidate Folder
                     </th>
-                    <th className="sticky right-0 bg-[#F8FAFC] text-right font-semibold px-3.5 py-2.5 whitespace-nowrap border-l border-[#DCE2EC] shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
+                    <th className="sticky right-0 z-30 bg-[#F8FAFC] text-right font-semibold px-3.5 py-2.5 whitespace-nowrap border-l border-[#DCE2EC] shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                       Actions
                     </th>
                   </tr>
@@ -2464,7 +2533,7 @@ export function CVTrackerModule({
                     <tr
                       key={row.id}
                       onClick={() => openEditModal(row)}
-                      className="hover:bg-[#F8FAFC] cursor-pointer transition-colors"
+                      className="hover:bg-[#F8FAFC] cursor-pointer transition-colors group"
                     >
                       {visibleColumns.map((col) => {
                         const raw = row[col.key];
@@ -2480,6 +2549,12 @@ export function CVTrackerModule({
                           col.key === 'saltNumber' ||
                           DATE_FIELDS.has(col.key) ||
                           SALARY_FIELDS.includes(col.key);
+                        const stickyLeftCellClass =
+                          col.key === 'srNo'
+                            ? 'sticky left-0 z-10 bg-white group-hover:bg-[#F8FAFC] w-[58px] min-w-[58px] max-w-[58px]'
+                            : col.key === 'candidateName'
+                              ? `sticky ${nameLeftClass} z-10 bg-white group-hover:bg-[#F8FAFC] min-w-[185px] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]`
+                              : '';
 
                         return (
                           <td
@@ -2490,7 +2565,7 @@ export function CVTrackerModule({
                                 : isMonoCol
                                   ? 'font-mono tabular-nums text-[#334155]'
                                   : 'text-[#334155]'
-                            }`}
+                            } ${stickyLeftCellClass}`}
                             title={str}
                           >
                             {isBadgeCol && str ? (
@@ -2636,7 +2711,7 @@ export function CVTrackerModule({
                       </td>
 
                       <td
-                        className="sticky right-0 bg-white px-3.5 py-2 whitespace-nowrap text-right border-l border-[#E3E3E3] shadow-[-4px_0_8px_-4px_rgba(17,17,17,0.06)]"
+                        className="sticky right-0 z-10 bg-white group-hover:bg-[#F8FAFC] px-3.5 py-2 whitespace-nowrap text-right border-l border-[#E3E3E3] shadow-[-4px_0_8px_-4px_rgba(17,17,17,0.06)]"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
@@ -2679,7 +2754,9 @@ export function CVTrackerModule({
                   })}
                 </tbody>
               </table>
-            </div>
+                );
+              })()}
+            </ScrollableTableWrapper>
 
             {/* Pagination Footer */}
             {totalPages > 1 && (
@@ -3595,8 +3672,12 @@ export function CVTrackerModule({
                               rows={2}
                               value={lineupRejectionReason}
                               onChange={(e) => setLineupRejectionReason(e.target.value)}
+                              onBlur={(e) => {
+                                const formatted = capitalizeUserTextOnCommit(e.target.value);
+                                if (formatted !== e.target.value) setLineupRejectionReason(formatted);
+                              }}
                               placeholder="e.g. Rejected by TSS client due to rate expectation or missing CBT/offshore experience..."
-                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg capitalize focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
                             />
                           </div>
 
@@ -3612,8 +3693,12 @@ export function CVTrackerModule({
                               rows={2}
                               value={lineupRemarks}
                               onChange={(e) => setLineupRemarks(e.target.value)}
+                              onBlur={(e) => {
+                                const formatted = capitalizeUserTextOnCommit(e.target.value);
+                                if (formatted !== e.target.value) setLineupRemarks(formatted);
+                              }}
                               placeholder="Optional feedback on candidate availability, salary expectation, or suitability for another client..."
-                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg capitalize focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900]"
                             />
                           </div>
 

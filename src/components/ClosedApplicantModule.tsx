@@ -9,6 +9,8 @@ import {
   reopenClosedApplicant,
 } from '../services/firestoreService';
 import type { CandidateHistoryEntry, ClosedApplicantRecord } from '../types/mobilization';
+import { capitalizeUserTextOnCommit } from '../utils/textFormat';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 interface ClosedApplicantModuleProps {
   initialSelectedId?: string | null;
@@ -81,7 +83,7 @@ export function ClosedApplicantModule({
     if (!selected || !profile || !permissions.canReopenCandidate) return;
     setReopening(true);
     try {
-      await reopenClosedApplicant(profile, selected, reopenNote.trim());
+      await reopenClosedApplicant(profile, selected, capitalizeUserTextOnCommit(reopenNote));
       notify('success', `${selected.name} has been reopened and restored to Underprocess.`);
       setSelected(null);
     } catch (err) {
@@ -172,17 +174,20 @@ export function ClosedApplicantModule({
       </div>
 
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={filtered.length}
+          ariaLabel="Closed Applicants table horizontal scrollbar"
+        >
           <table className="w-full text-xs">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
-                <th className="text-left font-semibold px-4 py-3">Sr.</th>
-                <th className="text-left font-semibold px-4 py-3">Applicant Name</th>
-                <th className="text-left font-semibold px-4 py-3">Department & Position</th>
-                <th className="text-left font-semibold px-4 py-3">Current Location</th>
-                <th className="text-left font-semibold px-4 py-3">Project Proposed</th>
-                <th className="text-left font-semibold px-4 py-3">Closure Reason</th>
-                <th className="text-left font-semibold px-4 py-3">Final Status</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-0 z-30 bg-[#F6F6F6] w-[58px] min-w-[58px] max-w-[58px] border-r border-[#E3E3E3]">Sr.</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-[58px] z-30 bg-[#F6F6F6] min-w-[180px] border-r border-[#E3E3E3] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)]">Applicant Name</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Department & Position</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Current Location</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Project Proposed</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Closure Reason</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Final Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E3E3]">
@@ -197,24 +202,24 @@ export function ClosedApplicantModule({
                   <tr
                     key={c.id}
                     onClick={() => openClosedProfile(c)}
-                    className="hover:bg-[#F8FAFC] cursor-pointer"
+                    className="hover:bg-[#F8FAFC] cursor-pointer group"
                   >
-                    <td className="px-4 py-3 font-mono text-[#64748B] tabular-nums">
+                    <td className="px-4 py-3 font-mono text-[#64748B] tabular-nums whitespace-nowrap sticky left-0 z-10 bg-white group-hover:bg-[#F8FAFC] w-[58px] min-w-[58px] max-w-[58px] border-r border-[#F1F5F9]">
                       {c.srNo || idx + 1}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap">
+                    <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap sticky left-[58px] z-10 bg-white group-hover:bg-[#F8FAFC] min-w-[180px] border-r border-[#E2E8F0] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
                       {c.name}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <p className="font-medium text-[#0F172A]">{c.positionDisc || '—'}</p>
                       <p className="text-[11px] text-[#64748B]">{c.department}</p>
                     </td>
-                    <td className="px-4 py-3 text-[#334155]">{c.currentLocation || '—'}</td>
-                    <td className="px-4 py-3 text-[#334155]">{c.projectProposed || '—'}</td>
+                    <td className="px-4 py-3 text-[#334155] whitespace-nowrap">{c.currentLocation || '—'}</td>
+                    <td className="px-4 py-3 text-[#334155] whitespace-nowrap">{c.projectProposed || '—'}</td>
                     <td className="px-4 py-3 text-[#991B1B] max-w-xs truncate">
                       {c.closureReason}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-[#475569]">
+                    <td className="px-4 py-3 font-semibold text-[#475569] whitespace-nowrap">
                       {c.isReopened ? 'Reopened' : c.finalStatus || 'Closed'}
                     </td>
                   </tr>
@@ -222,7 +227,7 @@ export function ClosedApplicantModule({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Closed Applicant Detail & Reopen Modal */}
@@ -304,8 +309,12 @@ export function ClosedApplicantModule({
                     type="text"
                     value={reopenNote}
                     onChange={(e) => setReopenNote(e.target.value)}
+                    onBlur={(e) => {
+                      const formatted = capitalizeUserTextOnCommit(e.target.value);
+                      if (formatted !== e.target.value) setReopenNote(formatted);
+                    }}
                     placeholder="Reason for reopening (e.g. Candidate re-confirmed availability)..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-[#FFD2B3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#FFD2B3] rounded-lg capitalize focus:outline-none focus:border-[#FF6900]"
                   />
                   <div className="flex items-center justify-end gap-2">
                     <button

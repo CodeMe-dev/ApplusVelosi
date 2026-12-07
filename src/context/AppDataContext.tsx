@@ -34,9 +34,13 @@ import {
   mapCriticalPositionDoc,
   mapCVLineupHistoryDoc,
   mapCVTrackerDoc,
+  mapDepartmentDirectoryDoc,
   mapImportJobDoc,
   mapMasterDataDoc,
+  mapMasterHREmployeeDoc,
+  mapMasterHRTempIdDoc,
   mapNewlyJoinedDoc,
+  mapRecruitmentPlanDoc,
   mapUserDoc,
 } from '../services/firestoreService';
 import {
@@ -52,10 +56,14 @@ import {
   type CriticalPositionRecord,
   type CVLineupHistoryEntry,
   type CVTrackerRecord,
+  type DepartmentDirectoryRecord,
   type ImportJobRecord,
   type MasterDataCategory,
   type MasterDataItem,
+  type MasterHREmployeeRecord,
+  type MasterHRTempIdRecord,
   type NewlyJoinedRecord,
+  type RecruitmentPlanRecord,
   type RolePermissions,
   type SystemSettings,
   type UserProfile,
@@ -89,6 +97,7 @@ interface AppDataContextValue {
   connectionError: string | null;
   cvTracker: CVTrackerRecord[];
   cvLineupHistory: CVLineupHistoryEntry[];
+  recruitmentPlan: RecruitmentPlanRecord[];
   candidates: CandidateRecord[];
   activeUnderprocess: CandidateRecord[];
   newlyJoined: NewlyJoinedRecord[];
@@ -98,6 +107,9 @@ interface AppDataContextValue {
   criticalStartDate: string;
   setCriticalStartDate: (dateStr: string) => void;
   masterData: MasterDataItem[];
+  masterHrEmployees: MasterHREmployeeRecord[];
+  masterHrTempIds: MasterHRTempIdRecord[];
+  departmentDirectory: DepartmentDirectoryRecord[];
   activityLogs: ActivityLogEntry[];
   importJobs: ImportJobRecord[];
   usersList: UserProfile[];
@@ -123,12 +135,16 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const [cvTracker, setCvTracker] = useState<CVTrackerRecord[]>([]);
   const [cvLineupHistory, setCvLineupHistory] = useState<CVLineupHistoryEntry[]>([]);
+  const [recruitmentPlan, setRecruitmentPlan] = useState<RecruitmentPlanRecord[]>([]);
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [newlyJoined, setNewlyJoined] = useState<NewlyJoinedRecord[]>([]);
   const [closedApplicants, setClosedApplicants] = useState<ClosedApplicantRecord[]>([]);
   const [rawCriticalPositions, setRawCriticalPositions] = useState<CriticalPositionRecord[]>([]);
   const [criticalStartDate, setCriticalStartDate] = useState<string>(DEFAULT_CRITICAL_START_DATE);
   const [masterData, setMasterData] = useState<MasterDataItem[]>([]);
+  const [masterHrEmployees, setMasterHrEmployees] = useState<MasterHREmployeeRecord[]>([]);
+  const [masterHrTempIds, setMasterHrTempIds] = useState<MasterHRTempIdRecord[]>([]);
+  const [departmentDirectory, setDepartmentDirectory] = useState<DepartmentDirectoryRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -165,11 +181,15 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setProfile(null);
           setCvTracker([]);
           setCvLineupHistory([]);
+          setRecruitmentPlan([]);
           setCandidates([]);
           setNewlyJoined([]);
           setClosedApplicants([]);
           setRawCriticalPositions([]);
           setMasterData([]);
+          setMasterHrEmployees([]);
+          setMasterHrTempIds([]);
+          setDepartmentDirectory([]);
           setActivityLogs([]);
           setImportJobs([]);
           setUsersList([]);
@@ -271,6 +291,18 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'recruitment_plan'), orderBy('rowOrder', 'asc'), limit(1000)),
+        (snap) => {
+          setRecruitmentPlan(
+            snap.docs.map((d) => mapRecruitmentPlanDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('recruitment_plan')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'candidates'), orderBy('srNo', 'asc'), limit(1500)),
         (snap) => {
           setCandidates(snap.docs.map((d) => mapCandidateDoc(d.id, d.data() as Record<string, unknown>)));
@@ -322,6 +354,44 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setMasterData(items);
         },
         onErr('master_data')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'master_hr_employees'), orderBy('rowOrder', 'desc'), limit(3500)),
+        (snap) => {
+          setMasterHrEmployees(
+            snap.docs.map((d) => mapMasterHREmployeeDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('master_hr_employees')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'master_hr_temp_ids'), orderBy('rowOrder', 'desc'), limit(1500)),
+        (snap) => {
+          setMasterHrTempIds(
+            snap.docs.map((d) => mapMasterHRTempIdDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('master_hr_temp_ids')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'department_directory'), orderBy('rowOrder', 'asc'), limit(1000)),
+        (snap) => {
+          setDepartmentDirectory(
+            snap.docs.map((d) =>
+              mapDepartmentDirectoryDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          );
+        },
+        onErr('department_directory')
       )
     );
 
@@ -459,6 +529,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     connectionError,
     cvTracker,
     cvLineupHistory,
+    recruitmentPlan,
     candidates,
     activeUnderprocess,
     newlyJoined,
@@ -468,6 +539,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     criticalStartDate,
     setCriticalStartDate,
     masterData,
+    masterHrEmployees,
+    masterHrTempIds,
+    departmentDirectory,
     activityLogs,
     importJobs,
     usersList,

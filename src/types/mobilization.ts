@@ -20,10 +20,13 @@ export const USER_ROLES: UserRole[] = [
 export type ModuleKey =
   | 'dashboard'
   | 'cv_tracker'
+  | 'recruitment_plan'
   | 'underprocess'
   | 'newly_joined'
   | 'closed_applicant'
   | 'critical_position'
+  | 'master_hr_record'
+  | 'department_directory'
   | 'reports'
   | 'users'
   | 'master_data'
@@ -59,6 +62,7 @@ export interface RolePermissions {
   canViewActivityLogs: boolean;
   canEditSettings: boolean;
   canDeleteRecords: boolean;
+  canManageDepartmentDirectory: boolean;
 }
 
 export function getRolePermissions(role: UserRole | undefined): RolePermissions {
@@ -81,6 +85,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: true,
         canEditSettings: true,
         canDeleteRecords: true,
+        canManageDepartmentDirectory: true,
       };
     case 'Administrator':
       return {
@@ -100,6 +105,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: true,
         canEditSettings: true,
         canDeleteRecords: true,
+        canManageDepartmentDirectory: true,
       };
     case 'Recruitment Manager':
       return {
@@ -119,6 +125,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: true,
         canEditSettings: false,
         canDeleteRecords: false,
+        canManageDepartmentDirectory: true,
       };
     case 'Recruitment Coordinator':
       return {
@@ -138,6 +145,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: false,
         canEditSettings: false,
         canDeleteRecords: false,
+        canManageDepartmentDirectory: true,
       };
     case 'Mobilization Officer':
       return {
@@ -157,6 +165,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: false,
         canEditSettings: false,
         canDeleteRecords: false,
+        canManageDepartmentDirectory: true,
       };
     default:
       return {
@@ -176,6 +185,7 @@ export function getRolePermissions(role: UserRole | undefined): RolePermissions 
         canViewActivityLogs: false,
         canEditSettings: false,
         canDeleteRecords: false,
+        canManageDepartmentDirectory: false,
       };
   }
 }
@@ -534,22 +544,236 @@ export function getCandidateOverdueAlerts(
   c: CandidateBaseFields,
   thresholdDays: number
 ): string[] {
-  const alerts: string[] = [];
-  const days = computeDaysPassed(c.interviewResultSentDate, c.daysPassed);
-  if (days >= thresholdDays) {
-    alerts.push(`${days} days elapsed (threshold ${thresholdDays}d)`);
+  return getCandidateOverdueActionItems(c, thresholdDays).map((item) => item.label);
+}
+
+export type CandidateModalTabKey =
+  | 'basic'
+  | 'bi_medical'
+  | 'biometric_other'
+  | 'visa_passport'
+  | 'elearning_tentative'
+  | 'final_status'
+  | 'history';
+
+export interface CandidateOverdueAction {
+  label: string;
+  tab: CandidateModalTabKey;
+  highlightFields: Array<keyof CandidateBaseFields>;
+  priority: number;
+}
+
+export type TransferMandatoryFieldKey =
+  | 'salt'
+  | 'biStatus'
+  | 'medicalStatus'
+  | 'biometric'
+  | 'visaStatus'
+  | 'eLearningDone';
+
+export interface TransferMandatoryField {
+  field: TransferMandatoryFieldKey;
+  label: string;
+  tab: CandidateModalTabKey;
+  requirementText?: string;
+}
+
+export interface TransferChecklistItem extends TransferMandatoryField {
+  satisfied: boolean;
+}
+
+export const TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
+  { field: 'salt', label: 'SALT', tab: 'basic' },
+  { field: 'biStatus', label: 'BI Status', tab: 'bi_medical' },
+  { field: 'medicalStatus', label: 'Medical Status', tab: 'bi_medical' },
+  { field: 'biometric', label: 'Biometric', tab: 'biometric_other' },
+  { field: 'visaStatus', label: 'Visa Status', tab: 'visa_passport' },
+  { field: 'eLearningDone', label: 'E-Learning Done', tab: 'elearning_tentative' },
+];
+
+export const LOCAL_TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
+  {
+    field: 'biStatus',
+    label: 'BI Status',
+    tab: 'bi_medical',
+    requirementText: 'Finished (Cleared / Completed)',
+  },
+  {
+    field: 'medicalStatus',
+    label: 'Medical Status',
+    tab: 'bi_medical',
+    requirementText: 'Medically Fit',
+  },
+  {
+    field: 'eLearningDone',
+    label: 'E-Learning Done',
+    tab: 'elearning_tentative',
+    requirementText: 'Completed',
+  },
+];
+
+export function isLocalTransferCandidate(
+  c: Pick<CandidateBaseFields, 'processMethod'>
+): boolean {
+  return (c.processMethod || '').trim().toLowerCase().includes('local transfer');
+}
+
+export function isBiStatusFinished(biStatus: string): boolean {
+  const v = (biStatus || '').trim().toLowerCase();
+  if (!v) return false;
+  const unfinished = new Set([
+    'not started',
+    'pending',
+    'submitted',
+    'in progress',
+    'hold',
+    'on hold',
+    'waiting',
+    'incomplete',
+    'no',
+    'failed',
+    'rejected',
+    'cancelled',
+    'canceled',
+  ]);
+  return !unfinished.has(v);
+}
+
+export function getTransferMandatoryChecklist(
+  c: Pick<CandidateBaseFields, TransferMandatoryFieldKey | 'processMethod'>
+): TransferChecklistItem[] {
+  if (isLocalTransferCandidate(c)) {
+    return LOCAL_TRANSFER_MANDATORY_FIELDS.map((item) => {
+      let satisfied = false;
+      if (item.field === 'biStatus') {
+        satisfied = isBiStatusFinished(c.biStatus);
+      } else if (item.field === 'medicalStatus') {
+        satisfied = (c.medicalStatus || '').trim().toLowerCase() === 'medically fit';
+      } else if (item.field === 'eLearningDone') {
+        satisfied = (c.eLearningDone || '').trim().toLowerCase() === 'completed';
+      }
+      return { ...item, satisfied };
+    });
   }
-  if (!c.salt) alerts.push('Missing SALT');
-  if (!c.processingAgent) alerts.push('No Processing Agent');
-  if (days >= 14 && isCandidateAwaitingMedical(c)) alerts.push('Medical Pending');
-  if (days >= 21 && isCandidateAwaitingBiometric(c)) alerts.push('Biometric Pending');
+
+  return TRANSFER_MANDATORY_FIELDS.map((item) => ({
+    ...item,
+    satisfied: Boolean(String(c[item.field] ?? '').trim()),
+  }));
+}
+
+export function getMissingTransferMandatoryFields(
+  c: Pick<CandidateBaseFields, TransferMandatoryFieldKey | 'processMethod'>
+): TransferMandatoryField[] {
+  return getTransferMandatoryChecklist(c).filter((item) => !item.satisfied);
+}
+
+export function getCandidateOverdueActionItems(
+  c: CandidateBaseFields,
+  thresholdDays: number
+): CandidateOverdueAction[] {
+  const actions: CandidateOverdueAction[] = [];
+  const days = computeDaysPassed(c.interviewResultSentDate, c.daysPassed);
+
+  if (days >= thresholdDays) {
+    if (isCandidateAwaitingMedical(c)) {
+      actions.push({
+        label: `${days} days elapsed (threshold ${thresholdDays}d)`,
+        tab: 'bi_medical',
+        highlightFields: ['medicalTestDate', 'medicalStatus', 'medicalResult'],
+        priority: 4,
+      });
+    } else if (isCandidateAwaitingBiometric(c)) {
+      actions.push({
+        label: `${days} days elapsed (threshold ${thresholdDays}d)`,
+        tab: 'biometric_other',
+        highlightFields: ['biometric', 'biometricDate', 'biometricDone'],
+        priority: 4,
+      });
+    } else if (isCandidateUnderVisa(c)) {
+      actions.push({
+        label: `${days} days elapsed (threshold ${thresholdDays}d)`,
+        tab: 'visa_passport',
+        highlightFields: ['visaStatus', 'visaStampedDate', 'passportSubmittedConsulate'],
+        priority: 4,
+      });
+    } else {
+      actions.push({
+        label: `${days} days elapsed (threshold ${thresholdDays}d)`,
+        tab: 'final_status',
+        highlightFields: ['finalStatus', 'joinedDate'],
+        priority: 5,
+      });
+    }
+  }
+
+  if (!c.salt) {
+    actions.push({
+      label: 'Missing SALT',
+      tab: 'basic',
+      highlightFields: ['salt'],
+      priority: 2,
+    });
+  }
+  if (!c.processingAgent) {
+    actions.push({
+      label: 'No Processing Agent',
+      tab: 'basic',
+      highlightFields: ['processingAgent'],
+      priority: 2,
+    });
+  }
+  if (days >= 14 && isCandidateAwaitingMedical(c)) {
+    actions.push({
+      label: 'Medical Pending',
+      tab: 'bi_medical',
+      highlightFields: ['medicalTestDate', 'medicalStatus', 'medicalResult'],
+      priority: 1,
+    });
+  }
+  if (days >= 21 && isCandidateAwaitingBiometric(c)) {
+    actions.push({
+      label: 'Biometric Pending',
+      tab: 'biometric_other',
+      highlightFields: ['biometric', 'biometricDate', 'biometricDone'],
+      priority: 1,
+    });
+  }
   if (c.tentativeTravelDate) {
     const travel = new Date(c.tentativeTravelDate);
     if (!Number.isNaN(travel.getTime()) && travel.getTime() < Date.now() && !c.joinedDate) {
-      alerts.push('Tentative travel date passed');
+      actions.push({
+        label: 'Tentative travel date passed',
+        tab: 'elearning_tentative',
+        highlightFields: ['tentativeTravelDate', 'joinedDate'],
+        priority: 1,
+      });
     }
   }
-  return alerts;
+
+  return actions;
+}
+
+export function getPrimaryOverdueAction(
+  c: CandidateBaseFields,
+  thresholdDays: number
+): {
+  tab: CandidateModalTabKey;
+  highlightFields: Array<keyof CandidateBaseFields>;
+} {
+  const actions = getCandidateOverdueActionItems(c, thresholdDays);
+  if (actions.length === 0) {
+    return { tab: 'basic', highlightFields: [] };
+  }
+  const sorted = [...actions].sort((a, b) => a.priority - b.priority);
+  const primary = sorted[0];
+  const allFields = Array.from(
+    new Set(actions.flatMap((action) => action.highlightFields))
+  );
+  return {
+    tab: primary.tab,
+    highlightFields: allFields,
+  };
 }
 
 // =========================================================================
@@ -790,3 +1014,227 @@ export interface CVLineupHistoryEntry {
   createdAt: string;
   updatedAt: string;
 }
+
+// =========================================================================
+// RECRUITMENT PLAN MODULE TYPES
+// =========================================================================
+
+export const RECRUITMENT_PLAN_STATUS_OPTIONS = [
+  'Joined',
+  'Underprocess',
+  'Removed from mobilization',
+] as const;
+
+export interface RecruitmentPlanBaseFields {
+  rowOrder: number;
+  srNo: string;
+  saltNo: string;
+  dateReqRaised: string;
+  department: string;
+  saltPosition: string;
+  actualPosition: string;
+  contractNo: string;
+  name: string;
+  status: string;
+  joiningDate: string;
+  badgeNo: string;
+  remarks: string;
+}
+
+export interface RecruitmentPlanRecord extends RecruitmentPlanBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const EMPTY_RECRUITMENT_PLAN_FIELDS: RecruitmentPlanBaseFields = {
+  rowOrder: 0,
+  srNo: '',
+  saltNo: '',
+  dateReqRaised: '',
+  department: '',
+  saltPosition: '',
+  actualPosition: '',
+  contractNo: '',
+  name: '',
+  status: '',
+  joiningDate: '',
+  badgeNo: '',
+  remarks: '',
+};
+
+// =========================================================================
+// MASTER HR RECORD MODULE TYPES (ALL EMPLOYEES & TEMPORARY ID)
+// =========================================================================
+
+export interface MasterHREmployeeBaseFields {
+  rowOrder: number;
+  srNo: string;
+  name: string;
+  department: string;
+  position: string;
+  badgeNo: string;
+  location: string;
+  doj: string;
+  nationality: string;
+  saltNumber: string;
+  agent: string;
+  visa: string;
+  visaNumber: string;
+  contractor: string;
+  contractorDesc: string;
+  mobileNumber: string;
+  countryNumber: string;
+  ksaNumber: string;
+  email: string;
+  companyEmail: string;
+  temporaryPassword: string;
+  manager: string;
+  costCenter: string;
+  managerEmail: string;
+  iqamaNumber: string;
+  iqamaProfession: string;
+  iqamaExpiryDate: string;
+  address: string;
+  shortAddress: string;
+  remarks: string;
+}
+
+export interface MasterHREmployeeRecord extends MasterHREmployeeBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const EMPTY_MASTER_HR_EMPLOYEE_FIELDS: MasterHREmployeeBaseFields = {
+  rowOrder: 0,
+  srNo: '',
+  name: '',
+  department: '',
+  position: '',
+  badgeNo: '',
+  location: '',
+  doj: '',
+  nationality: '',
+  saltNumber: '',
+  agent: '',
+  visa: '',
+  visaNumber: '',
+  contractor: '',
+  contractorDesc: '',
+  mobileNumber: '',
+  countryNumber: '',
+  ksaNumber: '',
+  email: '',
+  companyEmail: '',
+  temporaryPassword: '',
+  manager: '',
+  costCenter: '',
+  managerEmail: '',
+  iqamaNumber: '',
+  iqamaProfession: '',
+  iqamaExpiryDate: '',
+  address: '',
+  shortAddress: '',
+  remarks: '',
+};
+
+export interface MasterHRTempIdBaseFields {
+  rowOrder: number;
+  srNo: string;
+  name: string;
+  department: string;
+  position: string;
+  badgeNo: string;
+  project: string;
+  dojArrivalDate: string;
+  nationality: string;
+  contractor: string;
+  contactNumber: string;
+  email: string;
+  companyEmail: string;
+  temporaryPassword: string;
+  manager: string;
+  costCenter: string;
+  managerEmail: string;
+}
+
+export interface MasterHRTempIdRecord extends MasterHRTempIdBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const EMPTY_MASTER_HR_TEMP_ID_FIELDS: MasterHRTempIdBaseFields = {
+  rowOrder: 0,
+  srNo: '',
+  name: '',
+  department: '',
+  position: '',
+  badgeNo: '',
+  project: '',
+  dojArrivalDate: '',
+  nationality: '',
+  contractor: '',
+  contactNumber: '',
+  email: '',
+  companyEmail: '',
+  temporaryPassword: '',
+  manager: '',
+  costCenter: '',
+  managerEmail: '',
+};
+
+export function deriveMasterHRAgentFromVisa(visa: string, currentAgent = ''): string {
+  const v = (visa || '').trim().toLowerCase();
+  if (v.includes('sraco')) return 'SRACO';
+  if (v.includes('mawrd')) return 'MAWRD';
+  if (v.includes('velosi')) return 'Velosi';
+  return (currentAgent || '').trim();
+}
+
+// =========================================================================
+// DEPARTMENT DIRECTORY MODULE TYPES (HOD, MANAGER, MEMBER)
+// =========================================================================
+
+export type DepartmentMemberRole = 'HOD' | 'Manager' | 'Member';
+
+export const DEPARTMENT_MEMBER_ROLES: DepartmentMemberRole[] = [
+  'HOD',
+  'Manager',
+  'Member',
+];
+
+export interface DepartmentDirectoryBaseFields {
+  rowOrder: number;
+  srNo: string;
+  department: string;
+  role: DepartmentMemberRole;
+  name: string;
+  email: string;
+  notes: string;
+}
+
+export interface DepartmentDirectoryRecord extends DepartmentDirectoryBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const EMPTY_DEPARTMENT_DIRECTORY_FIELDS: DepartmentDirectoryBaseFields = {
+  rowOrder: 0,
+  srNo: '',
+  department: '',
+  role: 'Member',
+  name: '',
+  email: '',
+  notes: '',
+};

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRightCircle,
@@ -17,6 +17,7 @@ import {
   closeCandidateApplicant,
   createCandidate,
   fetchCandidateHistory,
+  STANDARD_MASTER_DATA_CATALOG,
   transferCandidateToNewlyJoined,
   updateCandidate,
 } from '../services/firestoreService';
@@ -24,10 +25,14 @@ import {
   computeDaysPassed,
   deriveMobilizationStage,
   EMPTY_CANDIDATE_FIELDS,
-  getCandidateOverdueAlerts,
+  getCandidateOverdueActionItems,
+  getMissingTransferMandatoryFields,
+  getTransferMandatoryChecklist,
+  isLocalTransferCandidate,
   MOBILIZATION_STAGES,
   type CandidateBaseFields,
   type CandidateHistoryEntry,
+  type CandidateModalTabKey,
   type CandidateRecord,
   type MasterDataCategory,
 } from '../types/mobilization';
@@ -36,18 +41,35 @@ import {
   buildCandidateFolderProtocolUrl,
   WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
 } from '../utils/candidateFolder';
+import {
+  capitalizeUserText,
+  capitalizeUserTextOnCommit,
+  mergeUniqueDropdownOptions,
+} from '../utils/textFormat';
+import { SmartDroplistControl } from './SmartDroplistControl';
 
 interface CandidateProfileModalProps {
   candidate: CandidateRecord | null; // null = Add new candidate
+  initialTab?: CandidateModalTabKey;
+  highlightFields?: Array<keyof CandidateBaseFields>;
   onClose: () => void;
 }
 
-type TabKey = 'basic' | 'bi_medical' | 'visa_travel' | 'status' | 'history';
+type TabKey = CandidateModalTabKey;
 
-export function CandidateProfileModal({ candidate, onClose }: CandidateProfileModalProps) {
+export function CandidateProfileModal({
+  candidate,
+  initialTab,
+  highlightFields,
+  onClose,
+}: CandidateProfileModalProps) {
   const {
     profile,
     permissions,
+    candidates,
+    newlyJoined,
+    closedApplicants,
+    cvTracker,
     criticalPositions,
     settings,
     getDropdownOptions,
@@ -57,7 +79,11 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
   const isEditing = Boolean(candidate);
   const canEdit = isEditing ? permissions.canEditCandidate : permissions.canCreateCandidate;
 
-  const [activeTab, setActiveTab] = useState<TabKey>('basic');
+  const [activeTab, setActiveTab] = useState<TabKey>(initialTab ?? 'basic');
+  const [activeHighlightFields, setActiveHighlightFields] = useState<
+    Array<keyof CandidateBaseFields>
+  >(highlightFields ?? []);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
   const [form, setForm] = useState<CandidateBaseFields>(
     candidate ? { ...EMPTY_CANDIDATE_FIELDS, ...candidate } : { ...EMPTY_CANDIDATE_FIELDS }
   );
@@ -128,6 +154,26 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
       .finally(() => setLoadingHistory(false));
   }, [candidate]);
 
+  useEffect(() => {
+    setActiveTab(initialTab ?? 'basic');
+    setActiveHighlightFields(highlightFields ?? []);
+  }, [candidate?.id, initialTab, highlightFields]);
+
+  useEffect(() => {
+    if (!bodyScrollRef.current || activeHighlightFields.length === 0) return;
+    const container = bodyScrollRef.current;
+    const timer = window.setTimeout(() => {
+      for (const field of activeHighlightFields) {
+        const el = container.querySelector<HTMLElement>(`[data-field="${String(field)}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, activeHighlightFields]);
+
   function updateField<K extends keyof CandidateBaseFields>(
     key: K,
     value: CandidateBaseFields[K]
@@ -144,17 +190,151 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     });
   }
 
+  const isLocalTransfer = useMemo(() => isLocalTransferCandidate(form), [form]);
+
+  const transferChecklist = useMemo(
+    () => getTransferMandatoryChecklist(form),
+    [form]
+  );
+
+  const missingTransferFields = useMemo(
+    () => getMissingTransferMandatoryFields(form),
+    [form]
+  );
+
+  const transferMandatoryFieldsMap = useMemo(
+    () => new Map(transferChecklist.map((m) => [m.field, m])),
+    [transferChecklist]
+  );
+
+  const allCandidatePool = useMemo(
+    () => [...candidates, ...newlyJoined, ...closedApplicants],
+    [candidates, newlyJoined, closedApplicants]
+  );
+
+  const dynamicFieldOptions = useMemo(() => {
+    const collect = (
+      field: keyof CandidateBaseFields,
+      category?: MasterDataCategory,
+      extra: string[] = []
+    ) =>
+      mergeUniqueDropdownOptions(
+        category ? getDropdownOptions(category) : [],
+        category ? STANDARD_MASTER_DATA_CATALOG[category] : [],
+        extra,
+        allCandidatePool.map((item) => String(item[field] ?? '')),
+        [String(form[field] ?? '')]
+      );
+
+    return {
+      nationality: collect('nationality', 'nationalities', cvTracker.map((r) => r.nationality)),
+      discipline: collect('discipline', 'disciplines'),
+      department: collect(
+        'department',
+        'departments',
+        [
+          ...criticalPositions.map((p) => p.department),
+          ...cvTracker.map((r) => r.departments),
+        ]
+      ),
+      positionDisc: collect(
+        'positionDisc',
+        'positions',
+        [
+          ...criticalPositions.map((p) => p.position),
+          ...cvTracker.map((r) => r.positionApplied),
+        ]
+      ),
+      currentLocation: collect('currentLocation'),
+      source: collect('source', 'sources', cvTracker.map((r) => r.sourceAgent)),
+      processMethod: collect('processMethod', 'process_methods', ['Local Transfer']),
+      processingAgent: collect(
+        'processingAgent',
+        'processing_agents',
+        cvTracker.map((r) => r.processingAgent)
+      ),
+      biStatus: collect('biStatus', 'bi_status', ['Cleared', 'Completed']),
+      medicalStatus: collect('medicalStatus', 'medical_status', ['Medically Fit']),
+      medicalResult: collect('medicalResult', 'medical_result'),
+      jobOfferAttestation: collect('jobOfferAttestation', 'job_offer_attestation'),
+      degreeAttestation: collect('degreeAttestation', 'apostille_status'),
+      biometric: collect('biometric', 'biometric_status'),
+      biometricDone: collect('biometricDone', 'biometric_status'),
+      skillTest: collect('skillTest', 'skill_test'),
+      passportSubmittedConsulate: collect('passportSubmittedConsulate'),
+      visaStatus: collect('visaStatus', 'visa_status'),
+      oecClearance: collect('oecClearance', 'oec_clearance'),
+      immigrationClearance: collect('immigrationClearance', 'immigration_clearance'),
+      eLearningDone: collect('eLearningDone', 'elearning_status', ['Completed']),
+      drivingLicense: collect('drivingLicense', 'driving_license', cvTracker.map((r) => r.driverLicense)),
+      projectProposed: collect('projectProposed', 'projects', criticalPositions.map((p) => p.project)),
+      finalStatus: collect('finalStatus', 'final_status', cvTracker.map((r) => r.candidateFinalStatus)),
+    } as Partial<Record<keyof CandidateBaseFields, string[]>>;
+  }, [allCandidatePool, criticalPositions, cvTracker, form, getDropdownOptions]);
+
+  function capitalizeCandidateForm(src: CandidateBaseFields): CandidateBaseFields {
+    const cap = (s: string) => capitalizeUserTextOnCommit(s);
+    return {
+      ...src,
+      name: cap(src.name),
+      nationality: cap(src.nationality),
+      discipline: cap(src.discipline),
+      department: cap(src.department),
+      positionDisc: cap(src.positionDisc),
+      currentLocation: cap(src.currentLocation),
+      source: cap(src.source),
+      processMethod: cap(src.processMethod),
+      processingAgent: cap(src.processingAgent),
+      biStatus: cap(src.biStatus),
+      medicalStatus: cap(src.medicalStatus),
+      medicalResult: cap(src.medicalResult),
+      jobOfferAttestation: cap(src.jobOfferAttestation),
+      degreeAttestation: cap(src.degreeAttestation),
+      biometric: cap(src.biometric),
+      biometricDone: cap(src.biometricDone),
+      skillTest: cap(src.skillTest),
+      passportSubmittedConsulate: cap(src.passportSubmittedConsulate),
+      visaStatus: cap(src.visaStatus),
+      oecClearance: cap(src.oecClearance),
+      immigrationClearance: cap(src.immigrationClearance),
+      eLearningDone: cap(src.eLearningDone),
+      drivingLicense: cap(src.drivingLicense),
+      projectProposed: cap(src.projectProposed),
+      finalStatus: cap(src.finalStatus),
+      status: cap(src.status),
+      finalRemarks: cap(src.finalRemarks),
+    };
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!profile || !canEdit) return;
-    if (!form.name.trim()) {
+    const normalizedForm = capitalizeCandidateForm(form);
+    if (!normalizedForm.name.trim()) {
       setError('Candidate Name is required.');
       setActiveTab('basic');
       return;
     }
-    if (!form.department.trim()) {
+    if (!isEditing && !normalizedForm.department.trim()) {
       setError('Department is required.');
       setActiveTab('basic');
+      return;
+    }
+
+    const nextFinalLower = (normalizedForm.finalStatus || '').trim().toLowerCase();
+    const isCompletingHiring =
+      nextFinalLower === 'joined' ||
+      nextFinalLower === 'hired' ||
+      nextFinalLower === 'completed';
+    if (isCompletingHiring && isLocalTransfer && missingTransferFields.length > 0) {
+      const firstMissing = missingTransferFields[0];
+      setError(
+        `Cannot complete hiring for Local Transfer candidate until BI Status is finished, Medical Status is "Medically Fit", and E-Learning Done is "Completed". Incomplete: ${missingTransferFields
+          .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
+          .join(', ')}.`
+      );
+      setActiveTab(firstMissing.tab);
+      setActiveHighlightFields(missingTransferFields.map((m) => m.field));
       return;
     }
 
@@ -162,11 +342,11 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     setSaving(true);
     try {
       if (isEditing && candidate) {
-        await updateCandidate(profile, candidate, form);
-        notify('success', `Updated candidate record for ${form.name}.`);
+        await updateCandidate(profile, candidate, normalizedForm);
+        notify('success', `Updated candidate record for ${normalizedForm.name}.`);
       } else {
-        await createCandidate(profile, form);
-        notify('success', `Registered ${form.name} in Underprocess.`);
+        await createCandidate(profile, normalizedForm);
+        notify('success', `Registered ${normalizedForm.name} in Underprocess.`);
       }
       onClose();
     } catch (err) {
@@ -178,6 +358,17 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
 
   async function handleConfirmTransfer() {
     if (!profile || !candidate) return;
+    if (missingTransferFields.length > 0) {
+      const details = missingTransferFields
+        .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
+        .join(', ');
+      setError(
+        isLocalTransfer
+          ? `Cannot complete hiring for Local Transfer candidate. Required: ${details}.`
+          : `Cannot move candidate to Newly Joined. Mandatory fields required: ${details}.`
+      );
+      return;
+    }
     if (!transferJoinedDate.trim()) {
       setError('Actual Joining Date is required to transfer to Newly Joined.');
       return;
@@ -185,13 +376,18 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     setError(null);
     setTransferring(true);
     try {
-      await transferCandidateToNewlyJoined(profile, candidate, {
-        joinedDate: transferJoinedDate.trim(),
-        outstandingDocs: transferOutstandingDocs.trim(),
-        status: transferStatus,
-        finalStatus: 'Joined',
-      });
-      notify('success', `${candidate.name} has been transferred to Newly Joined.`);
+      const normalizedForm = capitalizeCandidateForm(form);
+      await transferCandidateToNewlyJoined(
+        profile,
+        { ...candidate, ...normalizedForm },
+        {
+          joinedDate: transferJoinedDate.trim(),
+          outstandingDocs: capitalizeUserTextOnCommit(transferOutstandingDocs),
+          status: capitalizeUserTextOnCommit(transferStatus) || 'Joined',
+          finalStatus: 'Joined',
+        }
+      );
+      notify('success', `${normalizedForm.name || candidate.name} has been transferred to Newly Joined.`);
       onClose();
     } catch (err) {
       setError(formatFriendlyFirestoreError(err));
@@ -209,7 +405,12 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     setError(null);
     setClosing(true);
     try {
-      await closeCandidateApplicant(profile, candidate, closureReason.trim(), closureFinalStatus);
+      await closeCandidateApplicant(
+        profile,
+        candidate,
+        capitalizeUserTextOnCommit(closureReason),
+        capitalizeUserTextOnCommit(closureFinalStatus)
+      );
       notify('success', `${candidate.name} moved to Closed Applicant.`);
       onClose();
     } catch (err) {
@@ -226,38 +427,67 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     required = false
   ) {
     const val = String(form[field] ?? '');
-    const options = getDropdownOptions(category, val);
+    const options =
+      dynamicFieldOptions[field] ??
+      mergeUniqueDropdownOptions(
+        getDropdownOptions(category, val),
+        STANDARD_MASTER_DATA_CATALOG[category]
+      );
+    const isHighlighted = activeHighlightFields.includes(field);
+    const mandatoryItem = transferMandatoryFieldsMap.get(field as never);
     return (
-      <div>
-        <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-          {label} {required && <span className="text-[#DC2626]">*</span>}
-        </label>
-        {options.length > 0 ? (
-          <select
-            disabled={!canEdit}
-            required={required}
-            value={val}
-            onChange={(e) => updateField(field, e.target.value as never)}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
-          >
-            <option value="">Select {label}...</option>
-            {options.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <input
-            type="text"
-            disabled={!canEdit}
-            required={required}
-            value={val}
-            onChange={(e) => updateField(field, e.target.value as never)}
-            placeholder={`Enter ${label}`}
-            className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
-          />
-        )}
+      <div
+        data-field={String(field)}
+        className={
+          isHighlighted
+            ? 'p-2.5 -m-2.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3]'
+            : undefined
+        }
+      >
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <label className="block text-[11px] font-semibold text-[#334155]">
+            {label} {required && <span className="text-[#DC2626]">*</span>}
+          </label>
+          <div className="flex items-center gap-1 shrink-0">
+            {mandatoryItem && (
+              <span
+                title={
+                  mandatoryItem.requirementText
+                    ? `Required before completing hiring: ${mandatoryItem.requirementText}`
+                    : 'Mandatory before moving candidate to Newly Joined'
+                }
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  mandatoryItem.satisfied
+                    ? 'text-[#15803D] bg-[#F0FDF4] border-[#BBF7D0]'
+                    : 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                }`}
+              >
+                {mandatoryItem.satisfied
+                  ? 'Transfer Ready'
+                  : mandatoryItem.requirementText
+                    ? `Need: ${mandatoryItem.requirementText}`
+                    : 'Mandatory for Joined'}
+              </span>
+            )}
+            {isHighlighted && (
+              <span className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded border border-[#FFD2B3]">
+                Pending (Optional)
+              </span>
+            )}
+          </div>
+        </div>
+        <SmartDroplistControl
+          value={val}
+          options={options}
+          placeholder={`Select ${label}...`}
+          customPlaceholder={`Enter new ${label}...`}
+          disabled={!canEdit}
+          required={required}
+          allowSingleDropdown
+          capitalize
+          className={isHighlighted ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20' : ''}
+          onChange={(nextVal) => updateField(field, nextVal as never)}
+        />
       </div>
     );
   }
@@ -269,29 +499,97 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
     required = false
   ) {
     const val = form[field];
+    const isHighlighted = activeHighlightFields.includes(field);
+    const mandatoryItem = transferMandatoryFieldsMap.get(field as never);
+    const multiOptions = dynamicFieldOptions[field] ?? [];
+    const shouldCapitalize = type === 'text' && field !== 'salt';
     return (
-      <div>
-        <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-          {label} {required && <span className="text-[#DC2626]">*</span>}
-        </label>
-        <input
-          type={type}
-          disabled={!canEdit}
-          required={required}
-          value={type === 'number' ? Number(val ?? 0) : String(val ?? '')}
-          onChange={(e) =>
-            updateField(
-              field,
-              (type === 'number' ? Number(e.target.value) : e.target.value) as never
-            )
-          }
-          className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] tabular-nums"
-        />
+      <div
+        data-field={String(field)}
+        className={
+          isHighlighted
+            ? 'p-2.5 -m-2.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3]'
+            : undefined
+        }
+      >
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <label className="block text-[11px] font-semibold text-[#334155]">
+            {label} {required && <span className="text-[#DC2626]">*</span>}
+          </label>
+          <div className="flex items-center gap-1 shrink-0">
+            {mandatoryItem && (
+              <span
+                title={
+                  mandatoryItem.requirementText
+                    ? `Required before completing hiring: ${mandatoryItem.requirementText}`
+                    : 'Mandatory before moving candidate to Newly Joined'
+                }
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  mandatoryItem.satisfied
+                    ? 'text-[#15803D] bg-[#F0FDF4] border-[#BBF7D0]'
+                    : 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                }`}
+              >
+                {mandatoryItem.satisfied
+                  ? 'Transfer Ready'
+                  : mandatoryItem.requirementText
+                    ? `Need: ${mandatoryItem.requirementText}`
+                    : 'Mandatory for Joined'}
+              </span>
+            )}
+            {isHighlighted && (
+              <span className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded border border-[#FFD2B3]">
+                Pending (Optional)
+              </span>
+            )}
+          </div>
+        </div>
+        {type === 'text' && multiOptions.length >= 2 ? (
+          <SmartDroplistControl
+            value={String(val ?? '')}
+            options={multiOptions}
+            placeholder={`Select ${label}...`}
+            customPlaceholder={`Enter new ${label}...`}
+            disabled={!canEdit}
+            required={required}
+            allowSingleDropdown={false}
+            capitalize={shouldCapitalize}
+            className={isHighlighted ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20' : ''}
+            onChange={(nextVal) => updateField(field, nextVal as never)}
+          />
+        ) : (
+          <input
+            type={type}
+            disabled={!canEdit}
+            required={required}
+            value={type === 'number' ? Number(val ?? 0) : String(val ?? '')}
+            onChange={(e) =>
+              updateField(
+                field,
+                (type === 'number' ? Number(e.target.value) : e.target.value) as never
+              )
+            }
+            onBlur={(e) => {
+              if (!shouldCapitalize) return;
+              const formatted = capitalizeUserTextOnCommit(e.target.value);
+              if (formatted !== e.target.value) {
+                updateField(field, formatted as never);
+              }
+            }}
+            className={`w-full px-3 py-2 text-xs bg-white border rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] tabular-nums ${
+              shouldCapitalize ? 'capitalize' : ''
+            } ${
+              isHighlighted ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20' : 'border-[#CBD5E1]'
+            }`}
+          />
+        )}
       </div>
     );
   }
 
-  const alerts = isEditing ? getCandidateOverdueAlerts(form, settings.overdueDaysThreshold) : [];
+  const overdueActions = isEditing
+    ? getCandidateOverdueActionItems(form, settings.overdueDaysThreshold)
+    : [];
 
   return (
     <div
@@ -327,11 +625,27 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         </div>
 
         {/* Alerts Bar */}
-        {alerts.length > 0 && (
-          <div className="px-6 py-2.5 bg-[#FFFBEB] border-b border-[#FDE68A] flex items-center gap-2 text-xs text-[#92400E]">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706]" />
-            <span>
-              <strong>Processing Alerts:</strong> {alerts.join(' · ')}
+        {overdueActions.length > 0 && (
+          <div className="px-6 py-2.5 bg-[#FFFBEB] border-b border-[#FDE68A] flex flex-wrap items-center justify-between gap-2 text-xs text-[#92400E]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706]" />
+              <strong className="mr-1">Pending Actions:</strong>
+              {overdueActions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(action.tab);
+                    setActiveHighlightFields(action.highlightFields);
+                  }}
+                  className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold bg-white hover:bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D] rounded cursor-pointer transition-colors"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-[#B45309]">
+              Optional — delayed items can be updated later or left blank.
             </span>
           </div>
         )}
@@ -380,10 +694,12 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         <div className="px-6 py-2.5 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
-              { key: 'basic', label: 'Basic & Sourcing' },
-              { key: 'bi_medical', label: 'BI, Medical & Attestation' },
-              { key: 'visa_travel', label: 'Biometric, Visa & Travel' },
-              { key: 'status', label: 'E-Learning, Status & Remarks' },
+              { key: 'basic', label: 'Candidate Details' },
+              { key: 'bi_medical', label: 'BI and Medical' },
+              { key: 'biometric_other', label: 'Biometric and Other' },
+              { key: 'visa_passport', label: 'VISA and Passport' },
+              { key: 'elearning_tentative', label: 'E-learning and Tentative Date' },
+              { key: 'final_status', label: 'Final Status' },
               ...(isEditing ? [{ key: 'history' as TabKey, label: `History (${history.length})` }] : []),
             ] as Array<{ key: TabKey; label: string }>
           ).map((t) => (
@@ -403,7 +719,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+        <div ref={bodyScrollRef} className="p-6 overflow-y-auto flex-1 space-y-5">
           {error && (
             <div
               role="alert"
@@ -415,17 +731,71 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
 
           {/* Controlled Transfer Confirmation Panel */}
           {showTransferConfirm && candidate && (
-            <div className="p-5 bg-[#F0FDF4] border border-[#BBF7D0] rounded-xl space-y-4">
+            <div
+              className={`p-5 rounded-xl space-y-4 border ${
+                missingTransferFields.length > 0
+                  ? 'bg-[#FEF2F2] border-[#FECACA]'
+                  : 'bg-[#F0FDF4] border-[#BBF7D0]'
+              }`}
+            >
               <div>
-                <p className="text-xs font-bold text-[#166534]">
+                <p
+                  className={`text-xs font-bold ${
+                    missingTransferFields.length > 0 ? 'text-[#991B1B]' : 'text-[#166534]'
+                  }`}
+                >
                   Confirm Controlled Transfer to Newly Joined
                 </p>
-                <p className="text-xs text-[#15803D] mt-1">
-                  This atomic action preserves all existing processing history, prevents duplicate
-                  entries, logs your user ID & timestamp, and transitions {candidate.name} to Newly
-                  Joined.
+                <p
+                  className={`text-xs mt-1 ${
+                    missingTransferFields.length > 0 ? 'text-[#B91C1C]' : 'text-[#15803D]'
+                  }`}
+                >
+                  {missingTransferFields.length > 0
+                    ? isLocalTransfer
+                      ? `Local Transfer candidate cannot complete hiring until all 3 mandatory checks are satisfied (click any incomplete item to jump directly to its field):`
+                      : `Complete all ${transferChecklist.length} mandatory requirements below before moving this candidate to Newly Joined (click any missing item to jump directly to its field):`
+                    : `All ${transferChecklist.length} mandatory checks passed${
+                        isLocalTransfer ? ' (Local Transfer Gate)' : ''
+                      }. This atomic action preserves all existing processing history, prevents duplicate entries, logs your user ID & timestamp, and transitions ${form.name || candidate.name} to Newly Joined.`}
                 </p>
               </div>
+
+              {/* Mandatory Pre-Transfer Checklist */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {transferChecklist.map((item) => {
+                  return (
+                    <button
+                      key={String(item.field)}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.tab);
+                        setActiveHighlightFields([item.field]);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border cursor-pointer transition-colors ${
+                        item.satisfied
+                          ? 'bg-white text-[#15803D] border-[#86EFAC]'
+                          : 'bg-white hover:bg-[#FEE2E2] text-[#991B1B] border-[#FCA5A5]'
+                      }`}
+                    >
+                      {item.satisfied ? (
+                        <Check className="w-3 h-3 text-[#16A34A]" />
+                      ) : (
+                        <AlertTriangle className="w-3 h-3 text-[#DC2626]" />
+                      )}
+                      <span>
+                        {item.label}
+                        {!item.satisfied
+                          ? item.requirementText
+                            ? ` (Needs: ${item.requirementText})`
+                            : ' (Missing)'
+                          : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#166534] mb-1">
@@ -473,7 +843,7 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                 </button>
                 <button
                   type="button"
-                  disabled={transferring}
+                  disabled={transferring || missingTransferFields.length > 0}
                   onClick={() => void handleConfirmTransfer()}
                   className="px-4 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 rounded-lg cursor-pointer"
                 >
@@ -584,18 +954,22 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
               {activeTab === 'basic' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {renderInput('Sr. No', 'srNo', 'number')}
-                  {renderInput('Candidate Name', 'name', 'text', true)}
+                  {renderInput('Name', 'name', 'text', true)}
                   {renderSelectOrText('Nationality', 'nationality', 'nationalities')}
                   {renderSelectOrText('Discipline', 'discipline', 'disciplines')}
-                  {renderSelectOrText('Department', 'department', 'departments', true)}
+                  {renderSelectOrText('Department', 'department', 'departments', !isEditing)}
                   {renderSelectOrText('Position Disc', 'positionDisc', 'positions')}
-                  {renderInput('SALT Number', 'salt')}
-                  {renderInput('Current Location', 'currentLocation')}
+                  {renderInput('SALT', 'salt')}
                   {renderSelectOrText('Source', 'source', 'sources')}
                   {renderSelectOrText('Process Method', 'processMethod', 'process_methods')}
                   {renderSelectOrText('Processing Agent', 'processingAgent', 'processing_agents')}
-                  {renderSelectOrText('Project Proposed', 'projectProposed', 'projects')}
-                  {renderSelectOrText('Driving License', 'drivingLicense', 'driving_license')}
+                  {renderInput(
+                    'Interview Result Sent to the candidate / SRACO',
+                    'interviewResultSentDate',
+                    'date'
+                  )}
+                  {renderInput('No. of Days Passed', 'daysPassed', 'number')}
+                  {renderInput('Current Location', 'currentLocation')}
 
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
@@ -621,38 +995,37 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
 
               {activeTab === 'bi_medical' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {renderInput(
-                    'Interview Result Sent to Candidate / SRACO',
-                    'interviewResultSentDate',
-                    'date'
-                  )}
-                  {renderInput('No. of Days Passed', 'daysPassed', 'number')}
                   {renderSelectOrText('BI Status', 'biStatus', 'bi_status')}
-                  {renderInput('BI Date Paid', 'biDatePaid', 'date')}
+                  {renderInput('BI Date paid', 'biDatePaid', 'date')}
                   {renderInput('Medical Test Date', 'medicalTestDate', 'date')}
                   {renderSelectOrText('Medical Status', 'medicalStatus', 'medical_status')}
                   {renderSelectOrText('Medical Result', 'medicalResult', 'medical_result')}
+                </div>
+              )}
+
+              {activeTab === 'biometric_other' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {renderSelectOrText(
-                    'Job Offer Attestation',
+                    'Job offer attestation',
                     'jobOfferAttestation',
                     'job_offer_attestation'
                   )}
                   {renderSelectOrText(
-                    'Degree/Diploma Attestation / Apostille',
+                    'Degree/Diploma Attestation / Apostile',
                     'degreeAttestation',
                     'apostille_status'
                   )}
-                </div>
-              )}
-
-              {activeTab === 'visa_travel' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {renderSelectOrText('Biometric', 'biometric', 'biometric_status')}
                   {renderInput('Biometric Date', 'biometricDate', 'date')}
                   {renderSelectOrText('Biometric Done', 'biometricDone', 'biometric_status')}
                   {renderSelectOrText('Skill Test', 'skillTest', 'skill_test')}
+                </div>
+              )}
+
+              {activeTab === 'visa_passport' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {renderInput(
-                    'Passport Submitted to Saudi Consulate',
+                    'Passport submitted to saudi consulate',
                     'passportSubmittedConsulate'
                   )}
                   {renderSelectOrText('Visa Status', 'visaStatus', 'visa_status')}
@@ -664,53 +1037,25 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                     'immigration_clearance'
                   )}
                   {renderInput('Passport Dispatch to Candidate', 'passportDispatchDate', 'date')}
-                  {renderInput('Tentative Date of Travel', 'tentativeTravelDate', 'date')}
                 </div>
               )}
 
-              {activeTab === 'status' && (
+              {activeTab === 'elearning_tentative' && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {renderInput('Tentative date of travel', 'tentativeTravelDate', 'date')}
                     {renderInput('E-Learning Sent Date', 'eLearningSentDate', 'date')}
                     {renderSelectOrText('E-Learning Done', 'eLearningDone', 'elearning_status')}
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                        Expected / Planned Joined Date
-                      </label>
-                      <input
-                        type="date"
-                        disabled={!canEdit}
-                        value={form.joinedDate}
-                        onChange={(e) => updateField('joinedDate', e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
-                      />
-                      <p className="text-[10px] text-[#64748B] mt-1">
-                        Entering a date does NOT auto-transfer to Newly Joined. Use Transfer button.
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                        Current Processing Stage
-                      </label>
-                      <select
-                        disabled={!canEdit}
-                        value={form.currentStage}
-                        onChange={(e) => updateField('currentStage', e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
-                      >
-                        {MOBILIZATION_STAGES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {renderSelectOrText('Final Status', 'finalStatus', 'final_status')}
                   </div>
 
-                  <div>
+                  <div
+                    data-field="finalRemarks"
+                    className={
+                      activeHighlightFields.includes('finalRemarks')
+                        ? 'p-2.5 -m-2.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3]'
+                        : undefined
+                    }
+                  >
                     <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                       Final Remarks
                     </label>
@@ -719,9 +1064,79 @@ export function CandidateProfileModal({ candidate, onClose }: CandidateProfileMo
                       disabled={!canEdit}
                       value={form.finalRemarks}
                       onChange={(e) => updateField('finalRemarks', e.target.value)}
+                      onBlur={(e) => {
+                        const formatted = capitalizeUserText(e.target.value);
+                        if (formatted !== e.target.value) {
+                          updateField('finalRemarks', formatted);
+                        }
+                      }}
                       placeholder="Operational mobilization notes, embassy feedback, travel instructions..."
-                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+                      className={`w-full px-3 py-2 text-xs bg-white border rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] capitalize ${
+                        activeHighlightFields.includes('finalRemarks')
+                          ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20'
+                          : 'border-[#CBD5E1]'
+                      }`}
                     />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'final_status' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div
+                    data-field="joinedDate"
+                    className={
+                      activeHighlightFields.includes('joinedDate')
+                        ? 'p-2.5 -m-2.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3]'
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[11px] font-semibold text-[#334155]">
+                        Joined Date
+                      </label>
+                      {activeHighlightFields.includes('joinedDate') && (
+                        <span className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded border border-[#FFD2B3]">
+                          Pending (Optional)
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="date"
+                      disabled={!canEdit}
+                      value={form.joinedDate}
+                      onChange={(e) => updateField('joinedDate', e.target.value)}
+                      className={`w-full px-3 py-2 text-xs bg-white border rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] ${
+                        activeHighlightFields.includes('joinedDate')
+                          ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20'
+                          : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <p className="text-[10px] text-[#64748B] mt-1">
+                      Entering a date does NOT auto-transfer to Newly Joined. Use Transfer button.
+                    </p>
+                  </div>
+
+                  {renderSelectOrText('Driving License.', 'drivingLicense', 'driving_license')}
+                  {renderSelectOrText('Project Proposed', 'projectProposed', 'projects')}
+                  {renderSelectOrText('Final Status', 'finalStatus', 'final_status')}
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      Current Processing Stage
+                    </label>
+                    <select
+                      disabled={!canEdit}
+                      value={form.currentStage}
+                      onChange={(e) => updateField('currentStage', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6]"
+                    >
+                      {MOBILIZATION_STAGES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               )}

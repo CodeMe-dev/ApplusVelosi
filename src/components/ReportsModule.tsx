@@ -25,6 +25,7 @@ import {
   isCandidateUnderVisa,
   MOBILIZATION_STAGES,
 } from '../types/mobilization';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 type ReportId =
   | 'candidate_processing'
@@ -699,10 +700,13 @@ export function ReportsModule() {
         )}
 
         {/* Tabular Views */}
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper
+          watchKey={`${activeReport}-${filteredUnderprocess.length}-${filteredJoined.length}-${filteredClosed.length}-${filteredPositions.length}`}
+          ariaLabel="Reports table horizontal scrollbar"
+        >
           {activeReport === 'candidate_processing' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Candidate</th>
                   <th className="py-2.5 px-4">Department · Position</th>
@@ -747,7 +751,7 @@ export function ReportsModule() {
 
           {activeReport === 'mobilization_status' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Mobilization Stage</th>
                   <th className="py-2.5 px-4 text-right">Candidates</th>
@@ -774,7 +778,7 @@ export function ReportsModule() {
 
           {activeReport === 'newly_joined' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Employee</th>
                   <th className="py-2.5 px-4">Department · Position</th>
@@ -815,7 +819,7 @@ export function ReportsModule() {
 
           {activeReport === 'closed_applicant' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Applicant</th>
                   <th className="py-2.5 px-4">Department · Position</th>
@@ -852,7 +856,7 @@ export function ReportsModule() {
 
           {activeReport === 'critical_position' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Position</th>
                   <th className="py-2.5 px-4">Department · Project</th>
@@ -912,7 +916,7 @@ export function ReportsModule() {
 
           {activeReport === 'department_performance' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Department</th>
                   <th className="py-2.5 px-4 text-right">Underprocess</th>
@@ -957,7 +961,7 @@ export function ReportsModule() {
 
           {activeReport === 'agent_performance' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Processing Agent</th>
                   <th className="py-2.5 px-4 text-right">Underprocess</th>
@@ -1004,7 +1008,7 @@ export function ReportsModule() {
 
           {activeReport === 'pending_action' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Candidate</th>
                   <th className="py-2.5 px-4">Department</th>
@@ -1045,7 +1049,7 @@ export function ReportsModule() {
 
           {activeReport === 'overdue_activity' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Candidate</th>
                   <th className="py-2.5 px-4">Department · Agent</th>
@@ -1088,7 +1092,7 @@ export function ReportsModule() {
 
           {activeReport === 'monthly_recruitment' && (
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-20">
                 <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <th className="py-2.5 px-4">Month (YYYY-MM)</th>
                   <th className="py-2.5 px-4 text-right">Candidates Registered</th>
@@ -1122,7 +1126,7 @@ export function ReportsModule() {
               </tbody>
             </table>
           )}
-        </div>
+        </ScrollableTableWrapper>
       </div>
     </div>
   );

@@ -499,6 +499,142 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRecruitmentPlan(data) {
+      return data.keys().hasAll([
+          'rowOrder', 'department', 'contractNo', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rowOrder', 'srNo', 'saltNo', 'dateReqRaised', 'department', 'saltPosition',
+          'actualPosition', 'contractNo', 'name', 'status', 'joiningDate', 'badgeNo',
+          'remarks', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqNumber(data, 'rowOrder', 0, 1000000)
+        && isOptString(data, 'srNo', 20)
+        && isOptString(data, 'saltNo', 160)
+        && isOptString(data, 'dateReqRaised', 80)
+        && isReqString(data, 'department', 1, 120)
+        && isOptString(data, 'saltPosition', 200)
+        && isOptString(data, 'actualPosition', 200)
+        && isOptString(data, 'contractNo', 120)
+        && isOptString(data, 'name', 160)
+        && isOptString(data, 'status', 80)
+        && isOptString(data, 'joiningDate', 60)
+        && isOptString(data, 'badgeNo', 60)
+        && isOptString(data, 'remarks', 500)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+
+    function isValidMasterHREmployee(data) {
+      return data.keys().hasAll([
+          'rowOrder', 'srNo', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rowOrder', 'srNo', 'name', 'department', 'position', 'badgeNo',
+          'location', 'doj', 'nationality', 'saltNumber', 'agent', 'visa', 'visaNumber',
+          'contractor', 'contractorDesc', 'mobileNumber', 'countryNumber', 'ksaNumber', 'email', 'companyEmail', 'temporaryPassword', 'manager',
+          'costCenter', 'managerEmail', 'iqamaNumber', 'iqamaProfession',
+          'iqamaExpiryDate', 'address', 'shortAddress', 'remarks',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqNumber(data, 'rowOrder', 0, 1000000)
+        && isOptString(data, 'srNo', 20)
+        && isOptString(data, 'name', 160)
+        && isOptString(data, 'department', 120)
+        && isOptString(data, 'position', 200)
+        && isOptString(data, 'badgeNo', 60)
+        && isOptString(data, 'location', 120)
+        && isOptString(data, 'doj', 60)
+        && isOptString(data, 'nationality', 80)
+        && isOptString(data, 'saltNumber', 80)
+        && isOptString(data, 'agent', 120)
+        && isOptString(data, 'visa', 120)
+        && isOptString(data, 'visaNumber', 80)
+        && isOptString(data, 'contractor', 80)
+        && isOptString(data, 'contractorDesc', 160)
+        && isOptString(data, 'mobileNumber', 120)
+        && isOptString(data, 'countryNumber', 80)
+        && isOptString(data, 'ksaNumber', 80)
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'companyEmail', 160)
+        && isOptString(data, 'temporaryPassword', 100)
+        && isOptString(data, 'manager', 120)
+        && isOptString(data, 'costCenter', 60)
+        && isOptString(data, 'managerEmail', 160)
+        && isOptString(data, 'iqamaNumber', 60)
+        && isOptString(data, 'iqamaProfession', 120)
+        && isOptString(data, 'iqamaExpiryDate', 60)
+        && isOptString(data, 'address', 300)
+        && isOptString(data, 'shortAddress', 120)
+        && isOptString(data, 'remarks', 500)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMasterHRTempId(data) {
+      return data.keys().hasAll([
+          'rowOrder', 'srNo', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rowOrder', 'srNo', 'name', 'department', 'position', 'badgeNo',
+          'project', 'dojArrivalDate', 'nationality', 'contractor', 'contactNumber',
+          'email', 'companyEmail', 'temporaryPassword', 'manager', 'costCenter',
+          'managerEmail', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqNumber(data, 'rowOrder', 0, 1000000)
+        && isOptString(data, 'srNo', 20)
+        && isOptString(data, 'name', 160)
+        && isOptString(data, 'department', 120)
+        && isOptString(data, 'position', 200)
+        && isOptString(data, 'badgeNo', 60)
+        && isOptString(data, 'project', 160)
+        && isOptString(data, 'dojArrivalDate', 60)
+        && isOptString(data, 'nationality', 80)
+        && isOptString(data, 'contractor', 120)
+        && isOptString(data, 'contactNumber', 120)
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'companyEmail', 160)
+        && isOptString(data, 'temporaryPassword', 100)
+        && isOptString(data, 'manager', 120)
+        && isOptString(data, 'costCenter', 60)
+        && isOptString(data, 'managerEmail', 160)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDepartmentMemberRole(role) {
+      return role in ['HOD', 'Manager', 'Member'];
+    }
+
+    function isValidDepartmentDirectory(data) {
+      return data.keys().hasAll([
+          'rowOrder', 'department', 'role', 'name', 'email',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rowOrder', 'srNo', 'department', 'role', 'name', 'email', 'notes',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqNumber(data, 'rowOrder', 0, 1000000)
+        && isOptString(data, 'srNo', 20)
+        && isReqString(data, 'department', 1, 120)
+        && isValidDepartmentMemberRole(data.role)
+        && isReqString(data, 'name', 1, 160)
+        && isReqString(data, 'email', 3, 160)
+        && isOptString(data, 'notes', 500)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION RULES
     // =========================================================================
@@ -609,6 +745,37 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(lineupId) && isAdmin();
+    }
+
+    match /recruitment_plan/{planId} {
+      allow get: if isValidId(planId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(planId)
+        && isValidRecruitmentPlan(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(planId)
+        && isValidRecruitmentPlan(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rowOrder', 'srNo', 'saltNo', 'dateReqRaised', 'department', 'saltPosition',
+            'actualPosition', 'contractNo', 'name', 'status', 'joiningDate', 'badgeNo',
+            'remarks', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(planId) && isAdmin();
     }
 
     match /candidates/{candidateId} {
@@ -869,6 +1036,102 @@ service cloud.firestore {
         && matchesActor(incoming().updatedBy)
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+
+    match /master_hr_employees/{empId} {
+      allow get: if isValidId(empId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(empId)
+        && isValidMasterHREmployee(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(empId)
+        && isValidMasterHREmployee(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rowOrder', 'srNo', 'name', 'department', 'position', 'badgeNo',
+            'location', 'doj', 'nationality', 'saltNumber', 'agent', 'visa', 'visaNumber',
+            'contractor', 'contractorDesc', 'mobileNumber', 'countryNumber', 'ksaNumber', 'email', 'companyEmail', 'temporaryPassword', 'manager',
+            'costCenter', 'managerEmail', 'iqamaNumber', 'iqamaProfession',
+            'iqamaExpiryDate', 'address', 'shortAddress', 'remarks', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(empId) && isAdmin();
+    }
+
+    match /master_hr_temp_ids/{tempId} {
+      allow get: if isValidId(tempId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(tempId)
+        && isValidMasterHRTempId(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(tempId)
+        && isValidMasterHRTempId(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rowOrder', 'srNo', 'name', 'department', 'position', 'badgeNo',
+            'project', 'dojArrivalDate', 'nationality', 'contractor', 'contactNumber',
+            'email', 'companyEmail', 'temporaryPassword', 'manager', 'costCenter',
+            'managerEmail', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(tempId) && isAdmin();
+    }
+
+    match /department_directory/{contactId} {
+      allow get: if isValidId(contactId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(contactId)
+        && isValidDepartmentDirectory(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(contactId)
+        && isValidDepartmentDirectory(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rowOrder', 'srNo', 'department', 'role', 'name', 'email', 'notes',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(contactId) && canManageCandidates();
     }
 
     match /test/connection {

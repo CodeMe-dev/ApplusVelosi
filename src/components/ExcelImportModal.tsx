@@ -8,6 +8,7 @@ import {
   type WorkbookParsePreview,
 } from '../services/excelService';
 import { commitConfirmedExcelImport } from '../services/firestoreService';
+import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 interface ExcelImportModalProps {
   onClose: () => void;
@@ -356,9 +357,14 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                     Choose Another File
                   </button>
                 </div>
-                <div className="border border-[#E3E3E3] rounded-lg overflow-x-auto">
+                <div className="border border-[#E3E3E3] rounded-lg overflow-hidden">
+                  <ScrollableTableWrapper
+                    scrollClassName="overflow-auto max-h-[280px]"
+                    watchKey={preview.sheets.length}
+                    ariaLabel="Detected worksheets horizontal scrollbar"
+                  >
                   <table className="w-full text-xs">
-                    <thead>
+                    <thead className="sticky top-0 z-20">
                       <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#646469]">
                         <th className="text-left font-semibold px-4 py-2.5">Excel Sheet</th>
                         <th className="text-left font-semibold px-4 py-2.5">Target Module</th>
@@ -401,6 +407,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                       ))}
                     </tbody>
                   </table>
+                  </ScrollableTableWrapper>
                 </div>
               </div>
 
@@ -457,9 +464,14 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                     Existing database records will never be overwritten unless you explicitly check
                     Approve Overwrite below.
                   </p>
-                  <div className="border border-[#FDE68A] rounded-lg overflow-x-auto max-h-48 overflow-y-auto">
+                  <div className="border border-[#FDE68A] rounded-lg overflow-hidden">
+                    <ScrollableTableWrapper
+                      scrollClassName="overflow-auto max-h-48"
+                      watchKey={allDuplicates.length}
+                      ariaLabel="Duplicate records horizontal scrollbar"
+                    >
                     <table className="w-full text-xs">
-                      <thead>
+                      <thead className="sticky top-0 z-20">
                         <tr className="bg-[#FFFBEB] border-b border-[#FDE68A] text-[#92400E]">
                           <th className="text-left font-semibold px-3 py-2">Module</th>
                           <th className="text-left font-semibold px-3 py-2">Row</th>
@@ -488,6 +500,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                         ))}
                       </tbody>
                     </table>
+                    </ScrollableTableWrapper>
                   </div>
                 </div>
               )}
@@ -498,9 +511,14 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                   <h3 className="font-display text-sm font-bold text-[#0F172A] mb-2">
                     Preview (First 5 Underprocess Rows)
                   </h3>
-                  <div className="border border-[#DCE2EC] rounded-lg overflow-x-auto">
+                  <div className="border border-[#DCE2EC] rounded-lg overflow-hidden">
+                    <ScrollableTableWrapper
+                      scrollClassName="overflow-auto max-h-[260px]"
+                      watchKey={preview.underprocessRows.length}
+                      ariaLabel="Underprocess preview horizontal scrollbar"
+                    >
                     <table className="w-full text-xs">
-                      <thead>
+                      <thead className="sticky top-0 z-20">
                         <tr className="bg-[#F8FAFC] border-b border-[#DCE2EC] text-[#64748B]">
                           <th className="text-left px-3 py-2">Row</th>
                           <th className="text-left px-3 py-2">Name</th>
@@ -535,6 +553,7 @@ export function ExcelImportModal({ onClose }: ExcelImportModalProps) {
                         ))}
                       </tbody>
                     </table>
+                    </ScrollableTableWrapper>
                   </div>
                 </div>
               )}

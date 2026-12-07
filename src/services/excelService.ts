@@ -7,9 +7,13 @@ import type {
   CVLineupHistoryEntry,
   CVTrackerBaseFields,
   CVTrackerRecord,
+  DepartmentDirectoryBaseFields,
   MasterDataCategory,
   MasterDataItem,
+  MasterHREmployeeBaseFields,
+  MasterHRTempIdBaseFields,
   NewlyJoinedRecord,
+  RecruitmentPlanBaseFields,
   SystemSettings,
 } from '../types/mobilization';
 import { calculatePositionBalance } from './firestoreService';
@@ -898,6 +902,144 @@ export function exportCVTrackerToExcel(
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lineupRows), 'Lineup History');
   }
 
+  XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export function exportRecruitmentPlanToExcel(
+  rows: RecruitmentPlanBaseFields[],
+  fileName = 'recruitment-plan'
+): void {
+  const formatted = rows.map((r) => ({
+    'Sr No': r.srNo,
+    'SALT No.': r.saltNo,
+    'Date Req. Raised': r.dateReqRaised,
+    Department: r.department,
+    'SALT Position': r.saltPosition,
+    'Actual Position': r.actualPosition,
+    'Contract No.': r.contractNo,
+    Name: r.name,
+    Status: r.status,
+    'Joining Date': r.joiningDate,
+    'Badge No.': r.badgeNo,
+  }));
+  const ws = XLSX.utils.json_to_sheet(formatted);
+  if (formatted.length > 0) {
+    const keys = Object.keys(formatted[0]);
+    ws['!cols'] = keys.map((key) => {
+      const maxLen = formatted.reduce((max, row) => {
+        const val = String((row as Record<string, unknown>)[key] ?? '');
+        return Math.max(max, val.length);
+      }, key.length);
+      return { wch: Math.min(Math.max(maxLen + 3, 12), 46) };
+    });
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Recruitment Plan');
+  XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export function exportMasterHREmployeesToExcel(
+  rows: MasterHREmployeeBaseFields[],
+  fileName = 'master-hr-all-employees'
+): void {
+  const formatted = rows.map((r) => ({
+    'Sr.': r.srNo,
+    Name: r.name,
+    Department: r.department,
+    Position: r.position,
+    'Badge No.': r.badgeNo,
+    Location: r.location,
+    DOJ: r.doj,
+    Nationality: r.nationality,
+    'SALT Number': r.saltNumber,
+    Agent: r.agent,
+    Visa: r.visa,
+    'Visa Number': r.visaNumber,
+    Contractor: r.contractor,
+    'Contractor Desc': r.contractorDesc,
+    'Mobile Number': r.mobileNumber,
+    'Candidate Country Number': r.countryNumber,
+    'KSA Number': r.ksaNumber,
+    Email: r.email,
+    'Company Email': r.companyEmail,
+    'Temporary Password': r.temporaryPassword,
+    Manager: r.manager,
+    'Cost Center': r.costCenter,
+    'Manager Email': r.managerEmail,
+    'Iqama Number': r.iqamaNumber,
+    'Iqama Profession': r.iqamaProfession,
+    'Iqama Expiry date': r.iqamaExpiryDate,
+    Address: r.address,
+    'Short Address': r.shortAddress,
+    Remarks: r.remarks,
+  }));
+  const ws = XLSX.utils.json_to_sheet(formatted);
+  if (formatted.length > 0) {
+    const keys = Object.keys(formatted[0]);
+    ws['!cols'] = keys.map((key) => ({
+      wch: Math.min(Math.max(key.length + 4, 14), 38),
+    }));
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'All Employees');
+  XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export function exportMasterHRTempIdsToExcel(
+  rows: MasterHRTempIdBaseFields[],
+  fileName = 'master-hr-temporary-id'
+): void {
+  const formatted = rows.map((r) => ({
+    'Sr.': r.srNo,
+    Name: r.name,
+    Department: r.department,
+    Position: r.position,
+    'Badge No.': r.badgeNo,
+    Project: r.project,
+    'DOJ/ARRIVAL DATE': r.dojArrivalDate,
+    Nationality: r.nationality,
+    Contractor: r.contractor,
+    'Contact Number': r.contactNumber,
+    Email: r.email,
+    'Company Email': r.companyEmail,
+    'Temporary Password': r.temporaryPassword,
+    Manager: r.manager,
+    'Cost Center': r.costCenter,
+    'Manager Email': r.managerEmail,
+  }));
+  const ws = XLSX.utils.json_to_sheet(formatted);
+  if (formatted.length > 0) {
+    const keys = Object.keys(formatted[0]);
+    ws['!cols'] = keys.map((key) => ({
+      wch: Math.min(Math.max(key.length + 4, 14), 38),
+    }));
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Temporary ID');
+  XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export function exportDepartmentDirectoryToExcel(
+  rows: DepartmentDirectoryBaseFields[],
+  fileName = 'department-directory'
+): void {
+  const formatted = rows.map((r, idx) => ({
+    'Sr.': r.srNo || String(idx + 1),
+    Department: r.department,
+    Role: r.role,
+    Name: r.name,
+    Email: r.email,
+    Notes: r.notes,
+  }));
+  const ws = XLSX.utils.json_to_sheet(formatted);
+  if (formatted.length > 0) {
+    const keys = Object.keys(formatted[0]);
+    ws['!cols'] = keys.map((key) => ({
+      wch: Math.min(Math.max(key.length + 6, 14), 42),
+    }));
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Department');
   XLSX.writeFile(wb, `${fileName}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 

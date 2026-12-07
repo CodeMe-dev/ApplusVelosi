@@ -13,17 +13,24 @@ import { ClosedApplicantModule } from './components/ClosedApplicantModule';
 import { CriticalPositionModule } from './components/CriticalPositionModule';
 import { CVTrackerModule } from './components/CVTrackerModule';
 import { DashboardModule } from './components/DashboardModule';
+import { DepartmentDirectoryModule } from './components/DepartmentDirectoryModule';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { MasterDataModule } from './components/MasterDataModule';
+import { MasterHRRecordModule } from './components/MasterHRRecordModule';
 import { NewlyJoinedModule } from './components/NewlyJoinedModule';
+import { RecruitmentPlanModule } from './components/RecruitmentPlanModule';
 import { ReportsModule } from './components/ReportsModule';
 import { SettingsModule } from './components/SettingsModule';
 import { UnderprocessModule } from './components/UnderprocessModule';
 import { UserManagementModule } from './components/UserManagementModule';
 import { AppDataProvider, useAppData } from './context/AppDataContext';
 import { BOOTSTRAP_SUPER_ADMIN_EMAIL } from './firebase';
-import type { ModuleKey } from './types/mobilization';
+import type {
+  CandidateBaseFields,
+  CandidateModalTabKey,
+  ModuleKey,
+} from './types/mobilization';
 
 function AuthenticatedWorkspace() {
   const {
@@ -39,15 +46,31 @@ function AuthenticatedWorkspace() {
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [selectedJumpOptions, setSelectedJumpOptions] = useState<{
+    tab?: CandidateModalTabKey;
+    highlightFields?: Array<keyof CandidateBaseFields>;
+  } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
-  const handleQuickSelect = useCallback((mod: ModuleKey, id: string) => {
-    setActiveModule(mod);
-    setSelectedRecordId(id);
-  }, []);
+  const handleQuickSelect = useCallback(
+    (
+      mod: ModuleKey,
+      id: string,
+      options?: {
+        tab?: CandidateModalTabKey;
+        highlightFields?: Array<keyof CandidateBaseFields>;
+      }
+    ) => {
+      setActiveModule(mod);
+      setSelectedRecordId(id);
+      setSelectedJumpOptions(options ?? null);
+    },
+    []
+  );
 
   const clearSelection = useCallback(() => {
     setSelectedRecordId(null);
+    setSelectedJumpOptions(null);
   }, []);
 
   async function handleGoogleSignIn() {
@@ -259,9 +282,10 @@ function AuthenticatedWorkspace() {
             onNavigate={(mod) => {
               setActiveModule(mod);
               setSelectedRecordId(null);
+              setSelectedJumpOptions(null);
             }}
             onOpenImport={() => setImportModalOpen(true)}
-            onSelectCandidate={(id) => handleQuickSelect('underprocess', id)}
+            onSelectCandidate={(id, options) => handleQuickSelect('underprocess', id, options)}
           />
         )}
 
@@ -273,9 +297,18 @@ function AuthenticatedWorkspace() {
           />
         )}
 
+        {activeModule === 'recruitment_plan' && (
+          <RecruitmentPlanModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
         {activeModule === 'underprocess' && (
           <UnderprocessModule
             initialSelectedId={selectedRecordId}
+            initialTab={selectedJumpOptions?.tab}
+            initialHighlightFields={selectedJumpOptions?.highlightFields}
             onClearInitialSelection={clearSelection}
           />
         )}
@@ -296,6 +329,20 @@ function AuthenticatedWorkspace() {
 
         {activeModule === 'critical_position' && (
           <CriticalPositionModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'master_hr_record' && (
+          <MasterHRRecordModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'department_directory' && (
+          <DepartmentDirectoryModule
             initialSelectedId={selectedRecordId}
             onClearInitialSelection={clearSelection}
           />

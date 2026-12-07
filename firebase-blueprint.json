@@ -438,6 +438,121 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RecruitmentPlanRecord": {
+      "title": "RecruitmentPlanRecord",
+      "description": "Manpower contract slot and SALT requisition tracking row in the Recruitment Plan.",
+      "type": "object",
+      "properties": {
+        "rowOrder": { "type": "number" },
+        "srNo": { "type": "string", "maxLength": 20 },
+        "saltNo": { "type": "string", "maxLength": 160 },
+        "dateReqRaised": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 120 },
+        "saltPosition": { "type": "string", "maxLength": 200 },
+        "actualPosition": { "type": "string", "maxLength": 200 },
+        "contractNo": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "maxLength": 80 },
+        "joiningDate": { "type": "string", "maxLength": 60 },
+        "badgeNo": { "type": "string", "maxLength": 60 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rowOrder", "department", "contractNo", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "MasterHREmployeeRecord": {
+      "title": "MasterHREmployeeRecord",
+      "description": "Master HR employee roster record across All Employees (29 columns).",
+      "type": "object",
+      "properties": {
+        "rowOrder": { "type": "number" },
+        "srNo": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 160 },
+        "department": { "type": "string", "maxLength": 120 },
+        "position": { "type": "string", "maxLength": 200 },
+        "badgeNo": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 120 },
+        "doj": { "type": "string", "maxLength": 60 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "saltNumber": { "type": "string", "maxLength": 80 },
+        "agent": { "type": "string", "maxLength": 120 },
+        "visa": { "type": "string", "maxLength": 120 },
+        "visaNumber": { "type": "string", "maxLength": 80 },
+        "contractor": { "type": "string", "maxLength": 80 },
+        "contractorDesc": { "type": "string", "maxLength": 160 },
+        "mobileNumber": { "type": "string", "maxLength": 120 },
+        "countryNumber": { "type": "string", "maxLength": 80 },
+        "ksaNumber": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "companyEmail": { "type": "string", "maxLength": 160 },
+        "temporaryPassword": { "type": "string", "maxLength": 100 },
+        "manager": { "type": "string", "maxLength": 120 },
+        "costCenter": { "type": "string", "maxLength": 60 },
+        "managerEmail": { "type": "string", "maxLength": 160 },
+        "iqamaNumber": { "type": "string", "maxLength": 60 },
+        "iqamaProfession": { "type": "string", "maxLength": 120 },
+        "iqamaExpiryDate": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "maxLength": 300 },
+        "shortAddress": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rowOrder", "srNo", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "MasterHRTempIdRecord": {
+      "title": "MasterHRTempIdRecord",
+      "description": "Master HR temporary badge / onboarding employee record (16 columns).",
+      "type": "object",
+      "properties": {
+        "rowOrder": { "type": "number" },
+        "srNo": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 160 },
+        "department": { "type": "string", "maxLength": 120 },
+        "position": { "type": "string", "maxLength": 200 },
+        "badgeNo": { "type": "string", "maxLength": 60 },
+        "project": { "type": "string", "maxLength": 160 },
+        "dojArrivalDate": { "type": "string", "maxLength": 60 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "contractor": { "type": "string", "maxLength": 120 },
+        "contactNumber": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "companyEmail": { "type": "string", "maxLength": 160 },
+        "temporaryPassword": { "type": "string", "maxLength": 100 },
+        "manager": { "type": "string", "maxLength": 120 },
+        "costCenter": { "type": "string", "maxLength": 60 },
+        "managerEmail": { "type": "string", "maxLength": 160 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rowOrder", "srNo", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "DepartmentDirectoryRecord": {
+      "title": "DepartmentDirectoryRecord",
+      "description": "Department stakeholder contact record (HOD, Manager, Member) used for department routing and notifications.",
+      "type": "object",
+      "properties": {
+        "rowOrder": { "type": "number" },
+        "srNo": { "type": "string", "maxLength": 20 },
+        "department": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["HOD", "Manager", "Member"] },
+        "name": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rowOrder", "department", "role", "name", "email", "createdBy", "updatedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -452,6 +567,10 @@
     "/cv_lineup_history/{lineupId}": {
       "schema": { "$ref": "#/entities/CVLineupHistoryEntry" },
       "description": "Cross-department and client lineup history records for CV Tracker candidates, capturing outcomes and rejection reasons."
+    },
+    "/recruitment_plan/{planId}": {
+      "schema": { "$ref": "#/entities/RecruitmentPlanRecord" },
+      "description": "Manpower requisition and contract slot allocation rows in the Recruitment Plan."
     },
     "/candidates/{candidateId}": {
       "schema": { "$ref": "#/entities/CandidateRecord" },
@@ -504,6 +623,18 @@
     "/system_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
       "description": "Global application settings managed by administrators."
+    },
+    "/master_hr_employees/{empId}": {
+      "schema": { "$ref": "#/entities/MasterHREmployeeRecord" },
+      "description": "Master HR All Employees directory records."
+    },
+    "/master_hr_temp_ids/{tempId}": {
+      "schema": { "$ref": "#/entities/MasterHRTempIdRecord" },
+      "description": "Master HR Temporary ID employee records."
+    },
+    "/department_directory/{contactId}": {
+      "schema": { "$ref": "#/entities/DepartmentDirectoryRecord" },
+      "description": "Department stakeholder directory (HOD, Manager, Member) across operational departments."
     }
   }
 }

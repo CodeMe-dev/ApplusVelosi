@@ -12,19 +12,29 @@ import { AlertTriangle, ArrowRight, Calendar, FileSpreadsheet } from 'lucide-rea
 import { useAppData } from '../context/AppDataContext';
 import {
   computeDaysPassed,
+  getCandidateOverdueActionItems,
   getCandidateOverdueAlerts,
+  getPrimaryOverdueAction,
   isCandidateAwaitingBiometric,
   isCandidateAwaitingMedical,
   isCandidateAwaitingTravel,
   isCandidateUnderVisa,
   MOBILIZATION_STAGES,
+  type CandidateBaseFields,
+  type CandidateModalTabKey,
   type ModuleKey,
 } from '../types/mobilization';
 
 interface DashboardModuleProps {
   onNavigate: (mod: ModuleKey) => void;
   onOpenImport: () => void;
-  onSelectCandidate: (id: string) => void;
+  onSelectCandidate: (
+    id: string,
+    options?: {
+      tab?: CandidateModalTabKey;
+      highlightFields?: Array<keyof CandidateBaseFields>;
+    }
+  ) => void;
 }
 
 export function DashboardModule({
@@ -56,11 +66,15 @@ export function DashboardModule({
     const awaitingTravel = activeUnderprocess.filter(isCandidateAwaitingTravel).length;
 
     const overdueList = activeUnderprocess
-      .map((c) => ({
-        candidate: c,
-        alerts: getCandidateOverdueAlerts(c, settings.overdueDaysThreshold),
-        daysPassed: computeDaysPassed(c.interviewResultSentDate, c.daysPassed),
-      }))
+      .map((c) => {
+        const actionItems = getCandidateOverdueActionItems(c, settings.overdueDaysThreshold);
+        return {
+          candidate: c,
+          alerts: actionItems.map((item) => item.label),
+          actionItems,
+          daysPassed: computeDaysPassed(c.interviewResultSentDate, c.daysPassed),
+        };
+      })
       .filter((item) => item.alerts.length > 0)
       .sort((a, b) => b.daysPassed - a.daysPassed);
 
@@ -453,11 +467,18 @@ export function DashboardModule({
         </section>
 
         <section className="lg:col-span-4 bg-white border border-[#E3E3E3] rounded-xl p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
-            <h2 className="font-display text-sm font-bold text-[#111111]">
-              Overdue & Pending Actions
-            </h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
+              <h2 className="font-display text-sm font-bold text-[#111111]">
+                Overdue & Pending Actions
+              </h2>
+            </div>
+            {metrics.overdueList.length > 0 && (
+              <span className="text-[11px] font-medium text-[#64748B]">
+                Click to jump
+              </span>
+            )}
           </div>
           {metrics.overdueList.length === 0 ? (
             <p className="text-xs text-[#64748B] py-6 text-center">
@@ -465,19 +486,53 @@ export function DashboardModule({
             </p>
           ) : (
             <div className="divide-y divide-[#E3E3E3]">
-              {metrics.overdueList.slice(0, 7).map(({ candidate, alerts }) => (
-                <button
-                  key={candidate.id}
-                  type="button"
-                  onClick={() => onSelectCandidate(candidate.id)}
-                  className="w-full text-left py-2.5 hover:bg-[#FEF2F2]/50 -mx-2 px-2 rounded cursor-pointer"
-                >
-                  <p className="text-xs font-semibold text-[#111111]">{candidate.name}</p>
-                  <p className="text-[11px] text-[#DC2626] mt-0.5">
-                    {alerts.slice(0, 2).join(' · ')}
-                  </p>
-                </button>
-              ))}
+              {metrics.overdueList.slice(0, 7).map(({ candidate, actionItems }) => {
+                const primaryTarget = getPrimaryOverdueAction(
+                  candidate,
+                  settings.overdueDaysThreshold
+                );
+                return (
+                  <div
+                    key={candidate.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectCandidate(candidate.id, primaryTarget)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectCandidate(candidate.id, primaryTarget);
+                      }
+                    }}
+                    className="w-full text-left py-2.5 hover:bg-[#FEF2F2]/50 -mx-2 px-2 rounded cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {candidate.name}
+                      </p>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#DC2626] shrink-0 opacity-75" />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {actionItems.slice(0, 3).map((item) => (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectCandidate(candidate.id, {
+                              tab: item.tab,
+                              highlightFields: item.highlightFields,
+                            });
+                          }}
+                          title={`Jump to ${item.label} (optional update)`}
+                          className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded cursor-pointer"
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
