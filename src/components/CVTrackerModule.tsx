@@ -5,6 +5,7 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
@@ -29,24 +30,34 @@ import {
 import { useAppData } from '../context/AppDataContext';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
+  CV_PIPELINE_BASE_UNC,
+  UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+  buildCVPipelineFolderPath,
   buildCandidateFolderPath,
   buildCandidateFolderProtocolUrl,
+  buildCandidateFolderTransferProtocolUrl,
   sanitizeFolderSegment,
   sanitizeLocalFileName,
 } from '../utils/candidateFolder';
 import {
   addOrReplaceResumeLocalFile,
   appendCandidateLocalDocuments,
+  copyCandidateLocalFiles,
   deleteCandidateLocalFiles,
   deleteSingleCandidateLocalDoc,
+  ensureDirPermission,
   getCandidateDocSummaryMap,
   getCandidateLocalFiles,
-  loadLocalBaseDirHandle,
-  readCandidateFilesFromLocalDir,
+  loadCVPipelineBaseDirHandle,
+  readStructuredCandidateFilesFromLocalDir,
   replaceCandidateLocalFiles,
-  saveLocalBaseDirHandle,
+  resolveConnectedStageBaseHandle,
+  resolveStageDirFromHandle,
+  saveCVPipelineBaseDirHandle,
   setCandidateDocAsResume,
   storedDocToFile,
+  transferCandidateStageFolder,
+  writeCVPipelineDocsToLocalDir,
   type CandidateDocSummary,
   type LocalDirHandleLike,
   type StoredCandidateDoc,
@@ -76,10 +87,14 @@ import {
   type CVTrackerEditSection,
   type CVTrackerRecord,
 } from '../types/mobilization';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 import {
   capitalizeUserTextOnCommit,
+  formatDepartmentList,
+  getPrimaryDepartment,
   mergeUniqueDropdownOptions,
+  parseDepartmentList,
 } from '../utils/textFormat';
 
 interface CVTrackerModuleProps {
@@ -104,6 +119,48 @@ function mergeUniqueOptions(
   ...sources: Array<ReadonlyArray<string | undefined | null> | undefined>
 ): string[] {
   return mergeUniqueDropdownOptions(...sources);
+}
+
+interface FieldFilterOption {
+  value: string;
+  count: number;
+}
+
+interface FieldFilterSummary {
+  options: FieldFilterOption[];
+  blankCount: number;
+}
+
+function buildFieldFilterSummary(
+  rows: ReadonlyArray<CVTrackerRecord>,
+  getter: (r: CVTrackerRecord) => string | undefined | null,
+  sortMode: 'count' | 'alpha' = 'count'
+): FieldFilterSummary {
+  const buckets = new Map<string, FieldFilterOption>();
+  let blankCount = 0;
+
+  for (const r of rows) {
+    const val = (getter(r) || '').trim();
+    if (!val) {
+      blankCount += 1;
+      continue;
+    }
+    const key = val.toLowerCase();
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      buckets.set(key, { value: val, count: 1 });
+    }
+  }
+
+  const options = Array.from(buckets.values()).sort((a, b) =>
+    sortMode === 'alpha'
+      ? a.value.localeCompare(b.value)
+      : b.count - a.count || a.value.localeCompare(b.value)
+  );
+
+  return { options, blankCount };
 }
 
 const DATE_FIELDS = new Set<keyof CVTrackerBaseFields>([
@@ -288,11 +345,14 @@ export function CVTrackerModule({
     cvTracker,
     cvLineupHistory,
     criticalPositions,
+    departmentDirectory,
     candidates,
     profile,
     permissions,
+    cvTrackerSyncing,
     notify,
     getDropdownOptions,
+    resolveAssignedSalt,
   } = useAppData();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -319,11 +379,25 @@ export function CVTrackerModule({
   const [showAllSections, setShowAllSections] = useState(false);
   const [formState, setFormState] = useState<CVTrackerBaseFields>(EMPTY_CV_TRACKER_FIELDS);
   const [saving, setSaving] = useState(false);
+  const [promptDocsBeforeSave, setPromptDocsBeforeSave] = useState(false);
+  const [deptPickerOpen, setDeptPickerOpen] = useState(false);
+  const [customDeptInput, setCustomDeptInput] = useState('');
+  const deptPickerRef = useRef<HTMLDivElement>(null);
   const [confirmMobilize, setConfirmMobilize] = useState(false);
   const [mobilizing, setMobilizing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [customInputFields, setCustomInputFields] = useState<Set<string>>(() => new Set());
+
+  const resolvedFormSalt = useMemo(() => {
+    const matched = resolveAssignedSalt(formState.candidateName);
+    if (matched) return matched;
+    const sameOriginal =
+      editingRecord &&
+      formState.candidateName.trim().toLowerCase() ===
+        editingRecord.candidateName.trim().toLowerCase();
+    return sameOriginal ? editingRecord.saltNumber : '';
+  }, [resolveAssignedSalt, formState.candidateName, editingRecord]);
 
   function enableCustomInput(fieldKey: string) {
     setCustomInputFields((prev) => {
@@ -401,23 +475,26 @@ export function CVTrackerModule({
 
   useEffect(() => {
     void refreshDocSummaryMap();
-    void loadLocalBaseDirHandle().then((handle) => {
+    void loadCVPipelineBaseDirHandle().then((handle) => {
       if (handle) setLocalBaseDirHandle(handle);
     });
   }, []);
 
-  // Close columns popover on outside click
+  // Close columns / multi-department popovers on outside click
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (columnMenuRef.current && !columnMenuRef.current.contains(e.target as Node)) {
         setColumnMenuOpen(false);
       }
+      if (deptPickerRef.current && !deptPickerRef.current.contains(e.target as Node)) {
+        setDeptPickerOpen(false);
+      }
     }
-    if (columnMenuOpen) {
+    if (columnMenuOpen || deptPickerOpen) {
       document.addEventListener('mousedown', handleClickOutside);
       return () => document.removeEventListener('mousedown', handleClickOutside);
     }
-  }, [columnMenuOpen]);
+  }, [columnMenuOpen, deptPickerOpen]);
 
   // Handle cross-module search deep-link selection
   useEffect(() => {
@@ -444,106 +521,152 @@ export function CVTrackerModule({
     lineupFilter,
   ]);
 
-  // Dynamic filter option lists
-  const departmentOptions = useMemo(() => {
-    return mergeUniqueOptions(
-      getDropdownOptions('departments'),
-      criticalPositions.map((p) => p.department),
-      cvTracker.map((r) => r.departments),
-      cvLineupHistory.map((h) => h.department),
-      STANDARD_MASTER_DATA_CATALOG.departments
-    ).sort((a, b) => a.localeCompare(b));
-  }, [criticalPositions, cvLineupHistory, cvTracker, getDropdownOptions]);
+  const directoryDepartmentNames = useMemo(() => {
+    const source =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    return source.map((d) => d.department);
+  }, [departmentDirectory]);
 
-  const priorityOptions = useMemo(() => {
-    return mergeUniqueOptions(
-      ['Top', 'Urgent', 'High', 'Medium', 'Low'],
-      cvTracker.map((r) => r.priority)
-    );
-  }, [cvTracker]);
-
-  const hiringStatusOptions = useMemo(() => {
-    return mergeUniqueOptions(
-      [
-        'CV Review',
-        'Recruitment Interview',
-        'Department Shortlisting',
-        'Department Interview',
-        'Client Interview',
-        'Offer Stage',
-        'Mobilization',
-        'Closed / Rejected',
-      ],
-      cvTracker.map((r) => r.statusOfHiringProcess)
-    );
-  }, [cvTracker]);
-
-  const offerStatusOptions = useMemo(() => {
-    return mergeUniqueOptions(
-      ['Issued', 'Accepted', 'Declined', 'Revised', 'Pending Approval', 'Negotiating'],
-      cvTracker.map((r) => r.offerStatus)
-    );
-  }, [cvTracker]);
-
-  const interviewStatusDeptSummary = useMemo(() => {
-    const counts = new Map<string, number>();
+  // Dynamic filter summaries derived strictly from live cvTracker records
+  const departmentFilterSummary = useMemo(() => {
+    const buckets = new Map<string, FieldFilterOption>();
     let blankCount = 0;
 
     for (const r of cvTracker) {
-      const val = (r.interviewStatusDept || '').trim();
-      if (!val) {
+      const depts = parseDepartmentList(r.departments);
+      if (depts.length === 0) {
         blankCount += 1;
-      } else {
-        counts.set(val, (counts.get(val) ?? 0) + 1);
+        continue;
+      }
+      const seenInRow = new Set<string>();
+      for (const rawDept of depts) {
+        const val = rawDept.trim();
+        if (!val) continue;
+        const key = val.toLowerCase();
+        if (seenInRow.has(key)) continue;
+        seenInRow.add(key);
+        const existing = buckets.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          buckets.set(key, { value: val, count: 1 });
+        }
       }
     }
 
-    const standardOrder = [
-      'Pending for Interview',
-      'Accepted for Mobilization',
-      'Accepted for Client Interview',
-      'Rejected',
-    ];
-    for (const std of standardOrder) {
-      if (!counts.has(std)) counts.set(std, 0);
-    }
-
-    const options = Array.from(counts.entries())
-      .map(([status, count]) => ({ status, count }))
-      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
-
+    const options = Array.from(buckets.values()).sort((a, b) =>
+      a.value.localeCompare(b.value)
+    );
     return { options, blankCount };
   }, [cvTracker]);
 
-  const interviewStatusClientSummary = useMemo(() => {
-    const counts = new Map<string, number>();
-    let blankCount = 0;
+  const prioritySummary = useMemo(
+    () => buildFieldFilterSummary(cvTracker, (r) => r.priority, 'count'),
+    [cvTracker]
+  );
+
+  const hiringStatusSummary = useMemo(
+    () => buildFieldFilterSummary(cvTracker, (r) => r.statusOfHiringProcess, 'count'),
+    [cvTracker]
+  );
+
+  const offerStatusSummary = useMemo(
+    () => buildFieldFilterSummary(cvTracker, (r) => r.offerStatus, 'count'),
+    [cvTracker]
+  );
+
+  const mobilizationSummary = useMemo(() => {
+    const base = buildFieldFilterSummary(cvTracker, (r) => r.proceedToMobilization, 'count');
+    let alreadyMobilizedCount = 0;
+    let readyToMobilizeCount = 0;
 
     for (const r of cvTracker) {
-      const val = (r.interviewStatusClient || '').trim();
-      if (!val) {
-        blankCount += 1;
+      if (r.mobilizedCandidateId) {
+        alreadyMobilizedCount += 1;
       } else {
-        counts.set(val, (counts.get(val) ?? 0) + 1);
+        const p = (r.proceedToMobilization || '').trim().toLowerCase();
+        if (p === 'yes' || p.includes('proceed') || p.includes('ready')) {
+          readyToMobilizeCount += 1;
+        }
       }
     }
 
-    const standardOrder = [
-      'Pending for Interview',
-      'Scheduled',
-      'Selected',
-      'Rejected',
-    ];
-    for (const std of standardOrder) {
-      if (!counts.has(std)) counts.set(std, 0);
-    }
-
-    const options = Array.from(counts.entries())
-      .map(([status, count]) => ({ status, count }))
-      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
-
-    return { options, blankCount };
+    return {
+      ...base,
+      alreadyMobilizedCount,
+      readyToMobilizeCount,
+    };
   }, [cvTracker]);
+
+  const interviewStatusDeptSummary = useMemo(
+    () => buildFieldFilterSummary(cvTracker, (r) => r.interviewStatusDept, 'count'),
+    [cvTracker]
+  );
+
+  const interviewStatusClientSummary = useMemo(
+    () => buildFieldFilterSummary(cvTracker, (r) => r.interviewStatusClient, 'count'),
+    [cvTracker]
+  );
+
+  // Clear stale filter selections when live dataset changes
+  useEffect(() => {
+    if (cvTracker.length === 0) return;
+
+    const isInvalidSelection = (
+      current: string,
+      summary: FieldFilterSummary,
+      specialValues: string[] = []
+    ) => {
+      if (!current) return false;
+      if (specialValues.includes(current)) return false;
+      if (current === '__blank__') return summary.blankCount === 0;
+      const norm = current.trim().toLowerCase();
+      return !summary.options.some((opt) => opt.value.toLowerCase() === norm);
+    };
+
+    if (isInvalidSelection(deptFilter, departmentFilterSummary)) {
+      setDeptFilter('');
+    }
+    if (isInvalidSelection(priorityFilter, prioritySummary)) {
+      setPriorityFilter('');
+    }
+    if (isInvalidSelection(hiringStatusFilter, hiringStatusSummary)) {
+      setHiringStatusFilter('');
+    }
+    if (isInvalidSelection(interviewStatusDeptFilter, interviewStatusDeptSummary)) {
+      setInterviewStatusDeptFilter('');
+    }
+    if (isInvalidSelection(interviewStatusClientFilter, interviewStatusClientSummary)) {
+      setInterviewStatusClientFilter('');
+    }
+    if (isInvalidSelection(offerStatusFilter, offerStatusSummary)) {
+      setOfferStatusFilter('');
+    }
+    if (
+      isInvalidSelection(mobilizationFilter, mobilizationSummary, [
+        '__mobilized__',
+        '__ready__',
+      ])
+    ) {
+      setMobilizationFilter('');
+    }
+  }, [
+    cvTracker.length,
+    deptFilter,
+    priorityFilter,
+    hiringStatusFilter,
+    interviewStatusDeptFilter,
+    interviewStatusClientFilter,
+    offerStatusFilter,
+    mobilizationFilter,
+    departmentFilterSummary,
+    prioritySummary,
+    hiringStatusSummary,
+    interviewStatusDeptSummary,
+    interviewStatusClientSummary,
+    offerStatusSummary,
+    mobilizationSummary,
+  ]);
 
   // KPI metrics derived strictly from live cvTracker records
   const kpis = useMemo(() => {
@@ -647,14 +770,38 @@ export function CVTrackerModule({
     const q = searchQuery.trim().toLowerCase();
     return cvTracker
       .filter((r) => {
-        if (deptFilter && r.departments !== deptFilter) return false;
-        if (priorityFilter && r.priority !== priorityFilter) return false;
-        if (hiringStatusFilter && r.statusOfHiringProcess !== hiringStatusFilter) return false;
+        if (deptFilter) {
+          const depts = parseDepartmentList(r.departments);
+          if (deptFilter === '__blank__') {
+            if (depts.length > 0) return false;
+          } else {
+            const deptNorm = deptFilter.trim().toLowerCase();
+            if (!depts.some((d) => d.trim().toLowerCase() === deptNorm)) {
+              return false;
+            }
+          }
+        }
+        if (priorityFilter) {
+          const val = (r.priority || '').trim();
+          if (priorityFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== priorityFilter.trim().toLowerCase()) {
+            return false;
+          }
+        }
+        if (hiringStatusFilter) {
+          const val = (r.statusOfHiringProcess || '').trim();
+          if (hiringStatusFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== hiringStatusFilter.trim().toLowerCase()) {
+            return false;
+          }
+        }
         if (interviewStatusDeptFilter) {
           const val = (r.interviewStatusDept || '').trim();
           if (interviewStatusDeptFilter === '__blank__') {
             if (val) return false;
-          } else if (val.toLowerCase() !== interviewStatusDeptFilter.toLowerCase()) {
+          } else if (val.toLowerCase() !== interviewStatusDeptFilter.trim().toLowerCase()) {
             return false;
           }
         }
@@ -662,20 +809,30 @@ export function CVTrackerModule({
           const val = (r.interviewStatusClient || '').trim();
           if (interviewStatusClientFilter === '__blank__') {
             if (val) return false;
-          } else if (val.toLowerCase() !== interviewStatusClientFilter.toLowerCase()) {
+          } else if (val.toLowerCase() !== interviewStatusClientFilter.trim().toLowerCase()) {
             return false;
           }
         }
-        if (offerStatusFilter && r.offerStatus !== offerStatusFilter) return false;
+        if (offerStatusFilter) {
+          const val = (r.offerStatus || '').trim();
+          if (offerStatusFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== offerStatusFilter.trim().toLowerCase()) {
+            return false;
+          }
+        }
         if (mobilizationFilter) {
+          const val = (r.proceedToMobilization || '').trim();
           if (mobilizationFilter === '__mobilized__') {
             if (!r.mobilizedCandidateId) return false;
           } else if (mobilizationFilter === '__ready__') {
-            const p = (r.proceedToMobilization || '').toLowerCase();
+            const p = val.toLowerCase();
             if (r.mobilizedCandidateId || !(p === 'yes' || p.includes('proceed') || p.includes('ready'))) {
               return false;
             }
-          } else if (r.proceedToMobilization !== mobilizationFilter) {
+          } else if (mobilizationFilter === '__blank__') {
+            if (val) return false;
+          } else if (val.toLowerCase() !== mobilizationFilter.trim().toLowerCase()) {
             return false;
           }
         }
@@ -850,6 +1007,9 @@ export function CVTrackerModule({
     setShowAllSections(false);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setPromptDocsBeforeSave(false);
+    setDeptPickerOpen(false);
+    setCustomDeptInput('');
     setCustomInputFields(new Set());
     setLocalDocsReady(true);
     resetResumeParserState();
@@ -866,6 +1026,9 @@ export function CVTrackerModule({
     setShowAllSections(false);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setPromptDocsBeforeSave(false);
+    setDeptPickerOpen(false);
+    setCustomDeptInput('');
     setCustomInputFields(new Set());
     setLocalDocsReady(false);
     resetResumeParserState();
@@ -908,6 +1071,9 @@ export function CVTrackerModule({
     setEditingRecord(null);
     setConfirmMobilize(false);
     setConfirmDelete(false);
+    setPromptDocsBeforeSave(false);
+    setDeptPickerOpen(false);
+    setCustomDeptInput('');
     setCustomInputFields(new Set());
     resetResumeParserState();
     resetLineupFormState();
@@ -918,7 +1084,7 @@ export function CVTrackerModule({
     setConfirmDeleteLineupId(null);
     if (prefillFromForm) {
       const inferred = inferLineupOutcomeFromForm(formState);
-      setLineupDepartment(formState.departments || '');
+      setLineupDepartment(getPrimaryDepartment(formState.departments) || '');
       setLineupClientName(formState.recruitmentInterviewSendCvTo || '');
       setLineupPosition(formState.positionApplied || '');
       setLineupDate(
@@ -1010,14 +1176,22 @@ export function CVTrackerModule({
         if (lineupUpdateActiveDept) {
           setFormState((prev) => ({
             ...prev,
-            departments: normalizedDepartment,
+            departments:
+              formatDepartmentList([
+                ...parseDepartmentList(prev.departments),
+                normalizedDepartment,
+              ]) || normalizedDepartment,
             positionApplied: normalizedPosition || prev.positionApplied,
           }));
           setEditingRecord((prev) =>
             prev
               ? {
                   ...prev,
-                  departments: normalizedDepartment,
+                  departments:
+                    formatDepartmentList([
+                      ...parseDepartmentList(prev.departments),
+                      normalizedDepartment,
+                    ]) || normalizedDepartment,
                   positionApplied: normalizedPosition || prev.positionApplied,
                 }
               : prev
@@ -1079,12 +1253,12 @@ export function CVTrackerModule({
     row: CVTrackerRecord
   ): Promise<StoredCandidateDoc[]> {
     if (!localBaseDirHandle) return getCandidateLocalFiles(row.id);
-    const diskFiles = await readCandidateFilesFromLocalDir(
+    const diskEntries = await readStructuredCandidateFilesFromLocalDir(
       localBaseDirHandle,
-      row.departments,
+      getPrimaryDepartment(row.departments),
       row.candidateName
     );
-    if (diskFiles.length === 0) {
+    if (diskEntries.length === 0) {
       return getCandidateLocalFiles(row.id);
     }
 
@@ -1102,13 +1276,29 @@ export function CVTrackerModule({
       savedLocation: d.savedLocation,
     }));
 
-    const bestResume = !hasResumeAlready ? pickBestResumeFile(diskFiles) : null;
-    for (const f of diskFiles) {
+    const rootParseable = !hasResumeAlready
+      ? pickBestResumeFile(
+          diskEntries.filter((e) => e.role === 'resume').map((e) => e.file)
+        )
+      : null;
+
+    for (const entry of diskEntries) {
+      const f = entry.file;
       const idx = merged.findIndex((m) => m.file.name === f.name && m.file.size === f.size);
-      const role: 'resume' | 'document' = bestResume && f === bestResume ? 'resume' : 'document';
-      const loc = `Local folder (${localBaseDirHandle.name})`;
+      const role: 'resume' | 'document' =
+        entry.role === 'document'
+          ? 'document'
+          : rootParseable && f === rootParseable
+            ? 'resume'
+            : !hasResumeAlready && diskEntries.filter((e) => e.role === 'resume').length === 1
+              ? 'resume'
+              : 'document';
+      const loc =
+        role === 'document'
+          ? `Local folder (${localBaseDirHandle.name}\\...\\Documents)`
+          : `Local folder (${localBaseDirHandle.name})`;
       if (idx >= 0) {
-        merged[idx] = { ...merged[idx], file: f, savedLocation: loc };
+        merged[idx] = { ...merged[idx], file: f, role, savedLocation: loc };
       } else {
         merged.push({
           id: `${row.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1484,45 +1674,48 @@ export function CVTrackerModule({
       if (!baseHandle) {
         baseHandle = await dirPicker({ mode: 'readwrite' });
         setLocalBaseDirHandle(baseHandle);
-        void saveLocalBaseDirHandle(baseHandle);
+        void saveCVPipelineBaseDirHandle(baseHandle);
       }
 
-      let targetHandle: LocalDirectoryHandle = baseHandle;
-      const pathSegments: string[] = [baseHandle.name];
-
-      if (organizeLocalSubfolders) {
-        const deptSeg = sanitizeFolderSegment(overrideDepartment ?? formState.departments ?? '');
-        const candSeg = sanitizeFolderSegment(overrideCandidateName ?? formState.candidateName ?? '');
-        if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
-          targetHandle = await targetHandle.getDirectoryHandle(deptSeg, { create: true });
-          pathSegments.push(deptSeg);
+      if (typeof baseHandle.queryPermission === 'function') {
+        let perm = await baseHandle.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted' && typeof baseHandle.requestPermission === 'function') {
+          perm = await baseHandle.requestPermission({ mode: 'readwrite' });
         }
-        if (candSeg && targetHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
-          targetHandle = await targetHandle.getDirectoryHandle(candSeg, { create: true });
-          pathSegments.push(candSeg);
+        if (perm !== 'granted') {
+          throw new Error('Folder write permission was not granted.');
         }
       }
 
-      const folderLabel = pathSegments.join('\\');
-      for (const docItem of docsToSave) {
-        const safeFileName = sanitizeLocalFileName(docItem.file.name);
-        const fileHandle = await targetHandle.getFileHandle(safeFileName, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(docItem.file);
-        await writable.close();
-      }
+      const targetDept =
+        getPrimaryDepartment(overrideDepartment ?? formState.departments ?? '') || '';
+      const targetCand = overrideCandidateName ?? formState.candidateName ?? '';
+      const { folderLabel, documentsLabel, resumeCount, docCount } =
+        await writeCVPipelineDocsToLocalDir({
+          baseHandle,
+          department: targetDept,
+          candidateName: targetCand,
+          organizeSubfolders: organizeLocalSubfolders,
+          docs: docsToSave,
+        });
 
       if (!overrideDocs) {
         setCandidateLocalDocs((prev) =>
-          prev.map((d) => ({ ...d, savedLocation: `Saved in ${folderLabel}` }))
+          prev.map((d) => ({
+            ...d,
+            savedLocation:
+              d.role === 'document'
+                ? `Saved in ${documentsLabel}`
+                : `Saved in ${folderLabel}`,
+          }))
         );
       }
       setLocalSaveNotice(
-        `Saved ${docsToSave.length} file${docsToSave.length === 1 ? '' : 's'} directly to "${folderLabel}" on your local drive.`
+        `Saved ${resumeCount} Resume${resumeCount === 1 ? '' : 's'} to "${folderLabel}" and ${docCount} Document${docCount === 1 ? '' : 's'} inside "${documentsLabel}".`
       );
       notify(
         'success',
-        `Saved ${docsToSave.length} candidate file${docsToSave.length === 1 ? '' : 's'} to ${folderLabel}.`
+        `Saved ${docsToSave.length} candidate file${docsToSave.length === 1 ? '' : 's'} to ${folderLabel} (Documents folder + Resume).`
       );
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
@@ -1536,24 +1729,39 @@ export function CVTrackerModule({
           prev.map((d) => ({ ...d, savedLocation: 'Downloaded to local PC' }))
         );
       }
-      setLocalSaveNotice(
-        'Direct folder selection is blocked inside an embedded preview frame, so files were saved via browser download instead. Open on your localhost tab (e.g. XAMPP) for 1-click folder saving.'
+      const targetUnc = buildCVPipelineFolderPath(
+        getPrimaryDepartment(overrideDepartment ?? formState.departments),
+        overrideCandidateName ?? formState.candidateName
       );
-      notify('info', 'Files saved to local Downloads (open in localhost tab for direct folder writing).');
+      setLocalSaveNotice(
+        `Direct folder writing is blocked inside an embedded preview frame, so files were downloaded locally instead. Open in a direct Chrome/Edge tab or move them into ${targetUnc} (Documents subfolder + Resume file).`
+      );
+      notify('info', 'Files saved to local Downloads (open in direct browser tab for 1-click folder writing).');
     } finally {
       setSavingToLocalDrive(false);
     }
   }
 
-  async function handleSave() {
+  async function handleSave(skipDocsPrompt = false) {
     if (!profile) return;
     if (!formState.candidateName.trim()) {
       notify('error', 'Candidate Name is required.');
       return;
     }
+
+    if (!editingRecord && !skipDocsPrompt && candidateLocalDocs.length === 0) {
+      setPromptDocsBeforeSave(true);
+      notify('info', 'Please add the candidate Resume and Documents before saving, or confirm Save Without Files.');
+      return;
+    }
+
+    setPromptDocsBeforeSave(false);
     setSaving(true);
     try {
-      const normalizedForm: CVTrackerBaseFields = { ...formState };
+      const normalizedForm: CVTrackerBaseFields = {
+        ...formState,
+        saltNumber: resolvedFormSalt,
+      };
       for (const col of CV_TRACKER_COLUMNS) {
         const k = col.key;
         if (
@@ -1568,6 +1776,34 @@ export function CVTrackerModule({
         if (typeof raw === 'string' && raw.trim()) {
           (normalizedForm as unknown as Record<string, unknown>)[k] =
             capitalizeUserTextOnCommit(raw);
+        }
+      }
+
+      let docsToPersist = candidateLocalDocs;
+      if (candidateLocalDocs.length > 0 && localBaseDirHandle) {
+        try {
+          const perm =
+            typeof localBaseDirHandle.queryPermission === 'function'
+              ? await localBaseDirHandle.queryPermission({ mode: 'readwrite' })
+              : 'granted';
+          if (perm === 'granted') {
+            const { folderLabel, documentsLabel } = await writeCVPipelineDocsToLocalDir({
+              baseHandle: localBaseDirHandle,
+              department: getPrimaryDepartment(normalizedForm.departments),
+              candidateName: normalizedForm.candidateName,
+              organizeSubfolders: organizeLocalSubfolders,
+              docs: candidateLocalDocs,
+            });
+            docsToPersist = candidateLocalDocs.map((d) => ({
+              ...d,
+              savedLocation:
+                d.role === 'document'
+                  ? `Saved in ${documentsLabel}`
+                  : `Saved in ${folderLabel}`,
+            }));
+          }
+        } catch {
+          // Non-blocking: files still persist in browser vault and can be saved via folder button
         }
       }
 
@@ -1590,8 +1826,8 @@ export function CVTrackerModule({
         );
       }
 
-      if (targetRecordId && (localDocsReady || candidateLocalDocs.length > 0)) {
-        await replaceCandidateLocalFiles(targetRecordId, candidateLocalDocs);
+      if (targetRecordId && (localDocsReady || docsToPersist.length > 0)) {
+        await replaceCandidateLocalFiles(targetRecordId, docsToPersist);
         await refreshDocSummaryMap();
       }
 
@@ -1615,9 +1851,51 @@ export function CVTrackerModule({
       const nextCandSrNo =
         candidates.reduce((max, c) => (c.srNo > max ? c.srNo : max), 0) + 1;
       const newCandId = await mobilizeCVTrackerToUnderprocess(profile, record, nextCandSrNo);
+
+      const targetDept = getPrimaryDepartment(record.departments) || 'General';
+      const targetCandFolderUnc = buildCandidateFolderPath(targetDept, record.candidateName);
+
+      // Copy browser-cached Resume & Documents to the new Underprocess candidate record
+      await copyCandidateLocalFiles(record.id, newCandId, targetCandFolderUnc).catch(() => 0);
+
+      // If File System directory handles are connected with readwrite access, transfer folder + create 9 subfolders
+      let folderTransferSummary = '';
+      try {
+        const cvHandle =
+          (localBaseDirHandle
+            ? await resolveStageDirFromHandle(localBaseDirHandle, 'cv_pipeline', false)
+            : null) || (await resolveConnectedStageBaseHandle('cv_pipeline', false));
+        const underprocessHandle = await resolveConnectedStageBaseHandle('underprocess', true);
+
+        if (
+          underprocessHandle &&
+          (await ensureDirPermission(underprocessHandle, 'readwrite', false))
+        ) {
+          if (cvHandle) {
+            await ensureDirPermission(cvHandle, 'readwrite', false);
+          }
+          const fallbackDocs = await getCandidateLocalFiles(record.id);
+          const transferRes = await transferCandidateStageFolder({
+            sourceBaseHandle: cvHandle,
+            destBaseHandle: underprocessHandle,
+            department: targetDept,
+            candidateName: record.candidateName,
+            requiredSubfolders: UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+            fallbackDocs,
+            removeSourceAfterCopy: true,
+          });
+          folderTransferSummary =
+            transferRes.status === 'transferred'
+              ? ` Folder transferred (${transferRes.movedFilesCount} file(s)) + 9 Underprocess subfolders created.`
+              : ` Created Underprocess folder + 9 subfolders (${transferRes.movedFilesCount} cached file(s)).`;
+        }
+      } catch {
+        // Non-blocking: Firestore mobilization succeeded; user can also run 1-Click Transfer in Underprocess
+      }
+
       notify(
         'success',
-        `${record.candidateName} mobilized to Underprocess (SR #${nextCandSrNo}).`
+        `${record.candidateName} mobilized to Underprocess (SR #${nextCandSrNo}).${folderTransferSummary}`
       );
       setModalOpen(false);
       setEditingRecord(null);
@@ -1676,12 +1954,13 @@ export function CVTrackerModule({
     [formState]
   );
 
-  // Unified dropdown option lists synced with Master Data, Critical Positions, standard catalog, and live CV Tracker entries
+  // Unified dropdown option lists synced with Department Directory, Master Data, Critical Positions, standard catalog, and live CV Tracker entries
   const datalistMap = useMemo(() => {
     const deptList = mergeUniqueOptions(
+      directoryDepartmentNames,
       getDropdownOptions('departments'),
       criticalPositions.map((p) => p.department),
-      cvTracker.map((r) => r.departments),
+      cvTracker.flatMap((r) => parseDepartmentList(r.departments)),
       cvLineupHistory.map((h) => h.department),
       STANDARD_MASTER_DATA_CATALOG.departments
     );
@@ -1967,6 +2246,187 @@ export function CVTrackerModule({
 
     const strVal = String(val ?? '');
 
+    if (col.key === 'departments') {
+      const selectedDepts = parseDepartmentList(strVal);
+      const availableDepts = mergeUniqueOptions(
+        dropdownOptions ?? [],
+        selectedDepts
+      );
+
+      const toggleDept = (deptName: string) => {
+        const exists = selectedDepts.some(
+          (d) => d.toLowerCase() === deptName.toLowerCase()
+        );
+        const next = exists
+          ? selectedDepts.filter((d) => d.toLowerCase() !== deptName.toLowerCase())
+          : [...selectedDepts, deptName];
+        handleFieldChange('departments', formatDepartmentList(next));
+      };
+
+      const addCustomDept = () => {
+        const formatted = capitalizeUserTextOnCommit(customDeptInput);
+        if (!formatted) return;
+        const next = [...selectedDepts, formatted];
+        handleFieldChange('departments', formatDepartmentList(next));
+        setCustomDeptInput('');
+      };
+
+      return (
+        <div key={col.key} className="relative" ref={deptPickerRef}>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label
+              htmlFor="cvt-field-departments"
+              className="block text-[11px] font-semibold text-[#334155]"
+            >
+              {col.header}
+            </label>
+            <span className="text-[10px] font-medium text-[#646469]">
+              {selectedDepts.length > 0
+                ? `${selectedDepts.length} selected`
+                : 'Multi-select'}
+            </span>
+          </div>
+
+          <div
+            id="cvt-field-departments"
+            role="button"
+            tabIndex={isDisabled ? -1 : 0}
+            aria-expanded={deptPickerOpen}
+            onClick={() => {
+              if (!isDisabled) setDeptPickerOpen((o) => !o);
+            }}
+            onKeyDown={(e) => {
+              if (isDisabled) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setDeptPickerOpen((o) => !o);
+              }
+            }}
+            className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white border rounded-lg flex items-center justify-between gap-2 ${
+              isDisabled
+                ? 'bg-[#F6F6F6] border-[#E3E3E3] cursor-not-allowed'
+                : deptPickerOpen
+                  ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20 cursor-pointer'
+                  : 'border-[#E3E3E3] hover:border-[#D4D4D8] cursor-pointer'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
+              {selectedDepts.length === 0 ? (
+                <span className="text-[#94A3B8] text-xs">
+                  Assign 1 or more Departments...
+                </span>
+              ) : (
+                selectedDepts.map((dept) => (
+                  <span
+                    key={dept}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold bg-[#FFF4ED] text-[#C84D00] border border-[#FFD2B3] rounded"
+                  >
+                    <span>{dept}</span>
+                    {!isDisabled && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${dept}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleDept(dept);
+                        }}
+                        className="text-[#C84D00] hover:text-[#9A3412] cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </span>
+                ))
+              )}
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[#646469] shrink-0 transition-transform ${
+                deptPickerOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </div>
+
+          {deptPickerOpen && !isDisabled && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute left-0 right-0 mt-1.5 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-40 p-2.5 space-y-2"
+            >
+              <div className="max-h-48 overflow-y-auto space-y-0.5 pr-1">
+                {availableDepts.map((dept) => {
+                  const isChecked = selectedDepts.some(
+                    (d) => d.toLowerCase() === dept.toLowerCase()
+                  );
+                  return (
+                    <label
+                      key={dept}
+                      className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors ${
+                        isChecked
+                          ? 'bg-[#FFF4ED] text-[#111111] font-semibold'
+                          : 'text-[#323233] hover:bg-[#F6F6F6]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleDept(dept)}
+                        className="rounded border-[#D4D4D8] accent-[#FF6900]"
+                      />
+                      <span className="truncate">{dept}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 border-t border-[#F0F0F0] flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={customDeptInput}
+                  onChange={(e) => setCustomDeptInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomDept();
+                    }
+                  }}
+                  placeholder="Add custom department..."
+                  className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-[#F6F6F6] border border-[#E3E3E3] rounded-md capitalize focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomDept}
+                  disabled={!customDeptInput.trim()}
+                  className="px-2.5 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] disabled:opacity-40 rounded-md cursor-pointer"
+                >
+                  Add
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 text-[11px]">
+                {selectedDepts.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleFieldChange('departments', '')}
+                    className="text-[#646469] hover:text-[#B91C1C] font-medium cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                ) : (
+                  <span className="text-[#646469]">Select 1 or more</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDeptPickerOpen(false)}
+                  className="px-2.5 py-1 font-semibold text-white bg-[#2C2C31] hover:bg-[#1E1E22] rounded-md cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     if (col.key === 'positionLevel' || (dropdownOptions && dropdownOptions.length > 0)) {
       const isPositionLevel = col.key === 'positionLevel';
       return (
@@ -2035,6 +2495,9 @@ export function CVTrackerModule({
       !SALARY_FIELDS.includes(col.key) &&
       !NON_CAPITALIZED_CV_FIELDS.has(col.key);
 
+    const isSaltField = col.key === 'saltNumber';
+    const displayInputValue = isSaltField ? resolvedFormSalt : strVal;
+
     return (
       <div key={col.key}>
         <label
@@ -2047,33 +2510,47 @@ export function CVTrackerModule({
         <input
           id={`cvt-field-${col.key}`}
           type={inputType}
-          value={strVal}
-          onChange={(e) => handleFieldChange(col.key, e.target.value)}
+          value={displayInputValue}
+          onChange={(e) => {
+            if (isSaltField) return;
+            handleFieldChange(col.key, e.target.value);
+          }}
           onBlur={(e) => {
             if (!shouldCapitalize) return;
             const formatted = capitalizeUserTextOnCommit(e.target.value);
             if (formatted !== e.target.value) handleFieldChange(col.key, formatted);
           }}
-          disabled={isDisabled}
+          disabled={isDisabled || isSaltField}
           placeholder={
-            col.key === 'timeStart'
-              ? 'e.g. 09:00 AM'
-              : col.key === 'timeEnd'
-                ? 'e.g. 10:00 AM'
-                : col.key === 'age'
-                  ? 'e.g. 32'
-                  : col.key === 'totalYearsExperience'
-                    ? 'e.g. 8 years'
-                    : col.key === 'education'
-                      ? 'e.g. B.E. Mechanical Engineering'
-                      : SALARY_FIELDS.includes(col.key)
-                        ? '0.00'
-                        : ''
+            isSaltField
+              ? 'Assigned in Recruitment Plan'
+              : col.key === 'timeStart'
+                ? 'e.g. 09:00 AM'
+                : col.key === 'timeEnd'
+                  ? 'e.g. 10:00 AM'
+                  : col.key === 'age'
+                    ? 'e.g. 32'
+                    : col.key === 'totalYearsExperience'
+                      ? 'e.g. 8 years'
+                      : col.key === 'education'
+                        ? 'e.g. B.E. Mechanical Engineering'
+                        : SALARY_FIELDS.includes(col.key)
+                          ? '0.00'
+                          : ''
           }
           className={`w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6] ${
+            isSaltField ? 'font-mono text-[#475569] cursor-not-allowed' : ''
+          } ${
             SALARY_FIELDS.includes(col.key) ? 'font-mono tabular-nums' : ''
           } ${shouldCapitalize ? 'capitalize' : ''}`}
         />
+        {isSaltField && (
+          <p className="mt-1 text-[10px] text-[#646469]">
+            {resolvedFormSalt
+              ? 'Matched from Recruitment Plan by candidate name.'
+              : 'Assigned only in Recruitment Plan (auto-fills when name matches).'}
+          </p>
+        )}
       </div>
     );
   }
@@ -2260,11 +2737,16 @@ export function CVTrackerModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
-            {departmentOptions.map((d) => (
-              <option key={d} value={d}>
-                {d}
+            {departmentFilterSummary.options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.value} ({opt.count})
               </option>
             ))}
+            {departmentFilterSummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({departmentFilterSummary.blankCount})
+              </option>
+            )}
           </select>
 
           <select
@@ -2274,11 +2756,16 @@ export function CVTrackerModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Priorities</option>
-            {priorityOptions.map((p) => (
-              <option key={p} value={p}>
-                {p}
+            {prioritySummary.options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.value} ({opt.count})
               </option>
             ))}
+            {prioritySummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({prioritySummary.blankCount})
+              </option>
+            )}
           </select>
 
           <select
@@ -2289,8 +2776,8 @@ export function CVTrackerModule({
           >
             <option value="">All Interview Status (Dept)</option>
             {interviewStatusDeptSummary.options.map((opt) => (
-              <option key={opt.status} value={opt.status}>
-                {opt.status} ({opt.count})
+              <option key={opt.value} value={opt.value}>
+                {opt.value} ({opt.count})
               </option>
             ))}
             {interviewStatusDeptSummary.blankCount > 0 && (
@@ -2308,8 +2795,8 @@ export function CVTrackerModule({
           >
             <option value="">All Interview Status (Client)</option>
             {interviewStatusClientSummary.options.map((opt) => (
-              <option key={opt.status} value={opt.status}>
-                {opt.status} ({opt.count})
+              <option key={opt.value} value={opt.value}>
+                {opt.value} ({opt.count})
               </option>
             ))}
             {interviewStatusClientSummary.blankCount > 0 && (
@@ -2326,11 +2813,16 @@ export function CVTrackerModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Hiring Statuses</option>
-            {hiringStatusOptions.map((s) => (
-              <option key={s} value={s}>
-                {s}
+            {hiringStatusSummary.options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.value} ({opt.count})
               </option>
             ))}
+            {hiringStatusSummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({hiringStatusSummary.blankCount})
+              </option>
+            )}
           </select>
 
           <select
@@ -2340,12 +2832,21 @@ export function CVTrackerModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Mobilization</option>
-            <option value="__mobilized__">Already Mobilized</option>
-            <option value="__ready__">Ready to Mobilize (Pending Handoff)</option>
-            <option value="Yes">Proceed to Mobilization: Yes</option>
-            <option value="No">Proceed to Mobilization: No</option>
-            {offerStatusOptions.length > 0 && (
-              <optgroup label="Filter Offer Status Separately Below" />
+            <option value="__mobilized__">
+              Already Mobilized ({mobilizationSummary.alreadyMobilizedCount})
+            </option>
+            <option value="__ready__">
+              Ready to Mobilize (Pending Handoff) ({mobilizationSummary.readyToMobilizeCount})
+            </option>
+            {mobilizationSummary.options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                Proceed: {opt.value} ({opt.count})
+              </option>
+            ))}
+            {mobilizationSummary.blankCount > 0 && (
+              <option value="__blank__">
+                Blank / Not Set ({mobilizationSummary.blankCount})
+              </option>
             )}
           </select>
         </div>
@@ -2359,7 +2860,7 @@ export function CVTrackerModule({
                 <strong className="font-mono tabular-nums">{cvTracker.length}</strong> records
               </span>
 
-              {offerStatusOptions.length > 0 && (
+              {(offerStatusSummary.options.length > 0 || offerStatusSummary.blankCount > 0) && (
                 <select
                   value={offerStatusFilter}
                   onChange={(e) => setOfferStatusFilter(e.target.value)}
@@ -2367,11 +2868,16 @@ export function CVTrackerModule({
                   className="px-2 py-1 text-[11px] bg-[#F6F6F6] border border-[#E3E3E3] rounded text-[#323233]"
                 >
                   <option value="">Offer Status: All</option>
-                  {offerStatusOptions.map((o) => (
-                    <option key={o} value={o}>
-                      Offer: {o}
+                  {offerStatusSummary.options.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      Offer: {opt.value} ({opt.count})
                     </option>
                   ))}
+                  {offerStatusSummary.blankCount > 0 && (
+                    <option value="__blank__">
+                      Offer: Blank / Not Set ({offerStatusSummary.blankCount})
+                    </option>
+                  )}
                 </select>
               )}
 
@@ -2398,62 +2904,22 @@ export function CVTrackerModule({
               </button>
             )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#646469]">Dept:</span>
-              {interviewStatusDeptSummary.options.slice(0, 4).map((opt) => {
-                const active =
-                  interviewStatusDeptFilter.toLowerCase() === opt.status.toLowerCase();
-                return (
-                  <button
-                    key={opt.status}
-                    type="button"
-                    onClick={() =>
-                      setInterviewStatusDeptFilter(active ? '' : opt.status)
-                    }
-                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
-                      active
-                        ? 'bg-[#FF6900] text-[#18181B] border-[#FF6900]'
-                        : 'bg-[#F6F6F6] text-[#323233] border-[#E3E3E3] hover:border-[#FF6900]'
-                    }`}
-                  >
-                    {opt.status}: {opt.count}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#646469]">Client:</span>
-              {interviewStatusClientSummary.options.slice(0, 4).map((opt) => {
-                const active =
-                  interviewStatusClientFilter.toLowerCase() === opt.status.toLowerCase();
-                return (
-                  <button
-                    key={opt.status}
-                    type="button"
-                    onClick={() =>
-                      setInterviewStatusClientFilter(active ? '' : opt.status)
-                    }
-                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
-                      active
-                        ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
-                        : 'bg-[#F6F6F6] text-[#323233] border-[#E3E3E3] hover:border-[#2C2C31]'
-                    }`}
-                  >
-                    {opt.status}: {opt.count}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
       </div>
 
       {/* Main 47-Column Data Table */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-        {filteredRows.length === 0 ? (
+        {cvTrackerSyncing && filteredRows.length === 0 ? (
+          <div className="py-16 px-6 text-center">
+            <Loader2 className="w-6 h-6 text-[#FF6900] animate-spin mx-auto mb-3" />
+            <p className="font-display text-sm font-bold text-[#111111]">
+              Updating CV Tracker dataset...
+            </p>
+            <p className="text-xs text-[#646469] mt-1 max-w-md mx-auto">
+              Replacing previous CV Tracker entries with the updated 1,544 candidate records.
+            </p>
+          </div>
+        ) : filteredRows.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <p className="font-display text-sm font-bold text-[#111111]">
               {cvTracker.length === 0
@@ -2576,6 +3042,17 @@ export function CVTrackerModule({
                               >
                                 {str}
                               </span>
+                            ) : col.key === 'departments' && str ? (
+                              <div className="flex items-center gap-1 overflow-hidden">
+                                {parseDepartmentList(str).map((dept) => (
+                                  <span
+                                    key={dept}
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#F6F6F6] text-[#323233] border border-[#E3E3E3] rounded shrink-0"
+                                  >
+                                    {dept}
+                                  </span>
+                                ))}
+                              </div>
                             ) : (
                               str || <span className="text-[#CBD5E1]">—</span>
                             )}
@@ -3014,7 +3491,17 @@ export function CVTrackerModule({
                                   <p className="text-xs font-bold text-[#111111]">
                                     {resumeParsing
                                       ? 'Reading resume section and filling candidate fields...'
-                                      : 'SALT Number, Departments, Position Applied, Position Level & Priority Add manually.'}
+                                      : 'Add Candidate Resume & Supporting Documents'}
+                                  </p>
+                                  <p className="text-[11px] text-[#646469] mt-0.5">
+                                    Saves Resume file &amp; <span className="font-semibold text-[#111111]">Documents</span> folder inside{' '}
+                                    <code className="font-mono text-[10px] text-[#C84D00]">
+                                      {CV_PIPELINE_BASE_UNC}
+                                      {'\\'}
+                                      {sanitizeFolderSegment(getPrimaryDepartment(formState.departments)) || '<Department>'}
+                                      {'\\'}
+                                      {sanitizeFolderSegment(formState.candidateName) || '<Candidate Name>'}
+                                    </code>
                                   </p>
                                 </div>
                               </div>
@@ -3027,17 +3514,17 @@ export function CVTrackerModule({
                                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
                                 >
                                   <FileText className="w-3.5 h-3.5" />
-                                  {resumeParsing ? 'Parsing CV...' : 'Upload CV / Docs'}
+                                  {resumeParsing ? 'Parsing CV...' : 'Add Resume (CV)'}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={resumeParsing}
                                   onClick={() => extraDocsInputRef.current?.click()}
                                   className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer disabled:opacity-60"
-                                  title="Add passport, certificates, or other candidate files to save locally without parsing"
+                                  title="Add passport, certificates, or other supporting files into the candidate Documents folder"
                                 >
                                   <FilePlus2 className="w-3.5 h-3.5 text-[#C84D00]" />
-                                  + Docs
+                                  + Add Documents
                                 </button>
                               </div>
                             </div>
@@ -3119,8 +3606,8 @@ export function CVTrackerModule({
                                         {savingToLocalDrive
                                           ? 'Saving...'
                                           : localBaseDirHandle
-                                            ? `Save All to "${localBaseDirHandle.name}"`
-                                            : 'Choose Local Folder & Save'}
+                                            ? `Save to "${localBaseDirHandle.name}"`
+                                            : 'Select "28. CV Pipeline" Folder & Save'}
                                       </button>
                                       {localBaseDirHandle && (
                                         <button
@@ -3143,13 +3630,13 @@ export function CVTrackerModule({
                                       className="rounded border-[#E3E3E3] accent-[#FF6900]"
                                     />
                                     <span>
-                                      Auto-create subfolder{' '}
+                                      Create Department (if missing) &amp; Candidate folder:{' '}
                                       <code className="px-1 py-0.5 bg-white border border-[#E3E3E3] rounded font-mono text-[10px]">
-                                        {sanitizeFolderSegment(formState.departments) || '<Department>'}
+                                        {sanitizeFolderSegment(getPrimaryDepartment(formState.departments)) || '<Department>'}
                                         {'\\'}
                                         {sanitizeFolderSegment(formState.candidateName) || '<Candidate Name>'}
                                       </code>{' '}
-                                      inside chosen folder
+                                      (Resume file + <code className="font-mono text-[10px]">\Documents</code> folder)
                                     </span>
                                   </label>
 
@@ -3167,15 +3654,31 @@ export function CVTrackerModule({
                                           <span className="text-[10px] font-mono text-[#646469] shrink-0">
                                             {formatFileSizeKb(docItem.file.size)}
                                           </span>
-                                          <span
-                                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border shrink-0 ${
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setCandidateLocalDocs((prev) =>
+                                                prev.map((d) =>
+                                                  d.id === docItem.id
+                                                    ? {
+                                                        ...d,
+                                                        role: d.role === 'resume' ? 'document' : 'resume',
+                                                      }
+                                                    : d
+                                                )
+                                              )
+                                            }
+                                            title="Click to switch between Resume file and Documents subfolder"
+                                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border shrink-0 cursor-pointer ${
                                               docItem.role === 'resume'
                                                 ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3]'
                                                 : 'bg-[#F6F6F6] text-[#646469] border-[#E3E3E3]'
                                             }`}
                                           >
-                                            {docItem.role === 'resume' ? 'Resume / CV' : 'Document'}
-                                          </span>
+                                            {docItem.role === 'resume'
+                                              ? 'Resume / CV (Root)'
+                                              : 'Document (\\Documents)'}
+                                          </button>
                                           {docItem.savedLocation && (
                                             <span className="text-[10px] font-semibold text-[#15803D] truncate max-w-[180px]">
                                               ✓ {docItem.savedLocation}
@@ -3254,11 +3757,11 @@ export function CVTrackerModule({
                                 <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[#E3E3E3]/80">
                                   <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
                                     <span className="font-semibold text-[#646469] shrink-0">
-                                      Shared Folder:
+                                      CV Pipeline Folder:
                                     </span>
-                                    <code className="px-1.5 py-0.5 bg-white border border-[#E3E3E3] rounded font-mono text-[10px] text-[#111111] truncate max-w-[340px]">
-                                      {buildCandidateFolderPath(
-                                        formState.departments,
+                                    <code className="px-1.5 py-0.5 bg-white border border-[#E3E3E3] rounded font-mono text-[10px] text-[#111111] truncate max-w-[360px]">
+                                      {buildCVPipelineFolderPath(
+                                        getPrimaryDepartment(formState.departments),
                                         formState.candidateName
                                       )}
                                     </code>
@@ -3266,13 +3769,13 @@ export function CVTrackerModule({
                                   <div className="flex items-center gap-1.5 shrink-0">
                                     <a
                                       href={buildCandidateFolderProtocolUrl(
-                                        buildCandidateFolderPath(
-                                          formState.departments,
+                                        buildCVPipelineFolderPath(
+                                          getPrimaryDepartment(formState.departments),
                                           formState.candidateName
                                         )
                                       )}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
-                                      title="Open candidate folder directly in Windows File Explorer"
+                                      title="Open candidate CV Pipeline folder directly in Windows File Explorer"
                                     >
                                       <ExternalLink className="w-3 h-3" />
                                       Open Folder
@@ -3280,8 +3783,8 @@ export function CVTrackerModule({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const p = buildCandidateFolderPath(
-                                          formState.departments,
+                                        const p = buildCVPipelineFolderPath(
+                                          getPrimaryDepartment(formState.departments),
                                           formState.candidateName
                                         );
                                         navigator.clipboard?.writeText(p).then(() => {
@@ -3373,28 +3876,55 @@ export function CVTrackerModule({
                         </div>
 
                         {confirmMobilize && !editingRecord.mobilizedCandidateId && (
-                          <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                            <p className="text-xs text-[#92400E] font-medium">
-                              Confirm mobilization of <strong>{editingRecord.candidateName}</strong>{' '}
-                              into Underprocess? (Save any unsaved field edits first if needed.)
-                            </p>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                disabled={mobilizing}
-                                onClick={() => setConfirmMobilize(false)}
-                                className="px-3 py-1.5 text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] rounded-md cursor-pointer"
+                          <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg space-y-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                              <p className="text-xs text-[#92400E] font-medium">
+                                Confirm mobilization of <strong>{editingRecord.candidateName}</strong>{' '}
+                                into Underprocess? Folder transfers to{' '}
+                                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-[#FDE68A]">
+                                  4. Mobilization\{getPrimaryDepartment(editingRecord.departments) || 'General'}\{editingRecord.candidateName}
+                                </code>{' '}
+                                with all 9 mobilization subfolders.
+                              </p>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={mobilizing}
+                                  onClick={() => setConfirmMobilize(false)}
+                                  className="px-3 py-1.5 text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] rounded-md cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={mobilizing}
+                                  onClick={() => void handleMobilize(editingRecord)}
+                                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md cursor-pointer disabled:opacity-60"
+                                >
+                                  {mobilizing ? 'Mobilizing...' : 'Confirm Mobilize'}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#FDE68A]">
+                              <span className="text-[10px] text-[#78350F]">
+                                Subfolders: {UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}
+                              </span>
+                              <a
+                                href={buildCandidateFolderTransferProtocolUrl({
+                                  fromPath: buildCVPipelineFolderPath(
+                                    getPrimaryDepartment(editingRecord.departments) || 'General',
+                                    editingRecord.candidateName
+                                  ),
+                                  toPath: buildCandidateFolderPath(
+                                    getPrimaryDepartment(editingRecord.departments) || 'General',
+                                    editingRecord.candidateName
+                                  ),
+                                  subfolders: UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+                                })}
+                                className="text-[11px] font-semibold text-[#C84D00] hover:underline shrink-0"
                               >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                disabled={mobilizing}
-                                onClick={() => void handleMobilize(editingRecord)}
-                                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md cursor-pointer disabled:opacity-60"
-                              >
-                                {mobilizing ? 'Mobilizing...' : 'Confirm Mobilize'}
-                              </button>
+                                Move Network Folder via Explorer (1-Click)
+                              </a>
                             </div>
                           </div>
                         )}
@@ -3878,6 +4408,56 @@ export function CVTrackerModule({
               )}
             </div>
 
+            {/* Prompt to add Resume & Documents before saving new CV record */}
+            {promptDocsBeforeSave && candidateLocalDocs.length === 0 && (
+              <div className="px-6 py-3 bg-[#FFF4ED] border-t border-[#FFD2B3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div className="text-xs text-[#7C2D12]">
+                  <p className="font-bold">Add Candidate Resume &amp; Supporting Documents?</p>
+                  <p className="text-[11px] mt-0.5">
+                    Attach the Resume file and Documents to save under{' '}
+                    <code className="font-mono">
+                      {buildCVPipelineFolderPath(
+                        getPrimaryDepartment(formState.departments),
+                        formState.candidateName
+                      )}
+                    </code>
+                    .
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPromptDocsBeforeSave(false);
+                      resumeInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Add Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPromptDocsBeforeSave(false);
+                      extraDocsInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 text-[#C84D00]" />
+                    + Documents
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSave(true)}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#646469] hover:text-[#111111] bg-white border border-[#E3E3E3] rounded-lg cursor-pointer"
+                  >
+                    Save Without Files
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Modal Footer */}
             <div className="px-6 py-3.5 bg-[#F6F6F6] border-t border-[#E3E3E3] flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -3952,7 +4532,7 @@ export function CVTrackerModule({
       <CandidateFolderModal
         isOpen={Boolean(folderTarget)}
         candidateName={folderTarget?.candidateName || ''}
-        department={folderTarget?.departments}
+        department={getPrimaryDepartment(folderTarget?.departments)}
         positionApplied={folderTarget?.positionApplied}
         saltNumber={folderTarget?.saltNumber}
         docs={folderDocs}
@@ -3960,6 +4540,7 @@ export function CVTrackerModule({
         canEdit={permissions.canEditCandidate}
         localBaseDirName={localBaseDirHandle?.name ?? null}
         savingToLocalDrive={savingToLocalDrive}
+        baseMode="cv_pipeline"
         onClose={() => {
           setFolderTarget(null);
           setFolderDocs([]);

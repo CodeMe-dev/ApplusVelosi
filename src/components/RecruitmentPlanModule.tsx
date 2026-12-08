@@ -97,6 +97,10 @@ export function RecruitmentPlanModule({
 }: RecruitmentPlanModuleProps) {
   const {
     recruitmentPlan,
+    cvTracker,
+    candidates,
+    newlyJoined,
+    masterHrEmployees,
     profile,
     permissions,
     getDropdownOptions,
@@ -224,6 +228,18 @@ export function RecruitmentPlanModule({
         STANDARD_MASTER_DATA_CATALOG.positions
       ),
     [activeRows, getDropdownOptions]
+  );
+
+  const candidateNameSuggestions = useMemo(
+    () =>
+      mergeUniqueDropdownOptions(
+        cvTracker.map((r) => r.candidateName),
+        candidates.map((c) => c.name),
+        newlyJoined.map((n) => n.name),
+        masterHrEmployees.map((e) => e.name),
+        activeRows.map((r) => r.name)
+      ),
+    [cvTracker, candidates, newlyJoined, masterHrEmployees, activeRows]
   );
 
   const departmentCounts = useMemo(() => {
@@ -1217,6 +1233,7 @@ export function RecruitmentPlanModule({
                     </label>
                     <input
                       type="text"
+                      list="rp-candidate-name-suggestions"
                       value={formState.name}
                       onChange={(e) =>
                         setFormState((s) => ({ ...s, name: e.target.value }))
@@ -1227,9 +1244,14 @@ export function RecruitmentPlanModule({
                           setFormState((s) => ({ ...s, name: formatted }));
                         }
                       }}
-                      placeholder="Leave blank if slot is vacant"
+                      placeholder="Select or type name (blank if vacant)"
                       className="w-full px-3 py-2 border border-[#E3E3E3] rounded-lg capitalize focus:outline-none focus:border-[#FF6900]"
                     />
+                    <datalist id="rp-candidate-name-suggestions">
+                      {candidateNameSuggestions.map((n) => (
+                        <option key={n} value={n} />
+                      ))}
+                    </datalist>
                   </div>
 
                   <div>

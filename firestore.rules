@@ -406,7 +406,7 @@ service cloud.firestore {
         && data.get('srNo', 0) is number && data.get('srNo', 0) >= 0 && data.get('srNo', 0) <= 1000000
         && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 160
         && data.get('positionApplied', '') is string && data.get('positionApplied', '').size() <= 160
-        && data.get('departments', '') is string && data.get('departments', '').size() <= 120
+        && data.get('departments', '') is string && data.get('departments', '').size() <= 500
         && data.get('age', '') is string && data.get('age', '').size() <= 20
         && data.get('totalYearsExperience', '') is string && data.get('totalYearsExperience', '').size() <= 60
         && data.get('education', '') is string && data.get('education', '').size() <= 240
@@ -629,6 +629,69 @@ service cloud.firestore {
         && isReqString(data, 'name', 1, 160)
         && isReqString(data, 'email', 3, 160)
         && isOptString(data, 'notes', 500)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSampleTable(data) {
+      return data.keys().hasAll([
+          'name', 'tableKind', 'columns',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'tableKind', 'parentTableId', 'description', 'columns',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'name', 1, 120)
+        && data.tableKind in ['main', 'sub']
+        && isOptString(data, 'parentTableId', 128)
+        && isOptString(data, 'description', 400)
+        && data.columns is list
+        && data.columns.size() >= 1
+        && data.columns.size() <= 30
+        && data.columns[0] is map
+        && data.columns[0].keys().hasAll(['id', 'label', 'type'])
+        && isReqString(data.columns[0], 'id', 1, 64)
+        && isReqString(data.columns[0], 'label', 1, 100)
+        && data.columns[0].type in ['text', 'number', 'date', 'link', 'lookup']
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSampleRow(data) {
+      return data.keys().hasAll([
+          'tableId', 'rowOrder', 'cells',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tableId', 'rowOrder', 'cells',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tableId)
+        && isReqNumber(data, 'rowOrder', 0, 1000000)
+        && data.cells is map
+        && data.cells.keys().size() <= 30
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSampleDocumentTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'content',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'content',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'name', 1, 160)
+        && isReqString(data, 'content', 1, 20000)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -1132,6 +1195,105 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(contactId) && canManageCandidates();
+    }
+
+    match /sample_tables/{tableId} {
+      allow get: if isValidId(tableId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(tableId)
+        && isValidSampleTable(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          !('parentTableId' in incoming())
+          || incoming().parentTableId == ''
+          || (
+            isValidId(incoming().parentTableId)
+            && exists(/databases/$(database)/documents/sample_tables/$(incoming().parentTableId))
+          )
+        );
+
+      allow update: if isValidId(tableId)
+        && isValidSampleTable(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          !('parentTableId' in incoming())
+          || incoming().parentTableId == ''
+          || (
+            isValidId(incoming().parentTableId)
+            && exists(/databases/$(database)/documents/sample_tables/$(incoming().parentTableId))
+          )
+        )
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'tableKind', 'parentTableId', 'description', 'columns',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(tableId) && canManageCandidates();
+    }
+
+    match /sample_rows/{rowId} {
+      allow get: if isValidId(rowId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(rowId)
+        && isValidSampleRow(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/sample_tables/$(incoming().tableId));
+
+      allow update: if isValidId(rowId)
+        && isValidSampleRow(incoming())
+        && canManageCandidates()
+        && incoming().tableId == existing().tableId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rowOrder', 'cells', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(rowId) && canManageCandidates();
+    }
+
+    match /sample_document_templates/{templateId} {
+      allow get, list: if isActiveUser();
+
+      allow create: if isValidId(templateId)
+        && isValidSampleDocumentTemplate(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(templateId)
+        && isValidSampleDocumentTemplate(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(templateId) && canManageCandidates();
     }
 
     match /test/connection {

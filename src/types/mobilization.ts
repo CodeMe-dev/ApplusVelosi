@@ -27,6 +27,7 @@ export type ModuleKey =
   | 'critical_position'
   | 'master_hr_record'
   | 'department_directory'
+  | 'sample'
   | 'reports'
   | 'users'
   | 'master_data'
@@ -1238,3 +1239,67 @@ export const EMPTY_DEPARTMENT_DIRECTORY_FIELDS: DepartmentDirectoryBaseFields = 
   email: '',
   notes: '',
 };
+
+// =========================================================================
+// SAMPLE DYNAMIC TABLES MODULE (MAIN TABLES + LINKED SUB-TABLES)
+// =========================================================================
+
+export type SampleTableKind = 'main' | 'sub';
+
+export type SampleColumnType = 'text' | 'number' | 'date' | 'link' | 'lookup';
+
+export interface SampleColumnDef {
+  id: string;
+  label: string;
+  type: SampleColumnType;
+  /** For 'link' and 'lookup': Main table ID to reference */
+  sourceTableId?: string;
+  /** For 'link': Column ID in the Main table whose values can be picked */
+  sourceColId?: string;
+  /** For 'lookup': Column ID in THIS sub-table whose value is matched against the Main table */
+  localMatchColId?: string;
+  /** For 'lookup': Key column ID in the Main table to match against */
+  sourceMatchColId?: string;
+  /** For 'lookup': Value column ID in the Main table to pull into this column */
+  sourceReturnColId?: string;
+}
+
+export interface SampleTableBaseFields {
+  name: string;
+  tableKind: SampleTableKind;
+  parentTableId: string;
+  description: string;
+  columns: SampleColumnDef[];
+}
+
+export interface SampleTableRecord extends SampleTableBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SampleTableRowBaseFields {
+  tableId: string;
+  rowOrder: number;
+  cells: Record<string, string>;
+}
+
+export interface SampleTableRowRecord extends SampleTableRowBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SampleDocumentTemplateRecord {
+  id: string;
+  name: string;
+  content: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}

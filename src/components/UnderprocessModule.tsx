@@ -29,10 +29,16 @@ import {
   type CandidateRecord,
 } from '../types/mobilization';
 import {
+  UNDERPROCESS_CANDIDATE_SUBFOLDERS,
   buildCandidateFolderPath,
   buildCandidateFolderProtocolUrl,
   WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
 } from '../utils/candidateFolder';
+import {
+  loadRecruitmentOOKRootDirHandle,
+  saveRecruitmentOOKRootDirHandle,
+  type LocalDirHandleLike,
+} from '../utils/localCandidateDocs';
 import { CandidateProfileModal } from './CandidateProfileModal';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
@@ -305,6 +311,41 @@ export function UnderprocessModule({
   >(undefined);
   const [showFolderSetup, setShowFolderSetup] = useState(false);
   const [copiedFolderSetup, setCopiedFolderSetup] = useState(false);
+  const [connectedRootName, setConnectedRootName] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadRecruitmentOOKRootDirHandle().then((h) => {
+      if (h) setConnectedRootName(h.name);
+    });
+  }, []);
+
+  async function handleConnectRecruitmentOOKRoot() {
+    const picker = (window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<LocalDirHandleLike>;
+    }).showDirectoryPicker;
+    if (!picker) {
+      notify(
+        'error',
+        'Direct folder connection requires Chrome or Edge in a top-level browser tab. Use the 1-Click PowerShell Explorer setup below instead.'
+      );
+      return;
+    }
+    try {
+      const handle = await picker({ mode: 'readwrite' });
+      await saveRecruitmentOOKRootDirHandle(handle);
+      setConnectedRootName(handle.name);
+      notify(
+        'success',
+        `Connected "${handle.name}" for automatic folder transfers & subfolder creation.`
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      notify(
+        'error',
+        'Browser preview iframe blocks direct folder picking; use the 1-Click Explorer Setup command or open in a full browser tab.'
+      );
+    }
+  }
 
   async function handleCopyFolderOpenerSetup() {
     try {
@@ -928,36 +969,48 @@ export function UnderprocessModule({
         </div>
 
         {showFolderSetup && (
-          <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2">
+          <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold">
-                Enable 1-Click Windows File Explorer Folder Open (One-Time Setup, No Admin Needed)
+                Enable 1-Click Windows File Explorer Folder Open &amp; Transfer (No Admin Needed)
               </p>
-              <button
-                type="button"
-                onClick={() => void handleCopyFolderOpenerSetup()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
-              >
-                {copiedFolderSetup ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                {copiedFolderSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup Command'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleConnectRecruitmentOOKRoot()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#FFD2B3] rounded-lg cursor-pointer"
+                  title="Optional (Chrome/Edge tab): Select \\KSA-VFS-01\Recruitment OOK once to auto-transfer folders silently on stage moves"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
+                  {connectedRootName
+                    ? `Connected: "${connectedRootName}"`
+                    : 'Connect "Recruitment OOK" Folder'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFolderOpenerSetup()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+                >
+                  {copiedFolderSetup ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedFolderSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup Command'}
+                </button>
+              </div>
             </div>
             <p className="text-[11px] text-[#323233] leading-relaxed">
               Chrome and Edge block direct <code className="font-mono font-semibold">file://</code>{' '}
-              links from web apps. Paste this command once into <strong>Windows PowerShell</strong>{' '}
+              links from web apps. Paste the 1-time command into <strong>Windows PowerShell</strong>{' '}
               (<strong>Win + X</strong> → <strong>Terminal / PowerShell</strong> → right-click →{' '}
-              <strong>Enter</strong>). After that, clicking <strong>Open</strong> on any candidate
-              opens{' '}
-              <code className="font-mono font-semibold">
-                \\KSA-VFS-01\Recruitment OOK\16. HR File - New hire\4.
-                Mobilization\&lt;Department&gt;\&lt;Candidate&gt;
-              </code>{' '}
-              straight in Windows File Explorer (tick <strong>Always allow</strong> when Chrome/Edge
-              prompts once).
+              <strong>Enter</strong>). After that, 1-click Explorer actions automatically create &amp;
+              transfer folders across{' '}
+              <code className="font-mono font-semibold">28. CV Pipeline</code> →{' '}
+              <code className="font-mono font-semibold">4. Mobilization</code> (with{' '}
+              <span className="font-mono">{UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}</span>) →{' '}
+              <code className="font-mono font-semibold">5. Joined Candidates</code> /{' '}
+              <code className="font-mono font-semibold">6. Rejected Candidates</code>.
             </p>
           </div>
         )}

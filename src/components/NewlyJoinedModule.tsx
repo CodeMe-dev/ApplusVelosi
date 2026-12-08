@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Clock, Download, Save, Search, X } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Save,
+  Search,
+  X,
+} from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { formatFriendlyFirestoreError } from '../firebase';
 import { exportCandidatesToExcel } from '../services/excelService';
@@ -10,6 +20,13 @@ import {
   updateNewlyJoinedRecord,
 } from '../services/firestoreService';
 import type { CandidateHistoryEntry, NewlyJoinedRecord } from '../types/mobilization';
+import {
+  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
+  buildCandidateFolderPath,
+  buildCandidateFolderProtocolUrl,
+  buildCandidateFolderTransferProtocolUrl,
+  buildJoinedCandidateFolderPath,
+} from '../utils/candidateFolder';
 import {
   capitalizeUserTextOnCommit,
   mergeUniqueDropdownOptions,
@@ -41,6 +58,8 @@ export function NewlyJoinedModule({
   const [editRemarks, setEditRemarks] = useState('');
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<CandidateHistoryEntry[]>([]);
+  const [copiedFolderPath, setCopiedFolderPath] = useState(false);
+  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
   useEffect(() => {
     if (initialSelectedId) {
@@ -242,12 +261,13 @@ export function NewlyJoinedModule({
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Outstanding Docs</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Transferred By</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Final Status</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Candidate Folder</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-[#64748B]">
+                  <td colSpan={10} className="px-6 py-12 text-center text-[#64748B]">
                     No newly joined employees recorded yet.
                   </td>
                 </tr>
@@ -279,6 +299,22 @@ export function NewlyJoinedModule({
                     <td className="px-4 py-3 text-[#475569] whitespace-nowrap">{n.transferredByName || '—'}</td>
                     <td className="px-4 py-3 font-semibold text-[#15803D] whitespace-nowrap">
                       {n.finalStatus || 'Joined'}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <a
+                        href={buildCandidateFolderProtocolUrl(
+                          buildJoinedCandidateFolderPath(n.department, n.name)
+                        )}
+                        onClick={(e) => e.stopPropagation()}
+                        title={`Open Joined Candidates folder: ${buildJoinedCandidateFolderPath(
+                          n.department,
+                          n.name
+                        )}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        <span>Open</span>
+                      </a>
                     </td>
                   </tr>
                 ))
@@ -321,6 +357,76 @@ export function NewlyJoinedModule({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {(() => {
+              const joinedPath = buildJoinedCandidateFolderPath(selected.department, selected.name);
+              const mobPath = buildCandidateFolderPath(selected.department, selected.name);
+              const openUrl = buildCandidateFolderProtocolUrl(joinedPath);
+              const transferUrl = buildCandidateFolderTransferProtocolUrl({
+                fromPath: mobPath,
+                toPath: joinedPath,
+              });
+              return (
+                <div className="px-6 py-2.5 bg-[#F0FDF4] border-b border-[#BBF7D0] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FolderOpen className="w-4 h-4 text-[#15803D] shrink-0" />
+                    <span className="font-semibold text-[#166534] shrink-0">Joined Folder:</span>
+                    <code
+                      title={joinedPath}
+                      className="px-2 py-0.5 bg-white border border-[#BBF7D0] rounded font-mono text-[11px] text-[#111111] truncate max-w-[400px]"
+                    >
+                      {joinedPath}
+                    </code>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <a
+                      href={openUrl}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open Folder
+                    </a>
+                    <a
+                      href={transferUrl}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#166534] bg-white hover:bg-[#DCFCE7] border border-[#86EFAC] rounded"
+                      title="Move candidate folder from 4. Mobilization to 5. Joined Candidates in Windows Explorer"
+                    >
+                      Move from Mobilization
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(joinedPath).then(() => {
+                          setCopiedFolderPath(true);
+                          setTimeout(() => setCopiedFolderPath(false), 2000);
+                          notify('success', `Copied path: ${joinedPath}`);
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded cursor-pointer"
+                    >
+                      {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                      {copiedFolderPath ? 'Copied' : 'Copy Path'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND).then(() => {
+                          setCopiedSetupCmd(true);
+                          setTimeout(() => setCopiedSetupCmd(false), 2500);
+                          notify(
+                            'success',
+                            'Copied 1-time Folder Opener & Transfer setup! Paste once in Windows PowerShell.'
+                          );
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
+                    >
+                      {copiedSetupCmd ? 'Setup Copied' : 'Enable 1-Click Open'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="p-6 overflow-y-auto flex-1 space-y-6">
               {/* Historical Mobilization Summary */}

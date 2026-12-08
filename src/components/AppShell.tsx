@@ -17,6 +17,7 @@ import {
   Search,
   Settings,
   Shield,
+  Table2,
   UserCheck,
   UserMinus,
   Users,
@@ -56,6 +57,7 @@ const NAV_ITEMS: Array<{
   { key: 'critical_position', label: 'Critical Position', icon: Briefcase },
   { key: 'master_hr_record', label: 'Master HR Record', icon: IdCard },
   { key: 'department_directory', label: 'Department', icon: Building2 },
+  { key: 'sample', label: 'Customize Table & Form', icon: Table2 },
   { key: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
   { key: 'users', label: 'User Management', icon: Shield, adminOnly: true },
   { key: 'master_data', label: 'Master Data', icon: Database },
@@ -83,6 +85,7 @@ export function AppShell({
     masterHrEmployees,
     masterHrTempIds,
     departmentDirectory,
+    sampleTables,
     settings,
     signInWithGoogle,
     signOutUser,
@@ -339,6 +342,7 @@ export function AppShell({
       departmentDirectory.length > 0
         ? departmentDirectory.length
         : DEPARTMENT_DIRECTORY_SEED.length,
+    sample: sampleTables.length,
   };
 
   const activeNavTitle =

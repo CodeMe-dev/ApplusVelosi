@@ -36,3 +36,46 @@ export function mergeUniqueDropdownOptions(
   }
   return Array.from(seen.values());
 }
+
+/**
+ * Splits a comma/semicolon/pipe-delimited departments string into deduplicated department names.
+ */
+export function parseDepartmentList(value: string | undefined | null): string[] {
+  if (!value) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const part of String(value).split(/[,;|]+/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push(trimmed);
+  }
+  return list;
+}
+
+/**
+ * Formats an array of department names into a deduplicated comma-separated string.
+ */
+export function formatDepartmentList(list: ReadonlyArray<string>): string {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of list) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+  }
+  return cleaned.join(', ');
+}
+
+/**
+ * Returns the first assigned department (used for single-folder UNC paths or mobilization target).
+ */
+export function getPrimaryDepartment(value: string | undefined | null): string {
+  return parseDepartmentList(value)[0] || '';
+}
+

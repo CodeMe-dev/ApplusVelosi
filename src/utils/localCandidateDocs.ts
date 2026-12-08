@@ -1,4 +1,9 @@
-import { sanitizeFolderSegment, sanitizeLocalFileName } from './candidateFolder';
+import {
+  UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+  type CandidateFolderStage,
+  sanitizeFolderSegment,
+  sanitizeLocalFileName,
+} from './candidateFolder';
 
 export interface StoredCandidateDoc {
   id: string;
@@ -19,6 +24,28 @@ export interface CandidateDocSummary {
   docCount: number;
 }
 
+export interface LocalDirEntryLike {
+  kind: 'file' | 'directory';
+  name: string;
+  getFile?: () => Promise<File>;
+  getDirectoryHandle?: (
+    name: string,
+    options?: { create?: boolean }
+  ) => Promise<LocalDirHandleLike>;
+  getFileHandle?: (
+    name: string,
+    options?: { create?: boolean }
+  ) => Promise<{
+    createWritable: () => Promise<{
+      write: (data: Blob) => Promise<void>;
+      close: () => Promise<void>;
+    }>;
+    getFile?: () => Promise<File>;
+  }>;
+  values?: () => AsyncIterable<LocalDirEntryLike>;
+  removeEntry?: (name: string, options?: { recursive?: boolean }) => Promise<void>;
+}
+
 export interface LocalDirHandleLike {
   name: string;
   queryPermission?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
@@ -37,11 +64,8 @@ export interface LocalDirHandleLike {
     }>;
     getFile?: () => Promise<File>;
   }>;
-  values?: () => AsyncIterable<{
-    kind: 'file' | 'directory';
-    name: string;
-    getFile?: () => Promise<File>;
-  }>;
+  values?: () => AsyncIterable<LocalDirEntryLike>;
+  removeEntry?: (name: string, options?: { recursive?: boolean }) => Promise<void>;
 }
 
 const DB_NAME = 'applus_candidate_vault_v1';
@@ -49,6 +73,10 @@ const DB_VERSION = 1;
 const STORE_FILES = 'candidate_files';
 const STORE_SETTINGS = 'settings';
 const BASE_DIR_KEY = 'local_base_dir_handle';
+const CV_PIPELINE_DIR_KEY = 'cv_pipeline_base_dir_handle';
+const JOINED_DIR_KEY = 'joined_base_dir_handle';
+const REJECTED_DIR_KEY = 'rejected_base_dir_handle';
+const RECRUITMENT_OOK_ROOT_KEY = 'recruitment_ook_root_dir_handle';
 
 function openVaultDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -296,31 +324,31 @@ export async function getCandidateDocSummaryMap(): Promise<Record<string, Candid
   }
 }
 
-export async function saveLocalBaseDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+async function saveHandleSetting(key: string, handle: LocalDirHandleLike | null): Promise<void> {
   try {
     const db = await openVaultDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_SETTINGS, 'readwrite');
       const store = tx.objectStore(STORE_SETTINGS);
       if (handle) {
-        store.put({ key: BASE_DIR_KEY, value: handle });
+        store.put({ key, value: handle });
       } else {
-        store.delete(BASE_DIR_KEY);
+        store.delete(key);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    // Some environments disallow persisting FileSystemHandle; ignore gracefully
+    // Ignore when FileSystemHandle cannot be serialized
   }
 }
 
-export async function loadLocalBaseDirHandle(): Promise<LocalDirHandleLike | null> {
+async function loadHandleSetting(key: string): Promise<LocalDirHandleLike | null> {
   try {
     const db = await openVaultDb();
     return await new Promise<LocalDirHandleLike | null>((resolve, reject) => {
       const tx = db.transaction(STORE_SETTINGS, 'readonly');
-      const req = tx.objectStore(STORE_SETTINGS).get(BASE_DIR_KEY);
+      const req = tx.objectStore(STORE_SETTINGS).get(key);
       req.onsuccess = () => {
         const record = req.result as { key: string; value?: LocalDirHandleLike } | undefined;
         resolve(record?.value ?? null);
@@ -332,11 +360,155 @@ export async function loadLocalBaseDirHandle(): Promise<LocalDirHandleLike | nul
   }
 }
 
+export function saveLocalBaseDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+  return saveHandleSetting(BASE_DIR_KEY, handle);
+}
+
+export function loadLocalBaseDirHandle(): Promise<LocalDirHandleLike | null> {
+  return loadHandleSetting(BASE_DIR_KEY);
+}
+
+export function saveCVPipelineBaseDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+  return saveHandleSetting(CV_PIPELINE_DIR_KEY, handle);
+}
+
+export function loadCVPipelineBaseDirHandle(): Promise<LocalDirHandleLike | null> {
+  return loadHandleSetting(CV_PIPELINE_DIR_KEY);
+}
+
+export function saveJoinedBaseDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+  return saveHandleSetting(JOINED_DIR_KEY, handle);
+}
+
+export function loadJoinedBaseDirHandle(): Promise<LocalDirHandleLike | null> {
+  return loadHandleSetting(JOINED_DIR_KEY);
+}
+
+export function saveRejectedBaseDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+  return saveHandleSetting(REJECTED_DIR_KEY, handle);
+}
+
+export function loadRejectedBaseDirHandle(): Promise<LocalDirHandleLike | null> {
+  return loadHandleSetting(REJECTED_DIR_KEY);
+}
+
+export function saveRecruitmentOOKRootDirHandle(handle: LocalDirHandleLike | null): Promise<void> {
+  return saveHandleSetting(RECRUITMENT_OOK_ROOT_KEY, handle);
+}
+
+export function loadRecruitmentOOKRootDirHandle(): Promise<LocalDirHandleLike | null> {
+  return loadHandleSetting(RECRUITMENT_OOK_ROOT_KEY);
+}
+
+export async function ensureDirPermission(
+  handle: LocalDirHandleLike | null,
+  mode: 'read' | 'readwrite' = 'readwrite',
+  requestIfNeeded = true
+): Promise<boolean> {
+  if (!handle) return false;
+  if (typeof handle.queryPermission !== 'function') return true;
+  try {
+    let perm = await handle.queryPermission({ mode });
+    if (perm !== 'granted' && requestIfNeeded && typeof handle.requestPermission === 'function') {
+      perm = await handle.requestPermission({ mode });
+    }
+    return perm === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function copyCandidateLocalFiles(
+  sourceCandidateId: string,
+  targetCandidateId: string,
+  savedLocationOverride?: string
+): Promise<number> {
+  if (!sourceCandidateId || !targetCandidateId || sourceCandidateId === targetCandidateId) {
+    return 0;
+  }
+  const sourceDocs = await getCandidateLocalFiles(sourceCandidateId);
+  if (sourceDocs.length === 0) return 0;
+
+  const existingTargetDocs = await getCandidateLocalFiles(targetCandidateId);
+  const existingKeys = new Set(existingTargetDocs.map((d) => `${d.fileName}::${d.size}`));
+  const combined: Array<{ id: string; file: File; role: 'resume' | 'document'; savedLocation?: string }> =
+    existingTargetDocs.map((d) => ({
+      id: d.id,
+      file: storedDocToFile(d),
+      role: d.role,
+      savedLocation: d.savedLocation,
+    }));
+
+  let added = 0;
+  for (const src of sourceDocs) {
+    const key = `${src.fileName}::${src.size}`;
+    if (existingKeys.has(key)) continue;
+    combined.push({
+      id: `${targetCandidateId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      file: storedDocToFile(src),
+      role: src.role,
+      savedLocation: savedLocationOverride ?? src.savedLocation,
+    });
+    existingKeys.add(key);
+    added += 1;
+  }
+
+  if (added > 0) {
+    await replaceCandidateLocalFiles(targetCandidateId, combined);
+  }
+  return added;
+}
+
+async function resolveExistingCandidateDir(
+  baseHandle: LocalDirHandleLike,
+  department: string,
+  candidateName: string
+): Promise<LocalDirHandleLike | null> {
+  const deptSeg = sanitizeFolderSegment(department || '');
+  const candSeg = sanitizeFolderSegment(candidateName || '');
+  let targetDir: LocalDirHandleLike = baseHandle;
+
+  if (candSeg && baseHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
+    let found = false;
+    if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+      try {
+        const deptDir = await baseHandle.getDirectoryHandle(deptSeg, { create: false });
+        targetDir = await deptDir.getDirectoryHandle(candSeg, { create: false });
+        found = true;
+      } catch {
+        // Fallback: try <Candidate> directly under baseHandle
+      }
+    }
+    if (!found) {
+      try {
+        targetDir = await baseHandle.getDirectoryHandle(candSeg, { create: false });
+        found = true;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return targetDir;
+}
+
 export async function readCandidateFilesFromLocalDir(
   baseHandle: LocalDirHandleLike,
   department: string,
   candidateName: string
 ): Promise<File[]> {
+  const structured = await readStructuredCandidateFilesFromLocalDir(
+    baseHandle,
+    department,
+    candidateName
+  );
+  return structured.map((item) => item.file);
+}
+
+export async function readStructuredCandidateFilesFromLocalDir(
+  baseHandle: LocalDirHandleLike,
+  department: string,
+  candidateName: string
+): Promise<Array<{ file: File; role: 'resume' | 'document' }>> {
   if (!baseHandle) return [];
   if (typeof baseHandle.queryPermission === 'function') {
     let perm = await baseHandle.queryPermission({ mode: 'read' });
@@ -346,44 +518,384 @@ export async function readCandidateFilesFromLocalDir(
     if (perm !== 'granted') return [];
   }
 
-  const deptSeg = sanitizeFolderSegment(department || '');
-  const candSeg = sanitizeFolderSegment(candidateName || '');
-  let targetDir: LocalDirHandleLike = baseHandle;
+  const targetDir = await resolveExistingCandidateDir(baseHandle, department, candidateName);
+  if (!targetDir || typeof targetDir.values !== 'function') return [];
 
-  // Try <Department>/<Candidate>, then <Candidate>, then directly in baseHandle if it matches candidate name
-  if (candSeg && baseHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
-    let found = false;
-    if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
-      try {
-        const deptDir = await baseHandle.getDirectoryHandle(deptSeg, { create: false });
-        targetDir = await deptDir.getDirectoryHandle(candSeg, { create: false });
-        found = true;
-      } catch {
-        // Try directly under baseHandle next
-      }
-    }
-    if (!found) {
-      try {
-        targetDir = await baseHandle.getDirectoryHandle(candSeg, { create: false });
-        found = true;
-      } catch {
-        return [];
-      }
-    }
-  }
-
-  if (typeof targetDir.values !== 'function') return [];
-  const files: File[] = [];
+  const collected: Array<{ file: File; role: 'resume' | 'document' }> = [];
   for await (const entry of targetDir.values()) {
     if (entry.kind === 'file' && typeof entry.getFile === 'function') {
       try {
-        files.push(await entry.getFile());
+        collected.push({ file: await entry.getFile(), role: 'resume' });
       } catch {
         // Skip unreadable entry
       }
     }
   }
-  return files;
+
+  try {
+    const docsDir = await targetDir.getDirectoryHandle('Documents', { create: false });
+    if (typeof docsDir.values === 'function') {
+      for await (const entry of docsDir.values()) {
+        if (entry.kind === 'file' && typeof entry.getFile === 'function') {
+          try {
+            collected.push({ file: await entry.getFile(), role: 'document' });
+          } catch {
+            // Skip unreadable entry
+          }
+        }
+      }
+    }
+  } catch {
+    // Documents subfolder may not exist yet
+  }
+
+  return collected;
+}
+
+export async function writeCVPipelineDocsToLocalDir(params: {
+  baseHandle: LocalDirHandleLike;
+  department: string;
+  candidateName: string;
+  organizeSubfolders: boolean;
+  docs: Array<{ file: File; role: 'resume' | 'document' }>;
+}): Promise<{ folderLabel: string; documentsLabel: string; resumeCount: number; docCount: number }> {
+  const { baseHandle, department, candidateName, organizeSubfolders, docs } = params;
+
+  let targetHandle: LocalDirHandleLike = baseHandle;
+  const pathSegments: string[] = [baseHandle.name];
+
+  if (organizeSubfolders) {
+    const deptSeg = sanitizeFolderSegment(department || '');
+    const candSeg = sanitizeFolderSegment(candidateName || '');
+
+    // If department folder is not available inside 28. CV Pipeline, create it; otherwise open existing
+    if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+      try {
+        targetHandle = await targetHandle.getDirectoryHandle(deptSeg, { create: false });
+      } catch {
+        targetHandle = await targetHandle.getDirectoryHandle(deptSeg, { create: true });
+      }
+      pathSegments.push(deptSeg);
+    }
+
+    // Create/open <Candidate Name> folder inside Department (or baseHandle if no dept)
+    if (candSeg && targetHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
+      try {
+        targetHandle = await targetHandle.getDirectoryHandle(candSeg, { create: false });
+      } catch {
+        targetHandle = await targetHandle.getDirectoryHandle(candSeg, { create: true });
+      }
+      pathSegments.push(candSeg);
+    }
+  }
+
+  // Always ensure a "Documents" folder exists inside the candidate folder
+  const documentsHandle = await targetHandle.getDirectoryHandle('Documents', { create: true });
+  const folderLabel = pathSegments.join('\\');
+  const documentsLabel = `${folderLabel}\\Documents`;
+
+  let resumeCount = 0;
+  let docCount = 0;
+
+  for (const docItem of docs) {
+    const safeFileName = sanitizeLocalFileName(docItem.file.name);
+    const destHandle = docItem.role === 'document' ? documentsHandle : targetHandle;
+    const fileHandle = await destHandle.getFileHandle(safeFileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(docItem.file);
+    await writable.close();
+    if (docItem.role === 'document') {
+      docCount += 1;
+    } else {
+      resumeCount += 1;
+    }
+  }
+
+  return { folderLabel, documentsLabel, resumeCount, docCount };
+}
+
+export async function resolveStageDirFromHandle(
+  baseHandle: LocalDirHandleLike,
+  stage: CandidateFolderStage,
+  createMissingStageFolders = false
+): Promise<LocalDirHandleLike | null> {
+  const lowerName = baseHandle.name.trim().toLowerCase();
+  const stageFolderName =
+    stage === 'cv_pipeline'
+      ? '28. CV Pipeline'
+      : stage === 'underprocess'
+        ? '4. Mobilization'
+        : stage === 'newly_joined'
+          ? '5. Joined Candidates'
+          : '6. Rejected Candidates';
+
+  if (lowerName === stageFolderName.toLowerCase()) {
+    return baseHandle;
+  }
+
+  try {
+    if (lowerName === '16. hr file - new hire') {
+      if (stage === 'cv_pipeline') return null;
+      return await baseHandle.getDirectoryHandle(stageFolderName, {
+        create: createMissingStageFolders,
+      });
+    }
+
+    if (lowerName === 'recruitment ook') {
+      if (stage === 'cv_pipeline') {
+        return await baseHandle.getDirectoryHandle('28. CV Pipeline', {
+          create: createMissingStageFolders,
+        });
+      }
+      const hrNewHire = await baseHandle.getDirectoryHandle('16. HR File - New hire', {
+        create: createMissingStageFolders,
+      });
+      return await hrNewHire.getDirectoryHandle(stageFolderName, {
+        create: createMissingStageFolders,
+      });
+    }
+  } catch {
+    return null;
+  }
+
+  // User picked a direct stage folder (possibly custom named on their PC)
+  return baseHandle;
+}
+
+export async function resolveConnectedStageBaseHandle(
+  stage: CandidateFolderStage,
+  createMissingStageFolders = false
+): Promise<LocalDirHandleLike | null> {
+  const rootHandle = await loadRecruitmentOOKRootDirHandle();
+  if (rootHandle) {
+    const resolved = await resolveStageDirFromHandle(rootHandle, stage, createMissingStageFolders);
+    if (resolved) return resolved;
+  }
+
+  const directLoader =
+    stage === 'cv_pipeline'
+      ? loadCVPipelineBaseDirHandle
+      : stage === 'underprocess'
+        ? loadLocalBaseDirHandle
+        : stage === 'newly_joined'
+          ? loadJoinedBaseDirHandle
+          : loadRejectedBaseDirHandle;
+
+  const direct = await directLoader();
+  if (!direct) return null;
+  return resolveStageDirFromHandle(direct, stage, createMissingStageFolders);
+}
+
+async function copyDirectoryContentsRecursive(
+  sourceDir: LocalDirHandleLike,
+  destDir: LocalDirHandleLike
+): Promise<number> {
+  if (typeof sourceDir.values !== 'function') return 0;
+  let copiedCount = 0;
+
+  for await (const entry of sourceDir.values()) {
+    if (entry.kind === 'file' && typeof entry.getFile === 'function') {
+      const file = await entry.getFile();
+      const targetFileHandle = await destDir.getFileHandle(sanitizeLocalFileName(entry.name), {
+        create: true,
+      });
+      const writable = await targetFileHandle.createWritable();
+      await writable.write(file);
+      await writable.close();
+      copiedCount += 1;
+    } else if (entry.kind === 'directory') {
+      const childSource =
+        typeof entry.values === 'function'
+          ? (entry as unknown as LocalDirHandleLike)
+          : await sourceDir.getDirectoryHandle(entry.name, { create: false });
+      const childDest = await destDir.getDirectoryHandle(entry.name, { create: true });
+      copiedCount += await copyDirectoryContentsRecursive(childSource, childDest);
+    }
+  }
+
+  return copiedCount;
+}
+
+async function resolveOrCreateCandidateDir(
+  baseHandle: LocalDirHandleLike,
+  department: string,
+  candidateName: string
+): Promise<{
+  candidateDir: LocalDirHandleLike;
+  parentDir: LocalDirHandleLike;
+  candSegment: string;
+  pathLabel: string;
+}> {
+  const deptSeg = sanitizeFolderSegment(department || '');
+  const candSeg = sanitizeFolderSegment(candidateName || '') || 'Candidate';
+  const segments = [baseHandle.name];
+  let parentHandle = baseHandle;
+
+  if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+    parentHandle = await baseHandle.getDirectoryHandle(deptSeg, { create: true });
+    segments.push(deptSeg);
+  }
+
+  const candidateDir =
+    parentHandle.name.toLowerCase() === candSeg.toLowerCase()
+      ? parentHandle
+      : await parentHandle.getDirectoryHandle(candSeg, { create: true });
+
+  if (parentHandle.name.toLowerCase() !== candSeg.toLowerCase()) {
+    segments.push(candSeg);
+  }
+
+  return {
+    candidateDir,
+    parentDir: parentHandle,
+    candSegment: candSeg,
+    pathLabel: segments.join('\\'),
+  };
+}
+
+export interface StageFolderTransferResult {
+  status: 'transferred' | 'initialized_from_cache' | 'created_structure';
+  movedFilesCount: number;
+  createdSubfoldersCount: number;
+  destPathLabel: string;
+  removedSource: boolean;
+}
+
+export async function transferCandidateStageFolder(params: {
+  sourceBaseHandle?: LocalDirHandleLike | null;
+  destBaseHandle: LocalDirHandleLike;
+  department: string;
+  candidateName: string;
+  requiredSubfolders?: readonly string[];
+  fallbackDocs?: StoredCandidateDoc[];
+  removeSourceAfterCopy?: boolean;
+}): Promise<StageFolderTransferResult> {
+  const {
+    sourceBaseHandle,
+    destBaseHandle,
+    department,
+    candidateName,
+    requiredSubfolders = [],
+    fallbackDocs = [],
+    removeSourceAfterCopy = true,
+  } = params;
+
+  const { candidateDir: destCandDir, pathLabel: destPathLabel } =
+    await resolveOrCreateCandidateDir(destBaseHandle, department, candidateName);
+
+  // Create any required stage subfolders (e.g. the 9 Underprocess folders)
+  let createdSubfoldersCount = 0;
+  for (const sub of requiredSubfolders) {
+    const cleanSub = sanitizeFolderSegment(sub);
+    if (!cleanSub) continue;
+    await destCandDir.getDirectoryHandle(cleanSub, { create: true });
+    createdSubfoldersCount += 1;
+  }
+
+  let movedFilesCount = 0;
+  let removedSource = false;
+
+  if (sourceBaseHandle) {
+    const deptSeg = sanitizeFolderSegment(department || '');
+    const candSeg = sanitizeFolderSegment(candidateName || '');
+    let sourceParent: LocalDirHandleLike | null = null;
+    let sourceCandDir: LocalDirHandleLike | null = null;
+
+    if (deptSeg && sourceBaseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+      try {
+        sourceParent = await sourceBaseHandle.getDirectoryHandle(deptSeg, { create: false });
+        if (candSeg) {
+          sourceCandDir = await sourceParent.getDirectoryHandle(candSeg, { create: false });
+        }
+      } catch {
+        sourceParent = null;
+        sourceCandDir = null;
+      }
+    }
+
+    if (!sourceCandDir && candSeg) {
+      try {
+        sourceParent = sourceBaseHandle;
+        sourceCandDir = await sourceBaseHandle.getDirectoryHandle(candSeg, { create: false });
+      } catch {
+        sourceCandDir = null;
+      }
+    }
+
+    if (sourceCandDir) {
+      movedFilesCount = await copyDirectoryContentsRecursive(sourceCandDir, destCandDir);
+      if (
+        removeSourceAfterCopy &&
+        sourceParent &&
+        candSeg &&
+        typeof sourceParent.removeEntry === 'function'
+      ) {
+        try {
+          await sourceParent.removeEntry(candSeg, { recursive: true });
+          removedSource = true;
+        } catch {
+          removedSource = false;
+        }
+      }
+      return {
+        status: 'transferred',
+        movedFilesCount,
+        createdSubfoldersCount,
+        destPathLabel,
+        removedSource,
+      };
+    }
+  }
+
+  if (fallbackDocs.length > 0) {
+    let documentsDir: LocalDirHandleLike | null = null;
+    for (const docItem of fallbackDocs) {
+      const safeName = sanitizeLocalFileName(docItem.fileName);
+      let targetFolder = destCandDir;
+      if (docItem.role === 'document') {
+        if (!documentsDir) {
+          documentsDir = await destCandDir.getDirectoryHandle('Documents', { create: true });
+        }
+        targetFolder = documentsDir;
+      }
+      const fh = await targetFolder.getFileHandle(safeName, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(storedDocToFile(docItem));
+      await writable.close();
+      movedFilesCount += 1;
+    }
+    return {
+      status: 'initialized_from_cache',
+      movedFilesCount,
+      createdSubfoldersCount,
+      destPathLabel,
+      removedSource: false,
+    };
+  }
+
+  return {
+    status: 'created_structure',
+    movedFilesCount: 0,
+    createdSubfoldersCount,
+    destPathLabel,
+    removedSource: false,
+  };
+}
+
+export async function ensureUnderprocessSubfoldersInLocalDir(params: {
+  baseHandle: LocalDirHandleLike;
+  department: string;
+  candidateName: string;
+  fallbackDocs?: StoredCandidateDoc[];
+}): Promise<StageFolderTransferResult> {
+  return transferCandidateStageFolder({
+    destBaseHandle: params.baseHandle,
+    department: params.department,
+    candidateName: params.candidateName,
+    requiredSubfolders: UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+    fallbackDocs: params.fallbackDocs,
+    removeSourceAfterCopy: false,
+  });
 }
 
 export function storedDocToFile(doc: StoredCandidateDoc): File {

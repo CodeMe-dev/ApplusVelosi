@@ -60,6 +60,7 @@ import {
   type MicrosoftStatusResponse,
 } from '../services/microsoftGraphClient';
 import type { CriticalPositionRecord } from '../types/mobilization';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   capitalizeUserTextOnCommit,
   mergeUniqueDropdownOptions,
@@ -115,6 +116,7 @@ export function CriticalPositionModule({
     activeUnderprocess,
     newlyJoined,
     closedApplicants,
+    departmentDirectory,
     profile,
     permissions,
     settings,
@@ -415,17 +417,24 @@ export function CriticalPositionModule({
     [criticalPositions, getDropdownOptions]
   );
 
-  const departments = useMemo(
+  const directoryDepartmentNames = useMemo(() => {
+    const source =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    return source.map((d) => d.department);
+  }, [departmentDirectory]);
+
+  const formDepartments = useMemo(
     () =>
       mergeUniqueDropdownOptions(
-        getDropdownOptions('departments'),
+        directoryDepartmentNames,
         criticalPositions.map((p) => p.department),
+        getDropdownOptions('departments'),
         STANDARD_MASTER_DATA_CATALOG.departments
       ),
-    [criticalPositions, getDropdownOptions]
+    [directoryDepartmentNames, criticalPositions, getDropdownOptions]
   );
 
-  const projects = useMemo(
+  const formProjects = useMemo(
     () =>
       mergeUniqueDropdownOptions(
         getDropdownOptions('projects'),
@@ -446,7 +455,7 @@ export function CriticalPositionModule({
     [criticalPositions, getDropdownOptions]
   );
 
-  const statuses = useMemo(
+  const formStatuses = useMemo(
     () =>
       mergeUniqueDropdownOptions(
         getDropdownOptions('critical_position_status'),
@@ -456,12 +465,79 @@ export function CriticalPositionModule({
     [criticalPositions, getDropdownOptions]
   );
 
+  // Filter dropdowns strictly reflect values that actually exist in Critical Positions
+  const filterDepartments = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of criticalPositions) {
+      const trimmed = (p.department || '').trim();
+      if (!trimmed || trimmed === '—' || trimmed === '-') continue;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [criticalPositions]);
+
+  const filterProjects = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of criticalPositions) {
+      const trimmed = (p.project || '').trim();
+      if (!trimmed || trimmed === '—' || trimmed === '-') continue;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [criticalPositions]);
+
+  const filterStatuses = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of criticalPositions) {
+      const trimmed = (p.status || '').trim();
+      if (!trimmed || trimmed === '—' || trimmed === '-') continue;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [criticalPositions]);
+
+  useEffect(() => {
+    if (criticalPositions.length === 0) return;
+    if (
+      deptFilter &&
+      !filterDepartments.some((d) => d.toLowerCase() === deptFilter.trim().toLowerCase())
+    ) {
+      setDeptFilter('');
+    }
+    if (
+      projectFilter &&
+      !filterProjects.some((p) => p.toLowerCase() === projectFilter.trim().toLowerCase())
+    ) {
+      setProjectFilter('');
+    }
+    if (
+      statusFilter &&
+      !filterStatuses.some((s) => s.toLowerCase() === statusFilter.trim().toLowerCase())
+    ) {
+      setStatusFilter('');
+    }
+  }, [
+    criticalPositions.length,
+    deptFilter,
+    projectFilter,
+    statusFilter,
+    filterDepartments,
+    filterProjects,
+    filterStatuses,
+  ]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const deptNorm = deptFilter.trim().toLowerCase();
+    const projectNorm = projectFilter.trim().toLowerCase();
+    const statusNorm = statusFilter.trim().toLowerCase();
     return criticalPositions.filter((p) => {
-      if (deptFilter && p.department !== deptFilter) return false;
-      if (projectFilter && p.project !== projectFilter) return false;
-      if (statusFilter && p.status !== statusFilter) return false;
+      if (deptNorm && (p.department || '').trim().toLowerCase() !== deptNorm) return false;
+      if (projectNorm && (p.project || '').trim().toLowerCase() !== projectNorm) return false;
+      if (statusNorm && (p.status || '').trim().toLowerCase() !== statusNorm) return false;
       if (q) {
         const hay =
           `${p.srNo} ${p.position} ${p.department} ${p.project} ${p.requiredProcess} ${p.status}`.toLowerCase();
@@ -1176,7 +1252,7 @@ export function CriticalPositionModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Departments</option>
-            {departments.map((d) => (
+            {filterDepartments.map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -1188,7 +1264,7 @@ export function CriticalPositionModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Projects</option>
-            {projects.map((p) => (
+            {filterProjects.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>
@@ -1200,7 +1276,7 @@ export function CriticalPositionModule({
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
           >
             <option value="">All Statuses</option>
-            {statuses.map((s) => (
+            {filterStatuses.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -1542,7 +1618,7 @@ export function CriticalPositionModule({
                   </label>
                   <SmartDroplistControl
                     value={form.department}
-                    options={departments}
+                    options={formDepartments}
                     onChange={(nextVal) => setForm((p) => ({ ...p, department: nextVal }))}
                     placeholder="Select Department..."
                     customPlaceholder="Enter new department..."
@@ -1557,7 +1633,7 @@ export function CriticalPositionModule({
                   </label>
                   <SmartDroplistControl
                     value={form.project}
-                    options={projects}
+                    options={formProjects}
                     onChange={(nextVal) => setForm((p) => ({ ...p, project: nextVal }))}
                     placeholder="Select Project..."
                     customPlaceholder="Enter new project..."
@@ -1650,7 +1726,7 @@ export function CriticalPositionModule({
                     </label>
                     <SmartDroplistControl
                       value={form.status}
-                      options={statuses}
+                      options={formStatuses}
                       onChange={(nextVal) => setForm((p) => ({ ...p, status: nextVal }))}
                       placeholder="Select Position Status..."
                       customPlaceholder="Enter new status..."

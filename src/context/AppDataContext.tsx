@@ -27,7 +27,9 @@ import {
   testConnection,
 } from '../firebase';
 import {
+  CV_TRACKER_SYNC_JOB_ID,
   ensureUserProfile,
+  hasCompletedCVTrackerSync,
   mapActivityLogDoc,
   mapCandidateDoc,
   mapClosedDoc,
@@ -41,12 +43,21 @@ import {
   mapMasterHRTempIdDoc,
   mapNewlyJoinedDoc,
   mapRecruitmentPlanDoc,
+  mapSampleRowDoc,
+  mapSampleTableDoc,
+  mapSampleDocumentTemplateDoc,
   mapUserDoc,
+  replaceCVTrackerDataset,
 } from '../services/firestoreService';
 import {
   applyLiveMetricsToPositions,
   DEFAULT_CRITICAL_START_DATE,
 } from '../services/criticalPositionEngine';
+import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
+import {
+  buildAssignedSaltByNameMap,
+  resolveAssignedSaltForName,
+} from '../utils/saltValidation';
 import {
   DEFAULT_SYSTEM_SETTINGS,
   getRolePermissions,
@@ -65,6 +76,9 @@ import {
   type NewlyJoinedRecord,
   type RecruitmentPlanRecord,
   type RolePermissions,
+  type SampleTableRecord,
+  type SampleTableRowRecord,
+  type SampleDocumentTemplateRecord,
   type SystemSettings,
   type UserProfile,
 } from '../types/mobilization';
@@ -94,6 +108,7 @@ interface AppDataContextValue {
   profile: UserProfile | null;
   permissions: RolePermissions;
   dataLoading: boolean;
+  cvTrackerSyncing: boolean;
   connectionError: string | null;
   cvTracker: CVTrackerRecord[];
   cvLineupHistory: CVLineupHistoryEntry[];
@@ -110,6 +125,9 @@ interface AppDataContextValue {
   masterHrEmployees: MasterHREmployeeRecord[];
   masterHrTempIds: MasterHRTempIdRecord[];
   departmentDirectory: DepartmentDirectoryRecord[];
+  sampleTables: SampleTableRecord[];
+  sampleRows: SampleTableRowRecord[];
+  sampleDocumentTemplates: SampleDocumentTemplateRecord[];
   activityLogs: ActivityLogEntry[];
   importJobs: ImportJobRecord[];
   usersList: UserProfile[];
@@ -120,9 +138,12 @@ interface AppDataContextValue {
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   getDropdownOptions: (category: MasterDataCategory, preserveValue?: string) => string[];
+  resolveAssignedSalt: (name: string) => string;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
+
+let cvTrackerSyncPromise: Promise<void> | null = null;
 
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(!LOGIN_REQUIRED);
@@ -132,6 +153,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   );
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const [cvTrackerSyncing, setCvTrackerSyncing] = useState(false);
 
   const [cvTracker, setCvTracker] = useState<CVTrackerRecord[]>([]);
   const [cvLineupHistory, setCvLineupHistory] = useState<CVLineupHistoryEntry[]>([]);
@@ -145,6 +167,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [masterHrEmployees, setMasterHrEmployees] = useState<MasterHREmployeeRecord[]>([]);
   const [masterHrTempIds, setMasterHrTempIds] = useState<MasterHRTempIdRecord[]>([]);
   const [departmentDirectory, setDepartmentDirectory] = useState<DepartmentDirectoryRecord[]>([]);
+  const [sampleTables, setSampleTables] = useState<SampleTableRecord[]>([]);
+  const [sampleRows, setSampleRows] = useState<SampleTableRowRecord[]>([]);
+  const [sampleDocumentTemplates, setSampleDocumentTemplates] = useState<SampleDocumentTemplateRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -190,6 +215,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setMasterHrEmployees([]);
           setMasterHrTempIds([]);
           setDepartmentDirectory([]);
+          setSampleTables([]);
+          setSampleRows([]);
           setActivityLogs([]);
           setImportJobs([]);
           setUsersList([]);
@@ -397,6 +424,42 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'sample_tables'), orderBy('createdAt', 'asc'), limit(100)),
+        (snap) => {
+          setSampleTables(
+            snap.docs.map((d) => mapSampleTableDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('sample_tables')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'sample_rows'), orderBy('rowOrder', 'asc'), limit(2000)),
+        (snap) => {
+          setSampleRows(
+            snap.docs.map((d) => mapSampleRowDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('sample_rows')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'sample_document_templates'), orderBy('createdAt', 'desc'), limit(200)),
+        (snap) => {
+          setSampleDocumentTemplates(
+            snap.docs.map((d) => mapSampleDocumentTemplateDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('sample_document_templates')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(150)),
         (snap) => {
           setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)));
@@ -444,6 +507,52 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthorizedActive, notify]);
 
+  // One-time idempotent replacement of CV Tracker dataset with updated records
+  useEffect(() => {
+    if (!isAuthorizedActive || !effectiveProfile || !permissions.canDeleteRecords) {
+      return;
+    }
+
+    let cancelled = false;
+    const runSync = async () => {
+      if (!cvTrackerSyncPromise) {
+        cvTrackerSyncPromise = (async () => {
+          const alreadyDone = await hasCompletedCVTrackerSync(CV_TRACKER_SYNC_JOB_ID);
+          if (alreadyDone) return;
+          if (!cancelled) setCvTrackerSyncing(true);
+          const { CV_TRACKER_SEED_ROWS } = await import('../data/cvTrackerSeed');
+          const res = await replaceCVTrackerDataset(effectiveProfile, CV_TRACKER_SEED_ROWS, {
+            syncJobId: CV_TRACKER_SYNC_JOB_ID,
+          });
+          if (!res.alreadySynced && !cancelled) {
+            notify(
+              'success',
+              `CV Tracker updated: removed ${res.deletedCount} old records and loaded ${res.insertedCount} updated candidates.`
+            );
+          }
+        })();
+      }
+
+      try {
+        await cvTrackerSyncPromise;
+      } catch (err) {
+        cvTrackerSyncPromise = null;
+        if (!cancelled) {
+          notify('error', formatFriendlyFirestoreError(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setCvTrackerSyncing(false);
+        }
+      }
+    };
+
+    void runSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthorizedActive, effectiveProfile, permissions.canDeleteRecords, notify]);
+
   // Users directory subscription strictly for Admins / Super Admins
   useEffect(() => {
     if (!isAuthorizedActive || !permissions.canManageUsers) {
@@ -466,26 +575,84 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return unsub;
   }, [isAuthorizedActive, permissions.canManageUsers, notify]);
 
+  const assignedSaltByNameMap = useMemo(
+    () =>
+      buildAssignedSaltByNameMap(
+        recruitmentPlan.length > 0 ? recruitmentPlan : RECRUITMENT_PLAN_SEED_ROWS
+      ),
+    [recruitmentPlan]
+  );
+
+  const resolveAssignedSalt = useCallback(
+    (name: string): string => resolveAssignedSaltForName(name, assignedSaltByNameMap),
+    [assignedSaltByNameMap]
+  );
+
+  const resolvedCvTracker = useMemo(
+    () =>
+      cvTracker.map((r) => {
+        const matched = resolveAssignedSaltForName(r.candidateName, assignedSaltByNameMap);
+        return matched && matched !== r.saltNumber ? { ...r, saltNumber: matched } : r;
+      }),
+    [cvTracker, assignedSaltByNameMap]
+  );
+
+  const resolvedCandidates = useMemo(
+    () =>
+      candidates.map((c) => {
+        const matched = resolveAssignedSaltForName(c.name, assignedSaltByNameMap);
+        return matched && matched !== c.salt ? { ...c, salt: matched } : c;
+      }),
+    [candidates, assignedSaltByNameMap]
+  );
+
+  const resolvedNewlyJoined = useMemo(
+    () =>
+      newlyJoined.map((n) => {
+        const matched = resolveAssignedSaltForName(n.name, assignedSaltByNameMap);
+        return matched && matched !== n.salt ? { ...n, salt: matched } : n;
+      }),
+    [newlyJoined, assignedSaltByNameMap]
+  );
+
+  const resolvedClosedApplicants = useMemo(
+    () =>
+      closedApplicants.map((cl) => {
+        const matched = resolveAssignedSaltForName(cl.name, assignedSaltByNameMap);
+        return matched && matched !== cl.salt ? { ...cl, salt: matched } : cl;
+      }),
+    [closedApplicants, assignedSaltByNameMap]
+  );
+
+  const resolvedMasterHrEmployees = useMemo(
+    () =>
+      masterHrEmployees.map((emp) => {
+        const matched = resolveAssignedSaltForName(emp.name, assignedSaltByNameMap);
+        return matched && matched !== emp.saltNumber ? { ...emp, saltNumber: matched } : emp;
+      }),
+    [masterHrEmployees, assignedSaltByNameMap]
+  );
+
   const activeUnderprocess = useMemo(
-    () => candidates.filter((c) => c.recordStatus === 'Underprocess'),
-    [candidates]
+    () => resolvedCandidates.filter((c) => c.recordStatus === 'Underprocess'),
+    [resolvedCandidates]
   );
 
   const criticalPositions = useMemo(
     () =>
       applyLiveMetricsToPositions(rawCriticalPositions, {
-        cvTracker,
+        cvTracker: resolvedCvTracker,
         activeUnderprocess,
-        newlyJoined,
-        closedApplicants,
+        newlyJoined: resolvedNewlyJoined,
+        closedApplicants: resolvedClosedApplicants,
         startDate: criticalStartDate,
       }),
     [
       rawCriticalPositions,
-      cvTracker,
+      resolvedCvTracker,
       activeUnderprocess,
-      newlyJoined,
-      closedApplicants,
+      resolvedNewlyJoined,
+      resolvedClosedApplicants,
       criticalStartDate,
     ]
   );
@@ -526,22 +693,26 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     profile: effectiveProfile,
     permissions,
     dataLoading,
+    cvTrackerSyncing,
     connectionError,
-    cvTracker,
+    cvTracker: resolvedCvTracker,
     cvLineupHistory,
     recruitmentPlan,
-    candidates,
+    candidates: resolvedCandidates,
     activeUnderprocess,
-    newlyJoined,
-    closedApplicants,
+    newlyJoined: resolvedNewlyJoined,
+    closedApplicants: resolvedClosedApplicants,
     criticalPositions,
     rawCriticalPositions,
     criticalStartDate,
     setCriticalStartDate,
     masterData,
-    masterHrEmployees,
+    masterHrEmployees: resolvedMasterHrEmployees,
     masterHrTempIds,
     departmentDirectory,
+    sampleTables,
+    sampleRows,
+    sampleDocumentTemplates,
     activityLogs,
     importJobs,
     usersList,
@@ -552,6 +723,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     signInWithGoogle,
     signOutUser,
     getDropdownOptions,
+    resolveAssignedSalt,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

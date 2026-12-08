@@ -15,8 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildCandidateFolderPath,
+  UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+  buildCVPipelineFolderPath,
   buildCandidateFolderProtocolUrl,
+  buildCandidateStageFolderPath,
+  type CandidateFolderStage,
 } from '../utils/candidateFolder';
 import type { StoredCandidateDoc } from '../utils/localCandidateDocs';
 
@@ -31,6 +34,7 @@ interface CandidateFolderModalProps {
   canEdit?: boolean;
   localBaseDirName?: string | null;
   savingToLocalDrive?: boolean;
+  baseMode?: 'mobilization' | CandidateFolderStage;
   onClose: () => void;
   onPreviewDoc: (doc: StoredCandidateDoc) => void;
   onUploadDocs: (files: FileList) => Promise<void> | void;
@@ -57,6 +61,7 @@ export function CandidateFolderModal({
   canEdit = true,
   localBaseDirName,
   savingToLocalDrive = false,
+  baseMode = 'mobilization',
   onClose,
   onPreviewDoc,
   onUploadDocs,
@@ -81,7 +86,13 @@ export function CandidateFolderModal({
 
   if (!isOpen) return null;
 
-  const uncPath = buildCandidateFolderPath(department, candidateName);
+  const resolvedStage: CandidateFolderStage =
+    baseMode === 'mobilization' ? 'underprocess' : baseMode;
+
+  const uncPath =
+    resolvedStage === 'cv_pipeline'
+      ? buildCVPipelineFolderPath(department, candidateName)
+      : buildCandidateStageFolderPath(resolvedStage, department, candidateName);
   const protocolUrl = buildCandidateFolderProtocolUrl(uncPath);
 
   function handleDownloadSingle(doc: StoredCandidateDoc) {
@@ -206,6 +217,19 @@ export function CandidateFolderModal({
             <code className="block px-2.5 py-1.5 bg-white border border-[#E3E3E3] rounded-lg font-mono text-[11px] text-[#111111] break-all">
               {uncPath}
             </code>
+            {resolvedStage === 'cv_pipeline' && (
+              <p className="text-[11px] text-[#646469]">
+                Folder layout: Resume file saved in <code className="font-mono text-[#111111]">{candidateName || '<Candidate Name>'}</code> · Supporting files saved in <code className="font-mono text-[#111111]">\Documents</code>
+              </p>
+            )}
+            {resolvedStage === 'underprocess' && (
+              <p className="text-[11px] text-[#646469]">
+                Underprocess subfolders:{' '}
+                <span className="font-mono text-[#111111]">
+                  {UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(' · ')}
+                </span>
+              </p>
+            )}
           </div>
 
           {/* Local Documents Toolbar */}

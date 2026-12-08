@@ -343,7 +343,7 @@
         "candidateName": { "type": "string", "maxLength": 160 },
         "positionApplied": { "type": "string", "maxLength": 160 },
         "positionLevel": { "type": "string", "maxLength": 80 },
-        "departments": { "type": "string", "maxLength": 120 },
+        "departments": { "type": "string", "maxLength": 500 },
         "priority": { "type": "string", "maxLength": 60 },
         "nationality": { "type": "string", "maxLength": 80 },
         "age": { "type": "string", "maxLength": 20 },
@@ -553,6 +553,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["rowOrder", "department", "role", "name", "email", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "SampleTable": {
+      "title": "SampleTable",
+      "description": "User-defined custom Main or Sub table schema with optional lookup/link columns.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "tableKind": { "type": "string", "enum": ["main", "sub"] },
+        "parentTableId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 400 },
+        "columns": { "type": "array", "description": "Ordered column definitions (1 to 30)." },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "tableKind", "columns", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "SampleTableRow": {
+      "title": "SampleTableRow",
+      "description": "Row data belonging to a user-defined SampleTable.",
+      "type": "object",
+      "properties": {
+        "tableId": { "type": "string", "maxLength": 128 },
+        "rowOrder": { "type": "number" },
+        "cells": { "type": "object", "description": "Column-ID keyed cell values." },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tableId", "rowOrder", "cells", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "SampleDocumentTemplate": {
+      "title": "SampleDocumentTemplate",
+      "description": "User-saved custom document template or Word form for printing employee info.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 20000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "content", "createdBy", "updatedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -635,6 +681,18 @@
     "/department_directory/{contactId}": {
       "schema": { "$ref": "#/entities/DepartmentDirectoryRecord" },
       "description": "Department stakeholder directory (HOD, Manager, Member) across operational departments."
+    },
+    "/sample_tables/{tableId}": {
+      "schema": { "$ref": "#/entities/SampleTable" },
+      "description": "User-defined custom Main and Sub table schemas in the Sample builder."
+    },
+    "/sample_rows/{rowId}": {
+      "schema": { "$ref": "#/entities/SampleTableRow" },
+      "description": "Row records stored for user-defined Sample tables."
+    },
+    "/sample_document_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/SampleDocumentTemplate" },
+      "description": "Permanently saved custom document templates created or uploaded by users."
     }
   }
 }

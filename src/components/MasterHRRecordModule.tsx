@@ -139,6 +139,7 @@ export function MasterHRRecordModule({
     masterHrEmployees,
     masterHrTempIds,
     getDropdownOptions,
+    resolveAssignedSalt,
     profile,
     permissions,
     notify,
@@ -190,10 +191,12 @@ export function MasterHRRecordModule({
       masterHrEmployees.length > 0
         ? masterHrEmployees.map((row) => ({
             ...row,
+            saltNumber: resolveAssignedSalt(row.name) || row.saltNumber,
             agent: row.agent || deriveMasterHRAgentFromVisa(row.visa),
           }))
         : MASTER_HR_EMPLOYEES_SEED.map((row) => ({
             ...row,
+            saltNumber: resolveAssignedSalt(row.name) || row.saltNumber,
             agent: row.agent || deriveMasterHRAgentFromVisa(row.visa),
             id: `mhemp_${String(row.rowOrder).padStart(5, '0')}`,
             createdBy: profile?.uid || 'baseline',
@@ -204,7 +207,16 @@ export function MasterHRRecordModule({
     return base.sort((a, b) =>
       sortOrder === 'newest' ? b.rowOrder - a.rowOrder : a.rowOrder - b.rowOrder
     );
-  }, [masterHrEmployees, profile?.uid, sortOrder]);
+  }, [masterHrEmployees, profile?.uid, sortOrder, resolveAssignedSalt]);
+
+  const resolvedEmpSalt = useMemo(() => {
+    const matched = resolveAssignedSalt(empForm.name);
+    if (matched) return matched;
+    const sameOriginal =
+      editingEmp &&
+      empForm.name.trim().toLowerCase() === editingEmp.name.trim().toLowerCase();
+    return sameOriginal ? editingEmp.saltNumber : '';
+  }, [resolveAssignedSalt, empForm.name, editingEmp]);
 
   const activeTempIds: MasterHRTempIdRecord[] = useMemo(() => {
     const base =
@@ -626,6 +638,7 @@ export function MasterHRRecordModule({
       }
       const normalizedEmpForm: MasterHREmployeeBaseFields = {
         ...empForm,
+        saltNumber: resolvedEmpSalt,
         name: capitalizeUserTextOnCommit(empForm.name),
         department: capitalizeUserTextOnCommit(empForm.department),
         position: capitalizeUserTextOnCommit(empForm.position),
@@ -1462,7 +1475,18 @@ export function MasterHRRecordModule({
                   <FieldInput label="Location" options={modalOptions.location} value={empForm.location} onChange={(v) => setEmpForm({ ...empForm, location: v })} />
                   <FieldInput label="DOJ" value={empForm.doj} onChange={(v) => setEmpForm({ ...empForm, doj: v })} />
                   <FieldInput label="Nationality" options={modalOptions.nationality} value={empForm.nationality} onChange={(v) => setEmpForm({ ...empForm, nationality: v })} />
-                  <FieldInput label="SALT Number" value={empForm.saltNumber} onChange={(v) => setEmpForm({ ...empForm, saltNumber: v })} />
+                  <FieldInput
+                    label="SALT Number"
+                    value={resolvedEmpSalt}
+                    disabled
+                    placeholder="Assigned in Recruitment Plan"
+                    helperText={
+                      resolvedEmpSalt
+                        ? 'Matched from Recruitment Plan by employee name.'
+                        : 'Assigned only in Recruitment Plan (auto-fills when name matches).'
+                    }
+                    onChange={() => {}}
+                  />
                   <FieldInput label="Agent" options={modalOptions.agent} value={empForm.agent} onChange={(v) => setEmpForm({ ...empForm, agent: v })} />
                   <FieldInput
                     label="Visa"
@@ -1656,6 +1680,9 @@ function FieldInput({
   value,
   onChange,
   required,
+  disabled = false,
+  placeholder,
+  helperText,
   options,
   capitalize = false,
   className = '',
@@ -1664,6 +1691,9 @@ function FieldInput({
   value: string;
   onChange: (val: string) => void;
   required?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+  helperText?: string;
   options?: string[];
   capitalize?: boolean;
   className?: string;
@@ -1682,6 +1712,7 @@ function FieldInput({
           placeholder={`Select ${cleanLabel}...`}
           customPlaceholder={`Enter new ${cleanLabel}...`}
           required={required}
+          disabled={disabled}
           allowSingleDropdown={false}
           inputClassName="px-3 py-1.5 text-xs bg-[#F8FAFC] border-[#E2E8F0] focus:bg-white"
         />
@@ -1689,17 +1720,27 @@ function FieldInput({
         <input
           type="text"
           required={required}
+          disabled={disabled}
+          placeholder={placeholder}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            if (disabled) return;
+            onChange(e.target.value);
+          }}
           onBlur={(e) => {
             if (!capitalize) return;
             const formatted = capitalizeUserTextOnCommit(e.target.value);
             if (formatted !== e.target.value) onChange(formatted);
           }}
-          className={`w-full px-3 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900] ${
+          className={`w-full px-3 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900] disabled:bg-[#F1F5F9] disabled:text-[#475569] disabled:cursor-not-allowed ${
             capitalize ? 'capitalize' : ''
           }`}
         />
+      )}
+      {helperText && (
+        <span className="block mt-1 text-[10px] text-[#64748B]">
+          {helperText}
+        </span>
       )}
     </label>
   );

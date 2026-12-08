@@ -21,6 +21,7 @@ import { MasterHRRecordModule } from './components/MasterHRRecordModule';
 import { NewlyJoinedModule } from './components/NewlyJoinedModule';
 import { RecruitmentPlanModule } from './components/RecruitmentPlanModule';
 import { ReportsModule } from './components/ReportsModule';
+import { SampleTablesModule } from './components/SampleTablesModule';
 import { SettingsModule } from './components/SettingsModule';
 import { UnderprocessModule } from './components/UnderprocessModule';
 import { UserManagementModule } from './components/UserManagementModule';
@@ -347,6 +348,8 @@ function AuthenticatedWorkspace() {
             onClearInitialSelection={clearSelection}
           />
         )}
+
+        {activeModule === 'sample' && <SampleTablesModule />}
 
         {activeModule === 'reports' && <ReportsModule />}
 

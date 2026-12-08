@@ -58,11 +58,24 @@ import {
   type NewlyJoinedRecord,
   type RecruitmentPlanBaseFields,
   type RecruitmentPlanRecord,
+  type SampleColumnDef,
+  type SampleColumnType,
+  type SampleTableBaseFields,
+  type SampleTableKind,
+  type SampleTableRecord,
+  type SampleTableRowBaseFields,
+  type SampleTableRowRecord,
+  type SampleDocumentTemplateRecord,
   type SystemSettings,
   type UserProfile,
   type UserRole,
   type UserStatus,
 } from '../types/mobilization';
+import {
+  formatDepartmentList,
+  getPrimaryDepartment,
+  parseDepartmentList,
+} from '../utils/textFormat';
 
 function tsToIso(val: unknown): string {
   if (!val) return '';
@@ -1639,7 +1652,7 @@ function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBa
     candidateName: clampStr(m.candidateName, 160),
     positionApplied: clampStr(m.positionApplied, 160),
     positionLevel: clampStr(m.positionLevel, 80),
-    departments: clampStr(m.departments, 120),
+    departments: clampStr(m.departments, 500),
     priority: clampStr(m.priority, 60),
     nationality: clampStr(m.nationality, 80),
     age: clampStr(m.age, 20),
@@ -1806,7 +1819,7 @@ export async function mobilizeCVTrackerToUnderprocess(
     srNo: nextSrNo,
     name: record.candidateName,
     nationality: record.nationality,
-    department: record.departments || 'General',
+    department: getPrimaryDepartment(record.departments) || 'General',
     positionDisc: record.positionApplied,
     salt: record.saltNumber,
     source: record.sourceAgent,
@@ -1870,6 +1883,115 @@ export async function mobilizeCVTrackerToUnderprocess(
     return candId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `candidates/${candId}`);
+  }
+}
+
+export const CV_TRACKER_SYNC_JOB_ID = 'cv_tracker_sync_2026_12_07';
+
+export async function hasCompletedCVTrackerSync(
+  syncJobId: string = CV_TRACKER_SYNC_JOB_ID
+): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'import_jobs', syncJobId));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `import_jobs/${syncJobId}`);
+  }
+}
+
+export async function replaceCVTrackerDataset(
+  actor: UserProfile,
+  rows: Array<Partial<CVTrackerBaseFields>>,
+  options?: {
+    syncJobId?: string;
+    force?: boolean;
+    onProgress?: (phase: 'deleting' | 'inserting', completed: number, total: number) => void;
+  }
+): Promise<{ deletedCount: number; insertedCount: number; alreadySynced: boolean }> {
+  const syncJobId = options?.syncJobId;
+  if (!options?.force && syncJobId) {
+    const alreadyDone = await hasCompletedCVTrackerSync(syncJobId);
+    if (alreadyDone) {
+      return { deletedCount: 0, insertedCount: 0, alreadySynced: true };
+    }
+  }
+
+  let deletedCount = 0;
+  let insertedCount = 0;
+
+  try {
+    // 1. Delete all existing records in cv_tracker in safe batches
+    const existingSnap = await getDocs(collection(db, 'cv_tracker'));
+    const existingDocs = existingSnap.docs;
+    for (let i = 0; i < existingDocs.length; i += 350) {
+      const slice = existingDocs.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const d of slice) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+      deletedCount += slice.length;
+      options?.onProgress?.('deleting', deletedCount, existingDocs.length);
+    }
+
+    // 2. Insert all updated rows in safe batches
+    const validRows = rows
+      .map((row) => sanitizeCVTrackerBase(row))
+      .filter((r) => Boolean(r.candidateName));
+
+    for (let i = 0; i < validRows.length; i += 300) {
+      const slice = validRows.slice(i, i + 300);
+      const batch = writeBatch(db);
+      slice.forEach((cleanCv, offset) => {
+        const seq = i + offset + 1;
+        const docId = `cvt_20261207_${String(seq).padStart(4, '0')}_${String(cleanCv.srNo || seq).padStart(4, '0')}`;
+        batch.set(doc(db, 'cv_tracker', docId), {
+          ...cleanCv,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      insertedCount += slice.length;
+      options?.onProgress?.('inserting', insertedCount, validRows.length);
+    }
+
+    // 3. Record completion marker & audit log
+    const markerAlreadyExists = syncJobId ? await hasCompletedCVTrackerSync(syncJobId) : false;
+    const jobId = syncJobId && !markerAlreadyExists ? syncJobId : generateDocId('imp');
+    const summary = `Replaced CV Tracker dataset: deleted ${deletedCount} old records and loaded ${insertedCount} updated records.`;
+
+    const logBatch = writeBatch(db);
+    logBatch.set(doc(db, 'import_jobs', jobId), {
+      fileName: clampStr(syncJobId || 'CV_Tracker_Dataset_Update', 200),
+      importedCount: clampNum(insertedCount, 0, 100000),
+      skippedDuplicates: 0,
+      errorCount: 0,
+      summary: clampStr(summary, 1500),
+      importedBy: actor.uid,
+      importedByName: clampStr(actor.displayName, 120),
+      createdAt: serverTimestamp(),
+    });
+    logBatch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'CV Tracker Dataset Replaced',
+      module: 'CV Tracker',
+      recordId: jobId,
+      recordRef: clampStr(`${insertedCount} CV Tracker records`, 160),
+      previousValue: clampStr(`Deleted ${deletedCount} previous records`, 1000),
+      updatedValue: clampStr(`Loaded ${insertedCount} updated CV Tracker records`, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await logBatch.commit();
+
+    return { deletedCount, insertedCount, alreadySynced: false };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'cv_tracker');
   }
 }
 
@@ -1962,8 +2084,12 @@ export async function createCVLineupHistoryEntry(
     });
 
     if (input.updateActiveTracker) {
+      const mergedDepartments = clampStr(
+        formatDepartmentList([...parseDepartmentList(record.departments), department]),
+        500
+      );
       batch.update(doc(db, 'cv_tracker', record.id), {
-        departments: department,
+        departments: mergedDepartments || department,
         positionApplied: positionApplied || record.positionApplied,
         updatedBy: actor.uid,
         updatedAt: serverTimestamp(),
@@ -2838,4 +2964,451 @@ export async function seedDepartmentDirectoryBaseline(
     handleFirestoreError(error, OperationType.WRITE, 'department_directory');
   }
 }
+
+// =========================================================================
+// SAMPLE DYNAMIC TABLES MODULE SERVICES
+// =========================================================================
+
+const VALID_SAMPLE_COL_TYPES = new Set<SampleColumnType>([
+  'text',
+  'number',
+  'date',
+  'link',
+  'lookup',
+]);
+
+function sanitizeSampleColumns(rawCols: unknown): SampleColumnDef[] {
+  const list = Array.isArray(rawCols) ? rawCols : [];
+  const cleaned: SampleColumnDef[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < list.length && cleaned.length < 30; i++) {
+    const item = list[i] as Partial<SampleColumnDef> | undefined;
+    if (!item || typeof item !== 'object') continue;
+    const rawId = clampStr(item.id || `col_${i + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const id = rawId && !seenIds.has(rawId) ? rawId : `col_${i + 1}_${cleaned.length}`;
+    seenIds.add(id);
+
+    const label = clampStr(item.label || `Column ${cleaned.length + 1}`, 100);
+    const type: SampleColumnType = VALID_SAMPLE_COL_TYPES.has(item.type as SampleColumnType)
+      ? (item.type as SampleColumnType)
+      : 'text';
+
+    const col: SampleColumnDef = { id, label, type };
+    if (item.sourceTableId) col.sourceTableId = clampStr(item.sourceTableId, 128);
+    if (item.sourceColId) col.sourceColId = clampStr(item.sourceColId, 64);
+    if (item.localMatchColId) col.localMatchColId = clampStr(item.localMatchColId, 64);
+    if (item.sourceMatchColId) col.sourceMatchColId = clampStr(item.sourceMatchColId, 64);
+    if (item.sourceReturnColId) col.sourceReturnColId = clampStr(item.sourceReturnColId, 64);
+
+    cleaned.push(col);
+  }
+
+  if (cleaned.length === 0) {
+    cleaned.push({ id: 'col_a', label: 'Name', type: 'text' });
+  }
+  return cleaned;
+}
+
+function sanitizeSampleTableBase(
+  input: Partial<SampleTableBaseFields>
+): SampleTableBaseFields {
+  const tableKind: SampleTableKind = input.tableKind === 'sub' ? 'sub' : 'main';
+  return {
+    name: clampStr(input.name || 'Untitled Table', 120),
+    tableKind,
+    parentTableId: tableKind === 'sub' ? clampStr(input.parentTableId ?? '', 128) : '',
+    description: clampStr(input.description ?? '', 400),
+    columns: sanitizeSampleColumns(input.columns),
+  };
+}
+
+function sanitizeSampleCells(rawCells: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!rawCells || typeof rawCells !== 'object') return out;
+  const entries = Object.entries(rawCells as Record<string, unknown>);
+  for (const [k, v] of entries) {
+    if (Object.keys(out).length >= 30) break;
+    const key = clampStr(k, 64);
+    if (!key) continue;
+    out[key] = clampStr(v ?? '', 500);
+  }
+  return out;
+}
+
+export function mapSampleTableDoc(
+  id: string,
+  data: Record<string, unknown>
+): SampleTableRecord {
+  const base = sanitizeSampleTableBase(data as Partial<SampleTableBaseFields>);
+  return {
+    id,
+    ...base,
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapSampleRowDoc(
+  id: string,
+  data: Record<string, unknown>
+): SampleTableRowRecord {
+  return {
+    id,
+    tableId: clampStr(data.tableId, 128),
+    rowOrder: clampNum(data.rowOrder, 0, 1000000),
+    cells: sanitizeSampleCells(data.cells),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createSampleTable(
+  actor: UserProfile,
+  input: Partial<SampleTableBaseFields>
+): Promise<string> {
+  const id = generateDocId('stbl');
+  const base = sanitizeSampleTableBase(input);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'sample_tables', id), {
+      ...base,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Sample Table Created',
+      module: 'Sample',
+      recordId: id,
+      recordRef: clampStr(base.name, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `${base.tableKind === 'main' ? 'Main Table' : 'Sub Table'} (${base.columns.length} columns)`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `sample_tables/${id}`);
+  }
+}
+
+export async function updateSampleTable(
+  actor: UserProfile,
+  existing: SampleTableRecord,
+  updates: Partial<SampleTableBaseFields>
+): Promise<void> {
+  const base = sanitizeSampleTableBase({ ...existing, ...updates });
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'sample_tables', existing.id), {
+      ...base,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Sample Table Updated',
+      module: 'Sample',
+      recordId: existing.id,
+      recordRef: clampStr(base.name, 160),
+      previousValue: clampStr(
+        `${existing.name} (${existing.columns.length} cols)`,
+        1000
+      ),
+      updatedValue: clampStr(
+        `${base.name} (${base.columns.length} cols)`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sample_tables/${existing.id}`);
+  }
+}
+
+export async function deleteSampleTable(
+  actor: UserProfile,
+  table: SampleTableRecord,
+  tableRows: SampleTableRowRecord[]
+): Promise<void> {
+  try {
+    const rowIds = tableRows.map((r) => r.id);
+    for (let i = 0; i < rowIds.length; i += 350) {
+      const slice = rowIds.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const rowId of slice) {
+        batch.delete(doc(db, 'sample_rows', rowId));
+      }
+      await batch.commit();
+    }
+
+    await deleteDoc(doc(db, 'sample_tables', table.id));
+    await recordActivityLog(actor, {
+      action: 'Sample Table Deleted',
+      module: 'Sample',
+      recordId: table.id,
+      recordRef: table.name,
+      previousValue: `${table.tableKind === 'main' ? 'Main Table' : 'Sub Table'} with ${rowIds.length} rows`,
+      updatedValue: `Deleted by ${actor.role}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `sample_tables/${table.id}`);
+  }
+}
+
+export async function createSampleRow(
+  actor: UserProfile,
+  input: SampleTableRowBaseFields
+): Promise<string> {
+  const id = generateDocId('srow');
+  const payload = {
+    tableId: clampStr(input.tableId, 128),
+    rowOrder: clampNum(input.rowOrder, 0, 1000000),
+    cells: sanitizeSampleCells(input.cells),
+    createdBy: actor.uid,
+    updatedBy: actor.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'sample_rows', id), payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `sample_rows/${id}`);
+  }
+}
+
+export async function updateSampleRow(
+  actor: UserProfile,
+  existing: SampleTableRowRecord,
+  updates: Partial<Pick<SampleTableRowBaseFields, 'rowOrder' | 'cells'>>
+): Promise<void> {
+  const rowOrder =
+    updates.rowOrder !== undefined
+      ? clampNum(updates.rowOrder, 0, 1000000)
+      : existing.rowOrder;
+  const cells = sanitizeSampleCells(updates.cells ?? existing.cells);
+  try {
+    await updateDoc(doc(db, 'sample_rows', existing.id), {
+      rowOrder,
+      cells,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sample_rows/${existing.id}`);
+  }
+}
+
+export async function deleteSampleRow(
+  actor: UserProfile,
+  row: SampleTableRowRecord,
+  tableName: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'sample_rows', row.id));
+    await recordActivityLog(actor, {
+      action: 'Sample Row Deleted',
+      module: 'Sample',
+      recordId: row.id,
+      recordRef: tableName,
+      previousValue: clampStr(Object.values(row.cells).filter(Boolean).join(' · '), 1000),
+      updatedValue: 'Row deleted',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `sample_rows/${row.id}`);
+  }
+}
+
+export async function createSampleStarterExample(actor: UserProfile): Promise<{
+  mainTableId: string;
+  subTableId: string;
+}> {
+  const mainTableId = generateDocId('stbl');
+  const subTableId = generateDocId('stbl');
+
+  const mainCols: SampleColumnDef[] = [
+    { id: 'col_name', label: 'Name', type: 'text' },
+    { id: 'col_dept', label: 'Department', type: 'text' },
+    { id: 'col_number', label: 'Number', type: 'number' },
+    { id: 'col_date', label: 'Date', type: 'date' },
+  ];
+
+  const subCols: SampleColumnDef[] = [
+    {
+      id: 'sub_name',
+      label: 'Name',
+      type: 'link',
+      sourceTableId: mainTableId,
+      sourceColId: 'col_name',
+    },
+    {
+      id: 'sub_number',
+      label: 'Number (Auto from Main)',
+      type: 'lookup',
+      sourceTableId: mainTableId,
+      localMatchColId: 'sub_name',
+      sourceMatchColId: 'col_name',
+      sourceReturnColId: 'col_number',
+    },
+    {
+      id: 'sub_date',
+      label: 'Date (Auto from Main)',
+      type: 'lookup',
+      sourceTableId: mainTableId,
+      localMatchColId: 'sub_name',
+      sourceMatchColId: 'col_name',
+      sourceReturnColId: 'col_date',
+    },
+    { id: 'sub_notes', label: 'Remarks', type: 'text' },
+  ];
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'sample_tables', mainTableId), {
+      name: 'Main Table (Sample)',
+      tableKind: 'main',
+      parentTableId: '',
+      description: 'Master table with Name (Col A), Department (Col B), Number (Col C), and Date.',
+      columns: mainCols,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const mainSampleRows = [
+      { col_name: 'Ahmed Al-Rashid', col_dept: 'NDT', col_number: '1001', col_date: '2026-12-01' },
+      { col_name: 'Carlos Mendoza', col_dept: 'TSS', col_number: '1002', col_date: '2026-12-03' },
+      { col_name: 'Tariq Mahmood', col_dept: 'Rig Services', col_number: '1003', col_date: '2026-12-05' },
+    ];
+    mainSampleRows.forEach((cells, idx) => {
+      batch.set(doc(db, 'sample_rows', generateDocId('srow')), {
+        tableId: mainTableId,
+        rowOrder: idx + 1,
+        cells,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await batch.commit();
+
+    // Create Sub-table after mainTableId exists so Firestore exists(parentTableId) rule passes
+    const subBatch = writeBatch(db);
+    subBatch.set(doc(db, 'sample_tables', subTableId), {
+      name: 'Sub Table (Lookup Sample)',
+      tableKind: 'sub',
+      parentTableId: mainTableId,
+      description: 'Select Name to automatically pull Number and Date from Main Table.',
+      columns: subCols,
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const subSampleRows = [
+      { sub_name: 'Ahmed Al-Rashid', sub_number: '1001', sub_date: '2026-12-01', sub_notes: 'Verified' },
+      { sub_name: 'Carlos Mendoza', sub_number: '1002', sub_date: '2026-12-03', sub_notes: 'Pending review' },
+    ];
+    subSampleRows.forEach((cells, idx) => {
+      subBatch.set(doc(db, 'sample_rows', generateDocId('srow')), {
+        tableId: subTableId,
+        rowOrder: idx + 1,
+        cells,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await subBatch.commit();
+    return { mainTableId, subTableId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'sample_tables');
+    throw error;
+  }
+}
+
+export async function saveSampleDocumentTemplate(
+  actor: UserProfile,
+  payload: { name: string; content: string },
+  templateId?: string
+): Promise<string> {
+  const id = templateId || generateDocId('tmpl');
+  const ref = doc(db, 'sample_document_templates', id);
+  try {
+    const snap = await getDoc(ref);
+    const now = serverTimestamp();
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: clampStr(payload.name, 160),
+        content: clampStr(payload.content, 20000),
+        updatedBy: actor.uid,
+        updatedAt: now,
+      });
+    } else {
+      await setDoc(ref, {
+        name: clampStr(payload.name, 160),
+        content: clampStr(payload.content, 20000),
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'sample_document_templates');
+    throw error;
+  }
+}
+
+export async function deleteSampleDocumentTemplate(
+  _actor: UserProfile,
+  templateId: string
+): Promise<void> {
+  const ref = doc(db, 'sample_document_templates', templateId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'sample_document_templates');
+    throw error;
+  }
+}
+
+export function mapSampleDocumentTemplateDoc(id: string, data: Record<string, unknown>): SampleDocumentTemplateRecord {
+  return {
+    id,
+    name: String(data.name ?? ''),
+    content: String(data.content ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+
 
