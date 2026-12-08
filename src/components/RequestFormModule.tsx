@@ -39,6 +39,7 @@ import {
   type EmployeeRequestType,
 } from '../types/mobilization';
 import { DepartmentFormBuilder } from './DepartmentFormBuilder';
+import { DepartmentFormTables } from './DepartmentFormTables';
 import { DepartmentStatusTracker } from './DepartmentStatusTracker';
 import { EmployeeRequestPortal } from './EmployeeRequestPortal';
 
@@ -48,7 +49,7 @@ interface RequestFormModuleProps {
   onOpenStandalonePortal?: () => void;
 }
 
-type ActiveViewTab = 'queue' | 'dept_status' | 'builder' | 'portal';
+type ActiveViewTab = 'queue' | 'tables' | 'dept_status' | 'builder' | 'portal';
 
 function formatDateTimeShort(iso: string): string {
   if (!iso) return '—';
@@ -223,6 +224,11 @@ export function RequestFormModule({
   } = useAppData();
 
   const [activeTab, setActiveTab] = useState<ActiveViewTab>('queue');
+  const [tableTarget, setTableTarget] = useState<{
+    dept?: string;
+    templateId?: string;
+  } | null>(null);
+  const [builderCreateDept, setBuilderCreateDept] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'ALL' | EmployeeRequestType>('ALL');
   const [stageFilter, setStageFilter] = useState<'ALL' | EmployeeRequestStatus>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -686,7 +692,7 @@ export function RequestFormModule({
             <button
               type="button"
               onClick={() => setActiveTab('queue')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'queue'
                   ? 'bg-[#1E1E22] text-white'
                   : 'text-[#555558] hover:text-[#1E1E22]'
@@ -696,8 +702,19 @@ export function RequestFormModule({
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('tables')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'tables'
+                  ? 'bg-[#1E1E22] text-white'
+                  : 'text-[#555558] hover:text-[#1E1E22]'
+              }`}
+            >
+              Form Tables
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('dept_status')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'dept_status'
                   ? 'bg-[#1E1E22] text-white'
                   : 'text-[#555558] hover:text-[#1E1E22]'
@@ -708,7 +725,7 @@ export function RequestFormModule({
             <button
               type="button"
               onClick={() => setActiveTab('builder')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'builder'
                   ? 'bg-[#1E1E22] text-white'
                   : 'text-[#555558] hover:text-[#1E1E22]'
@@ -719,7 +736,7 @@ export function RequestFormModule({
             <button
               type="button"
               onClick={() => setActiveTab('portal')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'portal'
                   ? 'bg-[#1E1E22] text-white'
                   : 'text-[#555558] hover:text-[#1E1E22]'
@@ -1178,7 +1195,25 @@ export function RequestFormModule({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: DEPARTMENT STATUS & FOLLOW-UP BOARD                          */}
+      {/* TAB 2: DEPARTMENT & FORM-SPECIFIC LIVE TABLES                       */}
+      {/* =================================================================== */}
+      {activeTab === 'tables' && (
+        <div className="sample-print-hide">
+          <DepartmentFormTables
+            initialDepartment={tableTarget?.dept}
+            initialTemplateId={tableTarget?.templateId}
+            onSelectRequest={(id) => setSelectedRequestId(id)}
+            onCreateFormForDepartment={(dept) => {
+              setBuilderCreateDept(dept);
+              setActiveTab('builder');
+            }}
+            onOpenPortal={() => setActiveTab('portal')}
+          />
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 3: DEPARTMENT STATUS & FOLLOW-UP BOARD                          */}
       {/* =================================================================== */}
       {activeTab === 'dept_status' && (
         <div className="sample-print-hide">
@@ -1187,11 +1222,18 @@ export function RequestFormModule({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 3: DEPARTMENT FORM BUILDER                                      */}
+      {/* TAB 4: DEPARTMENT FORM BUILDER                                      */}
       {/* =================================================================== */}
       {activeTab === 'builder' && (
         <div className="sample-print-hide">
-          <DepartmentFormBuilder />
+          <DepartmentFormBuilder
+            initialCreateDept={builderCreateDept}
+            onClearInitialCreateDept={() => setBuilderCreateDept(null)}
+            onOpenFormTable={(ownerDept, templateId) => {
+              setTableTarget({ dept: ownerDept, templateId });
+              setActiveTab('tables');
+            }}
+          />
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -55,10 +56,21 @@ function suggestFormCode(dept: string, title: string): string {
   return `${d}-${t}-01`;
 }
 
-export function DepartmentFormBuilder() {
+interface DepartmentFormBuilderProps {
+  initialCreateDept?: string | null;
+  onClearInitialCreateDept?: () => void;
+  onOpenFormTable?: (ownerDept: string, templateId: string) => void;
+}
+
+export function DepartmentFormBuilder({
+  initialCreateDept,
+  onClearInitialCreateDept,
+  onOpenFormTable,
+}: DepartmentFormBuilderProps = {}) {
   const {
     profile,
     permissions,
+    employeeRequests,
     requestFormTemplates,
     departmentDirectory,
     notify,
@@ -133,6 +145,37 @@ export function DepartmentFormBuilder() {
       return a.title.localeCompare(b.title);
     });
   }, [requestFormTemplates, deptFilter]);
+
+  // Live response count per template so users see how many rows are in each Form Table
+  const submissionCountByTemplate = useMemo(() => {
+    const counts = new Map<string, number>();
+    requestFormTemplates.forEach((tpl) => {
+      const n = employeeRequests.filter((req) => {
+        if (req.formTemplateId && req.formTemplateId === tpl.id) return true;
+        if (
+          req.formTitle &&
+          req.formTitle.trim().toLowerCase() === tpl.title.trim().toLowerCase()
+        ) {
+          return true;
+        }
+        if (!req.formTemplateId && tpl.isBuiltIn && tpl.category !== 'Custom') {
+          return req.requestType === tpl.category;
+        }
+        return false;
+      }).length;
+      counts.set(tpl.id, n);
+    });
+    return counts;
+  }, [requestFormTemplates, employeeRequests]);
+
+  // If navigated from Form Tables "New Department Form", immediately open modal for that department
+  useEffect(() => {
+    if (initialCreateDept !== null && initialCreateDept !== undefined) {
+      openCreateModal(initialCreateDept || 'ALL');
+      onClearInitialCreateDept?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCreateDept]);
 
   const openCreateModal = (presetDept?: string) => {
     const matchedPreset =
@@ -317,8 +360,8 @@ export function DepartmentFormBuilder() {
       );
       notify(
         'success',
-        `${resolvedDept} form "${title.trim()}" saved and ${
-          active ? 'published to Employee Portal' : 'saved as hidden'
+        `${resolvedDept} form "${title.trim()}" saved — its dedicated live table is ready in Form Tables${
+          active ? ' and published to Employee Portal' : ' (hidden from portal)'
         }.`
       );
       setEditorOpen(false);
@@ -493,59 +536,73 @@ export function DepartmentFormBuilder() {
               </div>
             </div>
 
-            {permissions.canEditCandidate && (
-              <div className="pt-3 border-t border-[#EFEFEF] flex items-center justify-between gap-2">
-                {confirmDeleteId === tpl.id ? (
-                  <div className="flex items-center gap-2 w-full justify-between text-xs">
-                    <span className="text-red-700 font-semibold">
-                      {tpl.isBuiltIn ? 'Hide built-in form?' : 'Delete form?'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTemplate(tpl)}
-                        className="px-2.5 py-1 text-[11px] font-semibold bg-red-600 text-white rounded-md cursor-pointer"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="px-2 py-1 text-[11px] text-[#555558] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+            <div className="pt-3 border-t border-[#EFEFEF] flex items-center justify-between gap-2 flex-wrap">
+              {confirmDeleteId === tpl.id && permissions.canEditCandidate ? (
+                <div className="flex items-center gap-2 w-full justify-between text-xs">
+                  <span className="text-red-700 font-semibold">
+                    {tpl.isBuiltIn ? 'Hide built-in form?' : 'Delete form?'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTemplate(tpl)}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-red-600 text-white rounded-md cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2 py-1 text-[11px] text-[#555558] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   </div>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-1.5">
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {onOpenFormTable && (
                       <button
                         type="button"
-                        onClick={() => openEditModal(tpl)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] text-white rounded-lg cursor-pointer"
+                        onClick={() => onOpenFormTable(tpl.ownerDepartment, tpl.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#FFF4EC] hover:bg-[#FF6900] text-[#C24E00] hover:text-white border border-[#FFD8BD] hover:border-[#FF6900] rounded-lg transition-colors cursor-pointer"
                       >
-                        <Pencil className="w-3 h-3" />
-                        Edit
+                        <Table2 className="w-3 h-3" />
+                        View Table ({submissionCountByTemplate.get(tpl.id) || 0})
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(tpl)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-[#E3E3E3] text-[#323233] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
-                      >
-                        {tpl.active ? (
-                          <>
-                            <EyeOff className="w-3 h-3" />
-                            Hide
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="w-3 h-3" />
-                            Publish
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    )}
+                    {permissions.canEditCandidate && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(tpl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] text-white rounded-lg cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleActive(tpl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-[#E3E3E3] text-[#323233] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+                        >
+                          {tpl.active ? (
+                            <>
+                              <EyeOff className="w-3 h-3" />
+                              Hide
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3" />
+                              Publish
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {permissions.canEditCandidate && (
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(tpl.id)}
@@ -554,10 +611,10 @@ export function DepartmentFormBuilder() {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </>
-                )}
-              </div>
-            )}
+                  )}
+                </>
+              )}
+            </div>
           </div>
         ))}
       </div>
