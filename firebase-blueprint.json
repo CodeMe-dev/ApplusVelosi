@@ -593,12 +593,167 @@
       "properties": {
         "name": { "type": "string", "maxLength": 160 },
         "content": { "type": "string", "maxLength": 20000 },
+        "docxBase64": { "type": "string", "maxLength": 900000 },
+        "fileName": { "type": "string", "maxLength": 200 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "content", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "EmployeeRequest": {
+      "title": "EmployeeRequest",
+      "description": "Online employee request record (Vacation, Accommodation, or Vehicle) submitted via verified employee email, approved by Employee Department, processed by Concerned Department, and sent back as Done to Employee Department.",
+      "type": "object",
+      "properties": {
+        "requestCode": { "type": "string", "maxLength": 40 },
+        "requestType": { "type": "string", "enum": ["Vacation", "Accommodation", "Vehicle"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending Department Review",
+            "Sent to Concerned Department",
+            "In Progress",
+            "Returned to Department (Done)",
+            "Completed",
+            "Rejected"
+          ]
+        },
+        "urgency": { "type": "string", "enum": ["Normal", "Urgent", "Emergency"] },
+        "emailVerified": { "type": "boolean" },
+        "employeeName": { "type": "string", "maxLength": 160 },
+        "badgeNo": { "type": "string", "maxLength": 60 },
+        "position": { "type": "string", "maxLength": 120 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "contactNumber": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 160 },
+        "employeeDepartment": { "type": "string", "maxLength": 120 },
+        "projectName": { "type": "string", "maxLength": 160 },
+        "accommodationType": {
+          "type": "string",
+          "enum": [
+            "",
+            "Single Room",
+            "Shared Room",
+            "Camp Accommodation",
+            "Family Unit",
+            "Temporary Hotel"
+          ]
+        },
+        "preferredLocation": { "type": "string", "maxLength": 160 },
+        "checkInDate": { "type": "string", "maxLength": 40 },
+        "checkOutDate": { "type": "string", "maxLength": 40 },
+        "durationNotes": { "type": "string", "maxLength": 120 },
+        "occupantsCount": { "type": "number" },
+        "leaveType": {
+          "type": "string",
+          "enum": [
+            "",
+            "Annual Leave",
+            "Emergency Leave",
+            "Sick Leave",
+            "Unpaid Leave",
+            "Compassionate Leave"
+          ]
+        },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "returnToWorkDate": { "type": "string", "maxLength": 40 },
+        "totalDays": { "type": "number" },
+        "flightTicketRequired": { "type": "string", "enum": ["", "Yes", "No"] },
+        "destinationCountry": { "type": "string", "maxLength": 120 },
+        "relieverName": { "type": "string", "maxLength": 160 },
+        "emergencyContact": { "type": "string", "maxLength": 160 },
+        "vehicleType": {
+          "type": "string",
+          "enum": [
+            "",
+            "Sedan",
+            "SUV / 4x4",
+            "Pickup Truck",
+            "Crew Van / Bus",
+            "Pool Car / Driver Dispatch"
+          ]
+        },
+        "pickupLocation": { "type": "string", "maxLength": 160 },
+        "dropOffLocation": { "type": "string", "maxLength": 160 },
+        "driverRequired": { "type": "string", "enum": ["", "Self-Drive", "With Company Driver"] },
+        "passengersCount": { "type": "number" },
+        "drivingLicenseNo": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "departmentHODName": { "type": "string", "maxLength": 160 },
+        "departmentHODEmail": { "type": "string", "maxLength": 160 },
+        "departmentReviewerName": { "type": "string", "maxLength": 160 },
+        "departmentReviewedAt": { "type": "string", "maxLength": 60 },
+        "departmentRemarks": { "type": "string", "maxLength": 1000 },
+        "concernedDepartment": { "type": "string", "maxLength": 120 },
+        "assignedTo": { "type": "string", "maxLength": 160 },
+        "concernedDeptStartedAt": { "type": "string", "maxLength": 60 },
+        "concernedDeptCompletedAt": { "type": "string", "maxLength": 60 },
+        "accommodationAssigned": { "type": "string", "maxLength": 240 },
+        "concernedDeptRemarks": { "type": "string", "maxLength": 1000 },
+        "formTemplateId": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 160 },
+        "requestedServiceDepartment": { "type": "string", "maxLength": 120 },
+        "customFields": { "type": "array", "description": "Ordered dynamic form field answers (max 25 entries)." },
+        "followUpCount": { "type": "number" },
+        "lastFollowUpAt": { "type": "string", "maxLength": 60 },
+        "lastFollowUpBy": { "type": "string", "maxLength": 160 },
+        "lastFollowUpNote": { "type": "string", "maxLength": 500 },
+        "followUpHistory": { "type": "array", "description": "Bounded follow-up reminder log from Employee Department to Concerned Department (max 20 entries)." },
+        "deptAcknowledgedBy": { "type": "string", "maxLength": 160 },
+        "deptAcknowledgedAt": { "type": "string", "maxLength": 60 },
+        "deptAcknowledgmentNotes": { "type": "string", "maxLength": 1000 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestCode",
+        "requestType",
+        "status",
+        "urgency",
+        "employeeName",
+        "email",
+        "employeeDepartment",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RequestFormTemplate": {
+      "title": "RequestFormTemplate",
+      "description": "Department-authored dynamic employee request form template (e.g. HR Leave Form, Admin Accommodation Form, Admin Car Form, IT Equipment Form).",
+      "type": "object",
+      "properties": {
+        "formCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "ownerDepartment": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Vacation", "Accommodation", "Vehicle", "Custom"] },
+        "active": { "type": "boolean" },
+        "fields": { "type": "array", "description": "Bounded list of up to 25 custom field definitions." },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "formCode",
+        "title",
+        "ownerDepartment",
+        "category",
+        "active",
+        "fields",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -693,6 +848,14 @@
     "/sample_document_templates/{templateId}": {
       "schema": { "$ref": "#/entities/SampleDocumentTemplate" },
       "description": "Permanently saved custom document templates created or uploaded by users."
+    },
+    "/employee_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/EmployeeRequest" },
+      "description": "Online employee requests routed through Employee Department review and Concerned Department fulfillment, including follow-up reminders."
+    },
+    "/request_form_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/RequestFormTemplate" },
+      "description": "Department-created custom request form templates displayed on the Employee Request Portal."
     }
   }
 }

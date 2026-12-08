@@ -12,10 +12,12 @@
         "@types/multer": "^2.3.0",
         "@vitejs/plugin-react": "^6.1.1",
         "better-sqlite3": "^13.2.0",
+        "docx-preview": "^0.4.1",
         "dotenv": "^17.2.3",
         "eslint": "^10.16.0",
         "express": "^4.21.2",
         "firebase": "^13.4.0",
+        "jszip": "^3.10.2",
         "lucide-react": "^0.546.0",
         "mammoth": "^1.13.1",
         "motion": "^12.23.24",
@@ -603,6 +605,8 @@
     "detect-libc": ["detect-libc@2.1.2", "", {}, "sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ=="],
 
     "dingbat-to-unicode": ["dingbat-to-unicode@1.0.2", "", {}, "sha512-R0bRerYzy/EZP6QzD3Hkl6JjUDA1Mnn+pd928w0nWjPzihnbAR6dcjGJGiRyznj5E4S1duEKzWrTqw02DPcdzg=="],
+
+    "docx-preview": ["docx-preview@0.4.1", "", { "dependencies": { "jszip": ">=3.0.0" } }, "sha512-Dv4g+LeE0swHpPvNC0lAT0YsR5Zq5pAxw7d3vHQ8EChBLgIrqqe9VPL5nVt2HBJap8bEZbXUI0TJob7kBeNU9w=="],
 
     "dotenv": ["dotenv@17.4.2", "", {}, "sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw=="],
 

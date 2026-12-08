@@ -66,6 +66,21 @@ import {
   type SampleTableRowBaseFields,
   type SampleTableRowRecord,
   type SampleDocumentTemplateRecord,
+  type AccommodationType,
+  type DriverRequirement,
+  type EmployeeRequestBaseFields,
+  type EmployeeRequestCustomFieldEntry,
+  type EmployeeRequestFollowUpEntry,
+  type EmployeeRequestRecord,
+  type EmployeeRequestStatus,
+  type EmployeeRequestType,
+  type RequestFormFieldDef,
+  type RequestFormFieldType,
+  type RequestFormTemplateBaseFields,
+  type RequestFormTemplateRecord,
+  type RequestUrgency,
+  type VacationLeaveType,
+  type VehicleRequestType,
   type SystemSettings,
   type UserProfile,
   type UserRole,
@@ -3195,6 +3210,53 @@ export async function createSampleRow(
   }
 }
 
+export async function bulkImportSampleRows(
+  actor: UserProfile,
+  tableId: string,
+  rows: Array<{ rowOrder: number; cells: Record<string, string> }>,
+  existingRowsToReplace: SampleTableRowRecord[] = []
+): Promise<number> {
+  const cleanTableId = clampStr(tableId, 128);
+  try {
+    // Delete previous rows in batches when replacing existing table data
+    if (existingRowsToReplace.length > 0) {
+      for (let i = 0; i < existingRowsToReplace.length; i += 350) {
+        const slice = existingRowsToReplace.slice(i, i + 350);
+        const batch = writeBatch(db);
+        for (const oldRow of slice) {
+          batch.delete(doc(db, 'sample_rows', oldRow.id));
+        }
+        await batch.commit();
+      }
+    }
+
+    // Create all imported rows in fast batches of 350
+    let createdCount = 0;
+    for (let i = 0; i < rows.length; i += 350) {
+      const slice = rows.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (let j = 0; j < slice.length; j++) {
+        const row = slice[j];
+        const id = `${generateDocId('srow')}_${i + j}`;
+        batch.set(doc(db, 'sample_rows', id), {
+          tableId: cleanTableId,
+          rowOrder: clampNum(row.rowOrder, 0, 1000000),
+          cells: sanitizeSampleCells(row.cells),
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        createdCount++;
+      }
+      await batch.commit();
+    }
+    return createdCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sample_rows (table ${cleanTableId})`);
+  }
+}
+
 export async function updateSampleRow(
   actor: UserProfile,
   existing: SampleTableRowRecord,
@@ -3353,7 +3415,7 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
 
 export async function saveSampleDocumentTemplate(
   actor: UserProfile,
-  payload: { name: string; content: string },
+  payload: { name: string; content: string; docxBase64?: string; fileName?: string },
   templateId?: string
 ): Promise<string> {
   const id = templateId || generateDocId('tmpl');
@@ -3361,21 +3423,26 @@ export async function saveSampleDocumentTemplate(
   try {
     const snap = await getDoc(ref);
     const now = serverTimestamp();
+    const docFields: Record<string, unknown> = {
+      name: clampStr(payload.name, 160),
+      content: clampStr(payload.content, 20000),
+      updatedBy: actor.uid,
+      updatedAt: now,
+    };
+    if (payload.docxBase64 && payload.docxBase64.length <= 900000) {
+      docFields.docxBase64 = payload.docxBase64;
+    }
+    if (payload.fileName) {
+      docFields.fileName = clampStr(payload.fileName, 200);
+    }
+
     if (snap.exists()) {
-      await updateDoc(ref, {
-        name: clampStr(payload.name, 160),
-        content: clampStr(payload.content, 20000),
-        updatedBy: actor.uid,
-        updatedAt: now,
-      });
+      await updateDoc(ref, docFields);
     } else {
       await setDoc(ref, {
-        name: clampStr(payload.name, 160),
-        content: clampStr(payload.content, 20000),
+        ...docFields,
         createdBy: actor.uid,
-        updatedBy: actor.uid,
         createdAt: now,
-        updatedAt: now,
       });
     }
     return id;
@@ -3403,12 +3470,768 @@ export function mapSampleDocumentTemplateDoc(id: string, data: Record<string, un
     id,
     name: String(data.name ?? ''),
     content: String(data.content ?? ''),
+    docxBase64: typeof data.docxBase64 === 'string' ? data.docxBase64 : undefined,
+    fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
     createdBy: String(data.createdBy ?? ''),
     updatedBy: String(data.updatedBy ?? ''),
     createdAt: tsToIso(data.createdAt),
     updatedAt: tsToIso(data.updatedAt),
   };
 }
+
+// =========================================================================
+// ONLINE EMPLOYEE REQUEST FORMS (VACATION, ACCOMMODATION, VEHICLE)
+// =========================================================================
+
+const VALID_REQUEST_TYPES: EmployeeRequestType[] = ['Vacation', 'Accommodation', 'Vehicle', 'Custom'];
+
+const VALID_FIELD_TYPES: RequestFormFieldType[] = [
+  'text',
+  'textarea',
+  'date',
+  'number',
+  'select',
+  'checkbox',
+];
+
+function sanitizeCustomFields(raw: unknown): EmployeeRequestCustomFieldEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 25)
+    .map((item) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      return {
+        label: clampStr(obj.label, 120),
+        value: clampStr(obj.value, 500),
+      };
+    })
+    .filter((entry) => entry.label.length > 0);
+}
+
+function sanitizeFollowUpHistory(raw: unknown): EmployeeRequestFollowUpEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(-20)
+    .map((item, idx) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      return {
+        id: clampStr(obj.id, 60) || `fu_${idx + 1}`,
+        sentBy: clampStr(obj.sentBy, 120),
+        fromDepartment: clampStr(obj.fromDepartment, 120),
+        toDepartment: clampStr(obj.toDepartment, 120),
+        message: clampStr(obj.message, 500),
+        sentAt: clampStr(obj.sentAt, 60),
+      };
+    })
+    .filter((entry) => entry.message.length > 0 || entry.sentAt.length > 0);
+}
+
+const VALID_REQUEST_STATUSES: EmployeeRequestStatus[] = [
+  'Pending Department Review',
+  'Sent to Concerned Department',
+  'In Progress',
+  'Returned to Department (Done)',
+  'Completed',
+  'Rejected',
+];
+
+const VALID_REQUEST_URGENCIES: RequestUrgency[] = ['Normal', 'Urgent', 'Emergency'];
+
+const VALID_ACCOMMODATION_TYPES: AccommodationType[] = [
+  '',
+  'Single Room',
+  'Shared Room',
+  'Camp Accommodation',
+  'Family Unit',
+  'Temporary Hotel',
+];
+
+const VALID_LEAVE_TYPES: VacationLeaveType[] = [
+  '',
+  'Annual Leave',
+  'Emergency Leave',
+  'Sick Leave',
+  'Unpaid Leave',
+  'Compassionate Leave',
+];
+
+const VALID_VEHICLE_TYPES: VehicleRequestType[] = [
+  '',
+  'Sedan',
+  'SUV / 4x4',
+  'Pickup Truck',
+  'Crew Van / Bus',
+  'Pool Car / Driver Dispatch',
+];
+
+const VALID_DRIVER_REQS: DriverRequirement[] = ['', 'Self-Drive', 'With Company Driver'];
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function mapEmployeeRequestDoc(
+  id: string,
+  data: Record<string, unknown>
+): EmployeeRequestRecord {
+  const rawType = String(data.requestType ?? 'Accommodation') as EmployeeRequestType;
+  const rawStatus = String(data.status ?? 'Pending Department Review') as EmployeeRequestStatus;
+  const rawUrgency = String(data.urgency ?? 'Normal') as RequestUrgency;
+  const rawAccType = String(data.accommodationType ?? '') as AccommodationType;
+  const rawLeaveType = String(data.leaveType ?? '') as VacationLeaveType;
+  const rawVehicleType = String(data.vehicleType ?? '') as VehicleRequestType;
+  const rawDriverReq = String(data.driverRequired ?? '') as DriverRequirement;
+  const rawTicket = String(data.flightTicketRequired ?? '');
+
+  return {
+    id,
+    requestCode: String(data.requestCode ?? ''),
+    requestType: VALID_REQUEST_TYPES.includes(rawType) ? rawType : 'Accommodation',
+    status: VALID_REQUEST_STATUSES.includes(rawStatus) ? rawStatus : 'Pending Department Review',
+    urgency: VALID_REQUEST_URGENCIES.includes(rawUrgency) ? rawUrgency : 'Normal',
+    emailVerified: Boolean(data.emailVerified),
+    employeeName: String(data.employeeName ?? ''),
+    badgeNo: String(data.badgeNo ?? ''),
+    position: String(data.position ?? ''),
+    nationality: String(data.nationality ?? ''),
+    contactNumber: String(data.contactNumber ?? ''),
+    email: String(data.email ?? ''),
+    employeeDepartment: String(data.employeeDepartment ?? ''),
+    projectName: String(data.projectName ?? ''),
+    accommodationType: VALID_ACCOMMODATION_TYPES.includes(rawAccType) ? rawAccType : '',
+    preferredLocation: String(data.preferredLocation ?? ''),
+    checkInDate: String(data.checkInDate ?? ''),
+    checkOutDate: String(data.checkOutDate ?? ''),
+    durationNotes: String(data.durationNotes ?? ''),
+    occupantsCount: clampNum(data.occupantsCount ?? 0, 0, 20),
+    leaveType: VALID_LEAVE_TYPES.includes(rawLeaveType) ? rawLeaveType : '',
+    startDate: String(data.startDate ?? ''),
+    endDate: String(data.endDate ?? ''),
+    returnToWorkDate: String(data.returnToWorkDate ?? ''),
+    totalDays: clampNum(data.totalDays ?? 0, 0, 365),
+    flightTicketRequired: rawTicket === 'Yes' || rawTicket === 'No' ? rawTicket : '',
+    destinationCountry: String(data.destinationCountry ?? ''),
+    relieverName: String(data.relieverName ?? ''),
+    emergencyContact: String(data.emergencyContact ?? ''),
+    vehicleType: VALID_VEHICLE_TYPES.includes(rawVehicleType) ? rawVehicleType : '',
+    pickupLocation: String(data.pickupLocation ?? ''),
+    dropOffLocation: String(data.dropOffLocation ?? ''),
+    driverRequired: VALID_DRIVER_REQS.includes(rawDriverReq) ? rawDriverReq : '',
+    passengersCount: clampNum(data.passengersCount ?? 0, 0, 50),
+    drivingLicenseNo: String(data.drivingLicenseNo ?? ''),
+    reason: String(data.reason ?? ''),
+    departmentHODName: String(data.departmentHODName ?? ''),
+    departmentHODEmail: String(data.departmentHODEmail ?? ''),
+    departmentReviewerName: String(data.departmentReviewerName ?? ''),
+    departmentReviewedAt: String(data.departmentReviewedAt ?? ''),
+    departmentRemarks: String(data.departmentRemarks ?? ''),
+    concernedDepartment: String(data.concernedDepartment ?? ''),
+    assignedTo: String(data.assignedTo ?? ''),
+    concernedDeptStartedAt: String(data.concernedDeptStartedAt ?? ''),
+    concernedDeptCompletedAt: String(data.concernedDeptCompletedAt ?? ''),
+    accommodationAssigned: String(data.accommodationAssigned ?? ''),
+    concernedDeptRemarks: String(data.concernedDeptRemarks ?? ''),
+    formTemplateId: String(data.formTemplateId ?? ''),
+    formTitle: String(data.formTitle ?? ''),
+    requestedServiceDepartment: String(data.requestedServiceDepartment ?? ''),
+    customFields: sanitizeCustomFields(data.customFields),
+    followUpCount: clampNum(data.followUpCount ?? 0, 0, 50),
+    lastFollowUpAt: String(data.lastFollowUpAt ?? ''),
+    lastFollowUpBy: String(data.lastFollowUpBy ?? ''),
+    lastFollowUpNote: String(data.lastFollowUpNote ?? ''),
+    followUpHistory: sanitizeFollowUpHistory(data.followUpHistory),
+    deptAcknowledgedBy: String(data.deptAcknowledgedBy ?? ''),
+    deptAcknowledgedAt: String(data.deptAcknowledgedAt ?? ''),
+    deptAcknowledgmentNotes: String(data.deptAcknowledgmentNotes ?? ''),
+    rejectionReason: String(data.rejectionReason ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function generateRequestCode(
+  requestType: EmployeeRequestType,
+  existingCount: number,
+  serviceDept?: string
+): string {
+  const deptPrefix = (serviceDept || '')
+    .replace(/[^a-zA-Z]/g, '')
+    .slice(0, 3)
+    .toUpperCase();
+  const prefix =
+    requestType === 'Vacation'
+      ? 'VAC'
+      : requestType === 'Vehicle'
+      ? 'VEH'
+      : requestType === 'Accommodation'
+      ? 'ACC'
+      : deptPrefix.length >= 2
+      ? deptPrefix
+      : 'REQ';
+  const year = new Date().getFullYear();
+  const seq = String(existingCount + 1).padStart(4, '0');
+  const suffix = Math.random().toString(36).slice(2, 4).toUpperCase();
+  return `${prefix}-${year}-${seq}-${suffix}`;
+}
+
+export async function createEmployeeRequest(
+  actor: UserProfile,
+  fields: Omit<EmployeeRequestBaseFields, 'requestCode' | 'status'>,
+  existingCount = 0
+): Promise<{ id: string; requestCode: string }> {
+  const requestType: EmployeeRequestType = VALID_REQUEST_TYPES.includes(fields.requestType)
+    ? fields.requestType
+    : 'Custom';
+  const id = generateDocId('req');
+  const requestedServiceDepartment = clampStr(fields.requestedServiceDepartment || '', 120);
+  const requestCode = clampStr(
+    generateRequestCode(requestType, existingCount, requestedServiceDepartment),
+    40
+  );
+  const employeeName = clampStr(fields.employeeName, 160);
+  const employeeDepartment = clampStr(fields.employeeDepartment, 120);
+  const email = clampStr(fields.email, 160).trim();
+  const concernedDepartment = clampStr(fields.concernedDepartment || '', 120);
+  const customFields = sanitizeCustomFields(fields.customFields);
+
+  if (!employeeName) throw new Error('Employee Name is required.');
+  if (!employeeDepartment) throw new Error('Employee Department is required.');
+  if (!email || !EMAIL_PATTERN.test(email)) {
+    throw new Error('A valid Employee Email Address is mandatory before submitting.');
+  }
+  if (!fields.emailVerified) {
+    throw new Error('Employee Email must be confirmed before submitting.');
+  }
+
+  if (customFields.length === 0) {
+    if (requestType === 'Accommodation' && !clampStr(fields.checkInDate, 40)) {
+      throw new Error('Check-In / Required Date is required for Accommodation requests.');
+    }
+    if (requestType === 'Vacation' && !clampStr(fields.startDate, 40)) {
+      throw new Error('Leave Start Date is required for Vacation requests.');
+    }
+    if (requestType === 'Vehicle' && !clampStr(fields.startDate, 40)) {
+      throw new Error('Required Date is required for Vehicle requests.');
+    }
+  }
+
+  const payload = {
+    requestCode,
+    requestType,
+    status: 'Pending Department Review' as const,
+    urgency: VALID_REQUEST_URGENCIES.includes(fields.urgency) ? fields.urgency : 'Normal',
+    emailVerified: true,
+    employeeName,
+    badgeNo: clampStr(fields.badgeNo, 60),
+    position: clampStr(fields.position, 120),
+    nationality: clampStr(fields.nationality, 80),
+    contactNumber: clampStr(fields.contactNumber, 60),
+    email,
+    employeeDepartment,
+    projectName: clampStr(fields.projectName, 160),
+    accommodationType:
+      requestType === 'Accommodation' && VALID_ACCOMMODATION_TYPES.includes(fields.accommodationType)
+        ? fields.accommodationType
+        : '',
+    preferredLocation: requestType === 'Accommodation' ? clampStr(fields.preferredLocation, 160) : '',
+    checkInDate: requestType === 'Accommodation' ? clampStr(fields.checkInDate, 40) : '',
+    checkOutDate: requestType === 'Accommodation' ? clampStr(fields.checkOutDate, 40) : '',
+    durationNotes: requestType === 'Accommodation' ? clampStr(fields.durationNotes, 120) : '',
+    occupantsCount: requestType === 'Accommodation' ? clampNum(fields.occupantsCount || 1, 0, 20) : 0,
+    leaveType:
+      requestType === 'Vacation' && VALID_LEAVE_TYPES.includes(fields.leaveType)
+        ? fields.leaveType
+        : '',
+    startDate:
+      requestType === 'Vacation' || requestType === 'Vehicle'
+        ? clampStr(fields.startDate, 40)
+        : '',
+    endDate:
+      requestType === 'Vacation' || requestType === 'Vehicle'
+        ? clampStr(fields.endDate, 40)
+        : '',
+    returnToWorkDate: requestType === 'Vacation' ? clampStr(fields.returnToWorkDate, 40) : '',
+    totalDays: requestType === 'Vacation' ? clampNum(fields.totalDays || 0, 0, 365) : 0,
+    flightTicketRequired:
+      requestType === 'Vacation' && (fields.flightTicketRequired === 'Yes' || fields.flightTicketRequired === 'No')
+        ? fields.flightTicketRequired
+        : '',
+    destinationCountry: requestType === 'Vacation' ? clampStr(fields.destinationCountry, 120) : '',
+    relieverName: requestType === 'Vacation' ? clampStr(fields.relieverName, 160) : '',
+    emergencyContact: requestType === 'Vacation' ? clampStr(fields.emergencyContact, 160) : '',
+    vehicleType:
+      requestType === 'Vehicle' && VALID_VEHICLE_TYPES.includes(fields.vehicleType)
+        ? fields.vehicleType
+        : '',
+    pickupLocation: requestType === 'Vehicle' ? clampStr(fields.pickupLocation, 160) : '',
+    dropOffLocation: requestType === 'Vehicle' ? clampStr(fields.dropOffLocation, 160) : '',
+    driverRequired:
+      requestType === 'Vehicle' && VALID_DRIVER_REQS.includes(fields.driverRequired)
+        ? fields.driverRequired
+        : '',
+    passengersCount: requestType === 'Vehicle' ? clampNum(fields.passengersCount || 1, 0, 50) : 0,
+    drivingLicenseNo: requestType === 'Vehicle' ? clampStr(fields.drivingLicenseNo, 80) : '',
+    reason: clampStr(fields.reason, 1000),
+    departmentHODName: clampStr(fields.departmentHODName, 160),
+    departmentHODEmail: clampStr(fields.departmentHODEmail, 160),
+    departmentReviewerName: '',
+    departmentReviewedAt: '',
+    departmentRemarks: '',
+    concernedDepartment,
+    assignedTo: '',
+    concernedDeptStartedAt: '',
+    concernedDeptCompletedAt: '',
+    accommodationAssigned: '',
+    concernedDeptRemarks: '',
+    formTemplateId: clampStr(fields.formTemplateId || '', 128),
+    formTitle: clampStr(fields.formTitle || `${requestType} Request Form`, 160),
+    requestedServiceDepartment,
+    customFields,
+    followUpCount: 0,
+    lastFollowUpAt: '',
+    lastFollowUpBy: '',
+    lastFollowUpNote: '',
+    followUpHistory: [],
+    deptAcknowledgedBy: '',
+    deptAcknowledgedAt: '',
+    deptAcknowledgmentNotes: '',
+    rejectionReason: '',
+    createdBy: actor.uid,
+    updatedBy: actor.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'employee_requests', id), payload);
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: clampStr(`${payload.formTitle} Submitted`, 120),
+      module: 'Request Form',
+      recordId: id,
+      recordRef: clampStr(`${requestCode} · ${employeeName}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Verified email (${email}) · Sent to ${employeeDepartment} for approval${
+          requestedServiceDepartment ? ` (Target: ${requestedServiceDepartment})` : ''
+        }`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { id, requestCode };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `employee_requests/${id}`);
+    throw error;
+  }
+}
+
+export async function updateEmployeeRequest(
+  actor: UserProfile,
+  existing: EmployeeRequestRecord,
+  patch: Partial<Omit<EmployeeRequestBaseFields, 'requestCode' | 'requestType'>>,
+  auditAction = 'Request Updated',
+  auditNote = ''
+): Promise<void> {
+  const mergedStatus =
+    patch.status && VALID_REQUEST_STATUSES.includes(patch.status)
+      ? patch.status
+      : existing.status;
+
+  const updatePayload: Record<string, unknown> = {
+    status: mergedStatus,
+    urgency:
+      patch.urgency && VALID_REQUEST_URGENCIES.includes(patch.urgency)
+        ? patch.urgency
+        : existing.urgency,
+    emailVerified:
+      typeof patch.emailVerified === 'boolean' ? patch.emailVerified : existing.emailVerified,
+    employeeName: clampStr(patch.employeeName ?? existing.employeeName, 160),
+    badgeNo: clampStr(patch.badgeNo ?? existing.badgeNo, 60),
+    position: clampStr(patch.position ?? existing.position, 120),
+    nationality: clampStr(patch.nationality ?? existing.nationality, 80),
+    contactNumber: clampStr(patch.contactNumber ?? existing.contactNumber, 60),
+    email: clampStr(patch.email ?? existing.email, 160),
+    employeeDepartment: clampStr(patch.employeeDepartment ?? existing.employeeDepartment, 120),
+    projectName: clampStr(patch.projectName ?? existing.projectName, 160),
+    accommodationType:
+      patch.accommodationType !== undefined && VALID_ACCOMMODATION_TYPES.includes(patch.accommodationType)
+        ? patch.accommodationType
+        : existing.accommodationType,
+    preferredLocation: clampStr(patch.preferredLocation ?? existing.preferredLocation, 160),
+    checkInDate: clampStr(patch.checkInDate ?? existing.checkInDate, 40),
+    checkOutDate: clampStr(patch.checkOutDate ?? existing.checkOutDate, 40),
+    durationNotes: clampStr(patch.durationNotes ?? existing.durationNotes, 120),
+    occupantsCount: clampNum(patch.occupantsCount ?? existing.occupantsCount, 0, 20),
+    leaveType:
+      patch.leaveType !== undefined && VALID_LEAVE_TYPES.includes(patch.leaveType)
+        ? patch.leaveType
+        : existing.leaveType,
+    startDate: clampStr(patch.startDate ?? existing.startDate, 40),
+    endDate: clampStr(patch.endDate ?? existing.endDate, 40),
+    returnToWorkDate: clampStr(patch.returnToWorkDate ?? existing.returnToWorkDate, 40),
+    totalDays: clampNum(patch.totalDays ?? existing.totalDays, 0, 365),
+    flightTicketRequired:
+      patch.flightTicketRequired !== undefined
+        ? patch.flightTicketRequired
+        : existing.flightTicketRequired,
+    destinationCountry: clampStr(patch.destinationCountry ?? existing.destinationCountry, 120),
+    relieverName: clampStr(patch.relieverName ?? existing.relieverName, 160),
+    emergencyContact: clampStr(patch.emergencyContact ?? existing.emergencyContact, 160),
+    vehicleType:
+      patch.vehicleType !== undefined && VALID_VEHICLE_TYPES.includes(patch.vehicleType)
+        ? patch.vehicleType
+        : existing.vehicleType,
+    pickupLocation: clampStr(patch.pickupLocation ?? existing.pickupLocation, 160),
+    dropOffLocation: clampStr(patch.dropOffLocation ?? existing.dropOffLocation, 160),
+    driverRequired:
+      patch.driverRequired !== undefined && VALID_DRIVER_REQS.includes(patch.driverRequired)
+        ? patch.driverRequired
+        : existing.driverRequired,
+    passengersCount: clampNum(patch.passengersCount ?? existing.passengersCount, 0, 50),
+    drivingLicenseNo: clampStr(patch.drivingLicenseNo ?? existing.drivingLicenseNo, 80),
+    reason: clampStr(patch.reason ?? existing.reason, 1000),
+    departmentHODName: clampStr(patch.departmentHODName ?? existing.departmentHODName, 160),
+    departmentHODEmail: clampStr(patch.departmentHODEmail ?? existing.departmentHODEmail, 160),
+    departmentReviewerName: clampStr(
+      patch.departmentReviewerName ?? existing.departmentReviewerName,
+      160
+    ),
+    departmentReviewedAt: clampStr(patch.departmentReviewedAt ?? existing.departmentReviewedAt, 60),
+    departmentRemarks: clampStr(patch.departmentRemarks ?? existing.departmentRemarks, 1000),
+    concernedDepartment: clampStr(
+      patch.concernedDepartment ?? existing.concernedDepartment,
+      120
+    ),
+    assignedTo: clampStr(patch.assignedTo ?? existing.assignedTo, 160),
+    concernedDeptStartedAt: clampStr(
+      patch.concernedDeptStartedAt ?? existing.concernedDeptStartedAt,
+      60
+    ),
+    concernedDeptCompletedAt: clampStr(
+      patch.concernedDeptCompletedAt ?? existing.concernedDeptCompletedAt,
+      60
+    ),
+    accommodationAssigned: clampStr(
+      patch.accommodationAssigned ?? existing.accommodationAssigned,
+      240
+    ),
+    concernedDeptRemarks: clampStr(
+      patch.concernedDeptRemarks ?? existing.concernedDeptRemarks,
+      1000
+    ),
+    formTemplateId: clampStr(patch.formTemplateId ?? existing.formTemplateId, 128),
+    formTitle: clampStr(patch.formTitle ?? existing.formTitle, 160),
+    requestedServiceDepartment: clampStr(
+      patch.requestedServiceDepartment ?? existing.requestedServiceDepartment,
+      120
+    ),
+    customFields: sanitizeCustomFields(patch.customFields ?? existing.customFields),
+    followUpCount: clampNum(patch.followUpCount ?? existing.followUpCount, 0, 50),
+    lastFollowUpAt: clampStr(patch.lastFollowUpAt ?? existing.lastFollowUpAt, 60),
+    lastFollowUpBy: clampStr(patch.lastFollowUpBy ?? existing.lastFollowUpBy, 160),
+    lastFollowUpNote: clampStr(patch.lastFollowUpNote ?? existing.lastFollowUpNote, 500),
+    followUpHistory: sanitizeFollowUpHistory(patch.followUpHistory ?? existing.followUpHistory),
+    deptAcknowledgedBy: clampStr(
+      patch.deptAcknowledgedBy ?? existing.deptAcknowledgedBy,
+      160
+    ),
+    deptAcknowledgedAt: clampStr(
+      patch.deptAcknowledgedAt ?? existing.deptAcknowledgedAt,
+      60
+    ),
+    deptAcknowledgmentNotes: clampStr(
+      patch.deptAcknowledgmentNotes ?? existing.deptAcknowledgmentNotes,
+      1000
+    ),
+    rejectionReason: clampStr(patch.rejectionReason ?? existing.rejectionReason, 1000),
+    updatedBy: actor.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'employee_requests', existing.id), updatePayload);
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: clampStr(auditAction, 120),
+      module: 'Request Form',
+      recordId: existing.id,
+      recordRef: clampStr(`${existing.requestCode} · ${existing.employeeName}`, 160),
+      previousValue: clampStr(existing.status, 1000),
+      updatedValue: clampStr(auditNote || mergedStatus, 1000),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `employee_requests/${existing.id}`);
+    throw error;
+  }
+}
+
+export async function deleteEmployeeRequest(
+  actor: UserProfile,
+  record: EmployeeRequestRecord
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'employee_requests', record.id));
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Employee Request Deleted',
+      module: 'Request Form',
+      recordId: record.id,
+      recordRef: clampStr(`${record.requestCode} · ${record.employeeName}`, 160),
+      previousValue: clampStr(`${record.requestType} (${record.status})`, 1000),
+      updatedValue: 'Deleted',
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `employee_requests/${record.id}`);
+    throw error;
+  }
+}
+
+export async function sendEmployeeRequestFollowUp(
+  actor: UserProfile,
+  existing: EmployeeRequestRecord,
+  message: string,
+  senderName?: string
+): Promise<void> {
+  const cleanMsg = clampStr(message, 500);
+  if (!cleanMsg) {
+    throw new Error('Please enter a follow-up note before sending.');
+  }
+  const nowIso = new Date().toISOString();
+  const sentBy = clampStr(senderName || actor.displayName || existing.employeeDepartment, 120);
+  const toDept = clampStr(
+    existing.concernedDepartment || existing.requestedServiceDepartment || 'Concerned Department',
+    120
+  );
+  const nextEntry: EmployeeRequestFollowUpEntry = {
+    id: generateDocId('fu'),
+    sentBy,
+    fromDepartment: clampStr(existing.employeeDepartment, 120),
+    toDepartment: toDept,
+    message: cleanMsg,
+    sentAt: nowIso,
+  };
+  const nextHistory = [...(existing.followUpHistory || []), nextEntry].slice(-20);
+  const nextCount = Math.min(50, (existing.followUpCount || 0) + 1);
+
+  await updateEmployeeRequest(
+    actor,
+    existing,
+    {
+      followUpCount: nextCount,
+      lastFollowUpAt: nowIso,
+      lastFollowUpBy: sentBy,
+      lastFollowUpNote: cleanMsg,
+      followUpHistory: nextHistory,
+    },
+    `Follow-Up #${nextCount} Sent to ${toDept}`,
+    `${existing.employeeDepartment} followed up with ${toDept}: "${cleanMsg}"`
+  );
+}
+
+// =========================================================================
+// DEPARTMENT-AUTHORED DYNAMIC REQUEST FORM TEMPLATES
+// =========================================================================
+
+function sanitizeTemplateFields(raw: unknown): RequestFormFieldDef[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 25)
+    .map((item, idx) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const rawType = String(obj.type ?? 'text') as RequestFormFieldType;
+      const options = Array.isArray(obj.options)
+        ? obj.options
+            .slice(0, 20)
+            .map((opt) => clampStr(opt, 120))
+            .filter(Boolean)
+        : [];
+      return {
+        id: clampStr(obj.id, 60) || `field_${idx + 1}`,
+        label: clampStr(obj.label, 120),
+        type: VALID_FIELD_TYPES.includes(rawType) ? rawType : 'text',
+        required: Boolean(obj.required),
+        placeholder: clampStr(obj.placeholder, 160),
+        options,
+      };
+    })
+    .filter((f) => f.label.length > 0);
+}
+
+export function mapRequestFormTemplateDoc(
+  id: string,
+  data: Record<string, unknown>
+): RequestFormTemplateRecord {
+  const rawCategory = String(data.category ?? 'Custom') as EmployeeRequestType;
+  return {
+    id,
+    formCode: String(data.formCode ?? ''),
+    title: String(data.title ?? ''),
+    description: String(data.description ?? ''),
+    ownerDepartment: String(data.ownerDepartment ?? ''),
+    category: VALID_REQUEST_TYPES.includes(rawCategory) ? rawCategory : 'Custom',
+    active: data.active !== false,
+    isBuiltIn: false,
+    fields: sanitizeTemplateFields(data.fields),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function saveRequestFormTemplate(
+  actor: UserProfile,
+  fields: RequestFormTemplateBaseFields,
+  existingId?: string
+): Promise<{ id: string }> {
+  const formCode = clampStr(fields.formCode, 40).toUpperCase();
+  const title = clampStr(fields.title, 120);
+  const ownerDepartment = clampStr(fields.ownerDepartment, 120);
+  const description = clampStr(fields.description, 500);
+  const category: EmployeeRequestType = VALID_REQUEST_TYPES.includes(fields.category)
+    ? fields.category
+    : 'Custom';
+  const sanitizedFields = sanitizeTemplateFields(fields.fields);
+
+  if (formCode.length < 2) throw new Error('Form Code must be at least 2 characters.');
+  if (title.length < 2) throw new Error('Form Title is required.');
+  if (!ownerDepartment) throw new Error('Owner Department is required.');
+  if (sanitizedFields.length === 0) {
+    throw new Error('Please add at least one form field.');
+  }
+
+  const targetId = existingId && /^[a-zA-Z0-9_-]{1,128}$/.test(existingId)
+    ? existingId
+    : generateDocId('tpl');
+  const docRef = doc(db, 'request_form_templates', targetId);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const batch = writeBatch(db);
+
+    if (existingSnap.exists()) {
+      batch.update(docRef, {
+        formCode,
+        title,
+        description,
+        ownerDepartment,
+        category,
+        active: Boolean(fields.active),
+        fields: sanitizedFields,
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(docRef, {
+        formCode,
+        title,
+        description,
+        ownerDepartment,
+        category,
+        active: Boolean(fields.active),
+        fields: sanitizedFields,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: existingSnap.exists() ? 'Department Form Updated' : 'Department Form Created',
+      module: 'Request Form',
+      recordId: targetId,
+      recordRef: clampStr(`${formCode} · ${title}`, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `${ownerDepartment} · ${sanitizedFields.length} field(s) · ${fields.active ? 'Active' : 'Hidden'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return { id: targetId };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `request_form_templates/${targetId}`
+    );
+    throw error;
+  }
+}
+
+export async function deleteRequestFormTemplate(
+  actor: UserProfile,
+  template: RequestFormTemplateRecord
+): Promise<void> {
+  const docRef = doc(db, 'request_form_templates', template.id);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      // Built-in starter template not yet persisted: store a hidden override so it stays removed
+      await saveRequestFormTemplate(
+        actor,
+        {
+          formCode: template.formCode,
+          title: template.title,
+          description: template.description,
+          ownerDepartment: template.ownerDepartment,
+          category: template.category,
+          active: false,
+          fields: template.fields,
+        },
+        template.id
+      );
+      return;
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(docRef);
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Department Form Deleted',
+      module: 'Request Form',
+      recordId: template.id,
+      recordRef: clampStr(`${template.formCode} · ${template.title}`, 160),
+      previousValue: clampStr(template.ownerDepartment, 1000),
+      updatedValue: 'Deleted',
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `request_form_templates/${template.id}`);
+    throw error;
+  }
+}
+
+
 
 
 

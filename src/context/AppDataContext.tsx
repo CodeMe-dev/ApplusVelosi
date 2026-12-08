@@ -46,6 +46,8 @@ import {
   mapSampleRowDoc,
   mapSampleTableDoc,
   mapSampleDocumentTemplateDoc,
+  mapEmployeeRequestDoc,
+  mapRequestFormTemplateDoc,
   mapUserDoc,
   replaceCVTrackerDataset,
 } from '../services/firestoreService';
@@ -59,6 +61,7 @@ import {
   resolveAssignedSaltForName,
 } from '../utils/saltValidation';
 import {
+  DEFAULT_REQUEST_FORM_TEMPLATES,
   DEFAULT_SYSTEM_SETTINGS,
   getRolePermissions,
   type ActivityLogEntry,
@@ -75,10 +78,12 @@ import {
   type MasterHRTempIdRecord,
   type NewlyJoinedRecord,
   type RecruitmentPlanRecord,
+  type RequestFormTemplateRecord,
   type RolePermissions,
   type SampleTableRecord,
   type SampleTableRowRecord,
   type SampleDocumentTemplateRecord,
+  type EmployeeRequestRecord,
   type SystemSettings,
   type UserProfile,
 } from '../types/mobilization';
@@ -128,6 +133,8 @@ interface AppDataContextValue {
   sampleTables: SampleTableRecord[];
   sampleRows: SampleTableRowRecord[];
   sampleDocumentTemplates: SampleDocumentTemplateRecord[];
+  employeeRequests: EmployeeRequestRecord[];
+  requestFormTemplates: RequestFormTemplateRecord[];
   activityLogs: ActivityLogEntry[];
   importJobs: ImportJobRecord[];
   usersList: UserProfile[];
@@ -170,6 +177,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [sampleTables, setSampleTables] = useState<SampleTableRecord[]>([]);
   const [sampleRows, setSampleRows] = useState<SampleTableRowRecord[]>([]);
   const [sampleDocumentTemplates, setSampleDocumentTemplates] = useState<SampleDocumentTemplateRecord[]>([]);
+  const [employeeRequests, setEmployeeRequests] = useState<EmployeeRequestRecord[]>([]);
+  const [rawRequestFormTemplates, setRawRequestFormTemplates] = useState<
+    RequestFormTemplateRecord[]
+  >([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -217,6 +228,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setDepartmentDirectory([]);
           setSampleTables([]);
           setSampleRows([]);
+          setEmployeeRequests([]);
+          setRawRequestFormTemplates([]);
           setActivityLogs([]);
           setImportJobs([]);
           setUsersList([]);
@@ -460,6 +473,32 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'employee_requests'), orderBy('createdAt', 'desc'), limit(300)),
+        (snap) => {
+          setEmployeeRequests(
+            snap.docs.map((d) => mapEmployeeRequestDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('employee_requests')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'request_form_templates'), orderBy('createdAt', 'desc'), limit(150)),
+        (snap) => {
+          setRawRequestFormTemplates(
+            snap.docs.map((d) =>
+              mapRequestFormTemplateDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          );
+        },
+        onErr('request_form_templates')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(150)),
         (snap) => {
           setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)));
@@ -633,6 +672,17 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [masterHrEmployees, assignedSaltByNameMap]
   );
 
+  const requestFormTemplates = useMemo(() => {
+    const byId = new Map<string, RequestFormTemplateRecord>();
+    DEFAULT_REQUEST_FORM_TEMPLATES.forEach((tpl) => {
+      byId.set(tpl.id, tpl);
+    });
+    rawRequestFormTemplates.forEach((tpl) => {
+      byId.set(tpl.id, tpl);
+    });
+    return Array.from(byId.values());
+  }, [rawRequestFormTemplates]);
+
   const activeUnderprocess = useMemo(
     () => resolvedCandidates.filter((c) => c.recordStatus === 'Underprocess'),
     [resolvedCandidates]
@@ -713,6 +763,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     sampleTables,
     sampleRows,
     sampleDocumentTemplates,
+    employeeRequests,
+    requestFormTemplates,
     activityLogs,
     importJobs,
     usersList,

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
+import { renderAsync } from 'docx-preview';
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
   Database,
+  Download,
+  FileText,
   Link2,
   Loader2,
   Pencil,
@@ -18,9 +21,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
+  findAutoMatchingColumn,
+  inspectDocxPlaceholders,
+  populateDocxBuffer,
+  replacePlaceholdersInText,
+} from '../utils/docxTemplateEngine';
 import { useAppData } from '../context/AppDataContext';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
+  bulkImportSampleRows,
   createSampleRow,
   createSampleStarterExample,
   createSampleTable,
@@ -84,49 +96,322 @@ export function SampleTablesModule() {
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [printTableId, setPrintTableId] = useState('');
   const [printRowId, setPrintRowId] = useState('');
-  const [printTemplateKind, setPrintTemplateKind] = useState<string>('memo');
   const [customPrintContent, setCustomPrintContent] = useState(
-    'OFFICIAL EMPLOYMENT RECORD & VERIFICATION\n\nEmployee Name: {{Name}}\nDepartment: {{Department}}\nID / Number: {{Number}}\n\nThis document confirms the official records and active status of the employee listed above within the organization.\n\nAuthorized Signature: _______________________\nDate: _______________________'
+    'Employee Name: {{Name}}\nDepartment: {{Department}}\nID / Number: {{Number}}'
   );
   const [uploadingDocx, setUploadingDocx] = useState(false);
   const [docxFileName, setDocxFileName] = useState<string>('');
-  const [customFileName, setCustomFileName] = useState<string>('Employee_Joining_Form');
+  const [docxBuffer, setDocxBuffer] = useState<ArrayBuffer | null>(null);
+  const [docxBase64, setDocxBase64] = useState<string>('');
+  const [docxPlaceholders, setDocxPlaceholders] = useState<string[]>([]);
+  const [placeholderOverrides, setPlaceholderOverrides] = useState<
+    Record<string, { mode: 'auto' | 'column' | 'custom'; columnId?: string; customValue?: string }>
+  >({});
+  const [populatedDocxBuffer, setPopulatedDocxBuffer] = useState<ArrayBuffer | null>(null);
+  const [renderingDocx, setRenderingDocx] = useState(false);
+  const docxPreviewRef = useRef<HTMLDivElement>(null);
+  const previewAreaRef = useRef<HTMLDivElement>(null);
+  const [previewZoomMode, setPreviewZoomMode] = useState<'fit' | 'actual'>('fit');
+  const [fitZoom, setFitZoom] = useState(1);
+  const [customFileName, setCustomFileName] = useState<string>('Employee_Document');
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
   const [saveTemplateName, setSaveTemplateName] = useState('');
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingTemplate, setDeletingTemplate] = useState(false);
+  const [confirmDeleteTemplateId, setConfirmDeleteTemplateId] = useState<string | null>(null);
   const wordInputRef = useRef<HTMLInputElement>(null);
-  const [excelImportedRowsDraft, setExcelImportedRowsDraft] = useState<Record<string, any>[]>([]);
+  const [excelImportedRowsDraft, setExcelImportedRowsDraft] = useState<Record<string, string>[]>([]);
+  const [excelColIdxByColId, setExcelColIdxByColId] = useState<Record<string, number>>({});
+  const [excelHeaderRowIndex, setExcelHeaderRowIndex] = useState<number>(0);
+  const [excelRowPreviews, setExcelRowPreviews] = useState<string[]>([]);
   const [uploadingTableExcel, setUploadingTableExcel] = useState(false);
   const [excelWorkbook, setExcelWorkbook] = useState<any | null>(null);
   const [excelSheetNames, setExcelSheetNames] = useState<string[]>([]);
   const [selectedExcelSheet, setSelectedExcelSheet] = useState<string>('');
   const excelTableInputRef = useRef<HTMLInputElement>(null);
 
-  function parseExcelSheet(workbook: any, sheetName: string) {
+  // AI Prompt Table Generator state (aiInterpreter)
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiPromptInput, setAiPromptInput] = useState('');
+  const [generatingTableWithAi, setGeneratingTableWithAi] = useState(false);
+
+  async function handleGenerateTableWithAi() {
+    const prompt = aiPromptInput.trim();
+    if (!prompt) {
+      notify('error', 'Please describe the table you want to create.');
+      return;
+    }
+    setGeneratingTableWithAi(true);
+    try {
+      const res = await fetch('/api/ai/interpret-table', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          existingTables: sampleTables.map((t) => ({
+            id: t.id,
+            name: t.name,
+            columns: t.columns.map((c) => ({ id: c.id, label: c.label })),
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to generate table with aiInterpreter.');
+      }
+      const interpreted = data.table;
+      if (!interpreted || !interpreted.name || !Array.isArray(interpreted.columns)) {
+        throw new Error('aiInterpreter returned an invalid table structure.');
+      }
+
+      setEditingTable(null);
+      setExcelImportedRowsDraft([]);
+      setExcelColIdxByColId({});
+      setExcelHeaderRowIndex(0);
+      setExcelRowPreviews([]);
+      setExcelWorkbook(null);
+      setExcelSheetNames([]);
+      setSelectedExcelSheet('');
+      setTableName(interpreted.name);
+      setTableKind(interpreted.tableKind === 'sub' ? 'sub' : 'main');
+      setParentTableId(interpreted.parentTableId || mainTables[0]?.id || '');
+      setTableDescription(interpreted.description || '');
+
+      const newCols: SampleColumnDef[] = interpreted.columns.map((c: any, i: number) => ({
+        id: makeColumnId(i + 1),
+        label: c.label || `Column ${i + 1}`,
+        type: ['text', 'number', 'date', 'link', 'lookup'].includes(c.type) ? c.type : 'text',
+        sourceTableId: c.sourceTableId || interpreted.parentTableId || mainTables[0]?.id || '',
+        sourceColId: c.sourceColId || '',
+        localMatchColId: c.localMatchColId || '',
+        sourceMatchColId: c.sourceMatchColId || '',
+        sourceReturnColId: c.sourceReturnColId || '',
+      }));
+
+      setColumnsDraft(newCols);
+      setAiModalOpen(false);
+      setAiPromptInput('');
+      setTableModalOpen(true);
+      notify('success', `aiInterpreter successfully generated table "${interpreted.name}"!`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'aiInterpreter failed.');
+    } finally {
+      setGeneratingTableWithAi(false);
+    }
+  }
+
+
+
+  function formatExcelCellValue(val: unknown): string {
+    if (val === null || val === undefined || val === '') return '';
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    return String(val).replace(/\s+/g, ' ').trim();
+  }
+
+  function getEffectiveHeaderCell(
+    matrix: unknown[][],
+    merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }>,
+    rowIdx: number,
+    colIdx: number
+  ): string {
+    const direct = formatExcelCellValue(matrix[rowIdx]?.[colIdx]);
+    if (direct) return direct;
+    // Check if this cell is part of a vertical merge whose label sits in an upper row
+    for (const m of merges) {
+      if (colIdx >= m.s.c && colIdx <= m.e.c && rowIdx > m.s.r && rowIdx <= m.e.r) {
+        const mergedVal = formatExcelCellValue(matrix[m.s.r]?.[m.s.c]);
+        if (mergedVal) return mergedVal;
+      }
+    }
+    return '';
+  }
+
+  function detectExcelHeaderRowIndex(
+    matrix: unknown[][],
+    merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }>
+  ): number {
+    const COMMON_HEADER_TOKENS = new Set([
+      'sr', 'sr no', 's no', 'sl no', 'no', 'id', 'emp id', 'employee id',
+      'name', 'employee name', 'full name', 'candidate', 'candidate name',
+      'badge', 'badge no', 'salt', 'salt no', 'salt number',
+      'department', 'dept', 'division', 'section',
+      'position', 'designation', 'job title', 'role', 'discipline',
+      'nationality', 'country', 'passport', 'passport no', 'iqama', 'iqama no',
+      'visa', 'visa no', 'email', 'company email', 'contact', 'phone', 'mobile',
+      'date', 'joining date', 'doj', 'status', 'remarks', 'project', 'location',
+      'salary', 'basic salary', 'agent', 'source', 'grade',
+    ]);
+
+    let bestIndex = 0;
+    let bestScore = -999;
+    const maxScan = Math.min(matrix.length, 25);
+
+    for (let i = 0; i < maxScan; i++) {
+      const row = matrix[i] || [];
+      let nonEmpty = 0;
+      let textCount = 0;
+      let keywordHits = 0;
+
+      for (let c = 0; c < row.length; c++) {
+        const cell = row[c];
+        const str = getEffectiveHeaderCell(matrix, merges, i, c);
+        if (!str) continue;
+        nonEmpty++;
+        const isPureNumber = /^-?\d+(\.\d+)?$/.test(str);
+        if (!isPureNumber && !(cell instanceof Date)) {
+          textCount++;
+        }
+        const norm = str.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (COMMON_HEADER_TOKENS.has(norm)) {
+          keywordHits++;
+        }
+      }
+
+      if (nonEmpty === 0) continue;
+
+      let score = nonEmpty + textCount * 2 + keywordHits * 12;
+      // Title / banner rows usually have only 1 populated cell or wide horizontal merges
+      if (nonEmpty === 1 && maxScan > i + 1) {
+        score -= 50;
+      }
+      const hasWideHorizontalMerge = merges.some(
+        (m) => m.s.r <= i && i <= m.e.r && m.e.c - m.s.c >= 2
+      );
+      if (hasWideHorizontalMerge) {
+        score -= 30;
+      }
+      // Bonus if next row looks like a real row with multiple cells
+      const nextRow = matrix[i + 1] || [];
+      const nextNonEmpty = nextRow.filter((c) => formatExcelCellValue(c) !== '').length;
+      if (nextNonEmpty >= 2) {
+        score += 4;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = i;
+      }
+    }
+
+    return bestIndex;
+  }
+
+  function parseExcelSheet(workbook: any, sheetName: string, explicitHeaderRowIdx?: number) {
     const worksheet = workbook.Sheets[sheetName];
     if (!worksheet) return;
-    const jsonData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '' });
-    if (jsonData.length === 0) {
+
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+      header: 1,
+      defval: '',
+      raw: false,
+    });
+    if (matrix.length === 0) {
+      setColumnsDraft([]);
+      setExcelImportedRowsDraft([]);
+      setExcelColIdxByColId({});
+      setExcelRowPreviews([]);
       notify('error', `Sheet "${sheetName}" contains no data rows.`);
       return;
     }
-    const firstRow = jsonData[0];
-    const headers = Object.keys(firstRow);
-    if (headers.length === 0) {
-      notify('error', `No column headers found in sheet "${sheetName}".`);
+
+    const merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> =
+      Array.isArray(worksheet['!merges']) ? worksheet['!merges'] : [];
+
+    const scanLimit = Math.min(matrix.length, 25);
+    const previews: string[] = [];
+    for (let r = 0; r < scanLimit; r++) {
+      const cells = (matrix[r] || [])
+        .map((c) => formatExcelCellValue(c))
+        .filter(Boolean)
+        .slice(0, 4);
+      previews.push(cells.length > 0 ? cells.join(', ') : '(blank row)');
+    }
+    setExcelRowPreviews(previews);
+
+    const headerRowIdx =
+      explicitHeaderRowIdx !== undefined
+        ? Math.max(0, Math.min(explicitHeaderRowIdx, matrix.length - 1))
+        : detectExcelHeaderRowIndex(matrix, merges);
+
+    setExcelHeaderRowIndex(headerRowIdx);
+
+    const rawHeaderRow = matrix[headerRowIdx] || [];
+    const rawDataRows = matrix
+      .slice(headerRowIdx + 1)
+      .filter((row) => row.some((cell) => formatExcelCellValue(cell) !== ''));
+
+    if (rawDataRows.length === 0 && rawHeaderRow.every((c) => formatExcelCellValue(c) === '')) {
+      notify('error', `No column headers or data found in sheet "${sheetName}".`);
       return;
     }
 
-    const newCols: SampleColumnDef[] = headers.map((h, i) => ({
-      id: makeColumnId(i + 1),
-      label: h.trim() || `Column ${i + 1}`,
-      type: 'text',
-    }));
+    let maxCols = rawHeaderRow.length;
+    for (const r of rawDataRows) {
+      if (r.length > maxCols) maxCols = r.length;
+    }
+
+    // Keep only columns that have either a non-empty header OR non-empty data in at least one row
+    const activeColIndices: number[] = [];
+    for (let c = 0; c < maxCols; c++) {
+      const hasHeader = getEffectiveHeaderCell(matrix, merges, headerRowIdx, c) !== '';
+      const hasData = rawDataRows.some((r) => formatExcelCellValue(r[c]) !== '');
+      if (hasHeader || hasData) {
+        activeColIndices.push(c);
+      }
+    }
+
+    if (activeColIndices.length === 0) {
+      notify('error', `No populated columns found in sheet "${sheetName}".`);
+      return;
+    }
+
+    const cappedIndices = activeColIndices.slice(0, 30);
+    const usedLabels = new Map<string, number>();
+    const newCols: SampleColumnDef[] = [];
+    const colIdxMap: Record<string, number> = {};
+
+    cappedIndices.forEach((excelColIdx, i) => {
+      const rawLabel = getEffectiveHeaderCell(matrix, merges, headerRowIdx, excelColIdx);
+      const baseLabel = rawLabel || `Column ${XLSX.utils.encode_col(excelColIdx)}`;
+      const lowerKey = baseLabel.toLowerCase();
+      const count = (usedLabels.get(lowerKey) ?? 0) + 1;
+      usedLabels.set(lowerKey, count);
+      const finalLabel = count > 1 ? `${baseLabel} (${count})` : baseLabel;
+
+      const hasDateObj = rawDataRows.slice(0, 20).some((r) => r[excelColIdx] instanceof Date);
+      const colId = makeColumnId(i + 1);
+      newCols.push({
+        id: colId,
+        label: finalLabel,
+        type: hasDateObj ? 'date' : 'text',
+      });
+      colIdxMap[colId] = excelColIdx;
+    });
+
+    const parsedRows: Record<string, string>[] = rawDataRows.map((r) => {
+      const obj: Record<string, string> = {};
+      for (const col of newCols) {
+        const idx = colIdxMap[col.id];
+        obj[`__idx_${idx}`] = formatExcelCellValue(r[idx]);
+        obj[col.label] = formatExcelCellValue(r[idx]);
+      }
+      return obj;
+    });
 
     setColumnsDraft(newCols);
-    setExcelImportedRowsDraft(jsonData);
-    notify('success', `Switched to sheet "${sheetName}" (${newCols.length} columns, ${jsonData.length} rows).`);
+    setExcelColIdxByColId(colIdxMap);
+    setExcelImportedRowsDraft(parsedRows);
+
+    const truncatedNotice =
+      activeColIndices.length > 30
+        ? ` (first 30 of ${activeColIndices.length} columns kept)`
+        : '';
+    notify(
+      'success',
+      `Detected ${newCols.length} columns on Row ${headerRowIdx + 1} and ${parsedRows.length} rows from "${sheetName}"${truncatedNotice}.`
+    );
   }
 
   async function handleTableExcelUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -136,7 +421,7 @@ export function SampleTablesModule() {
     setUploadingTableExcel(true);
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
+      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
       const sheetNames = workbook.SheetNames || [];
       if (sheetNames.length === 0) {
         notify('error', 'No sheets found in Excel file.');
@@ -167,15 +452,39 @@ export function SampleTablesModule() {
       notify('error', 'Please enter a name for your saved template.');
       return;
     }
-    const content = customPrintContent.trim();
-    if (!content) {
-      notify('error', 'Template content cannot be empty.');
+    const content = customPrintContent.trim() || (docxFileName ? `Word Template: ${docxFileName}` : '');
+    if (!content && !docxBase64) {
+      notify('error', 'Please upload a Word form or enter template content before saving.');
+      return;
+    }
+    if (docxBase64 && docxBase64.length > 900000) {
+      notify(
+        'error',
+        'This Word file is too large to store permanently in Firestore (max ~650 KB). You can still preview and print it right now.'
+      );
       return;
     }
     setSavingTemplate(true);
     try {
-      await saveSampleDocumentTemplate(profile, { name, content });
-      notify('success', `Saved template "${name}" permanently.`);
+      const existingMatch = sampleDocumentTemplates.find(
+        (t) => t.name.trim().toLowerCase() === name.toLowerCase()
+      );
+      await saveSampleDocumentTemplate(
+        profile,
+        {
+          name,
+          content: content || `Word Template: ${docxFileName || name}`,
+          ...(docxBase64 ? { docxBase64 } : {}),
+          ...(docxFileName ? { fileName: docxFileName } : {}),
+        },
+        existingMatch?.id
+      );
+      notify(
+        'success',
+        existingMatch
+          ? `Updated saved template "${name}" with original formatting.`
+          : `Saved template "${name}" permanently with original formatting.`
+      );
       setSaveTemplateName('');
     } catch (err) {
       notify('error', formatFriendlyFirestoreError(err));
@@ -185,13 +494,14 @@ export function SampleTablesModule() {
   }
 
   async function handleDeleteSavedTemplate(templateId: string, templateName: string) {
-    if (!profile) return;
-    if (!window.confirm(`Are you sure you want to permanently delete saved template "${templateName}"?`)) {
+    if (!profile) {
+      notify('error', 'Please sign in before deleting templates.');
       return;
     }
     setDeletingTemplate(true);
     try {
       await deleteSampleDocumentTemplate(profile, templateId);
+      setConfirmDeleteTemplateId((prev) => (prev === templateId ? null : prev));
       notify('success', `Deleted template "${templateName}".`);
     } catch (err) {
       notify('error', formatFriendlyFirestoreError(err));
@@ -207,21 +517,67 @@ export function SampleTablesModule() {
     setUploadingDocx(true);
     try {
       const buffer = await file.arrayBuffer();
-      const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-      const text = (result.value || '').trim();
-      if (text) {
-        setDocxFileName(file.name);
-        setCustomPrintContent(text);
-        setPrintTemplateKind('memo');
-        notify('success', `Loaded Word form template "${file.name}".`);
-      } else {
-        notify('error', 'No text extracted from Word document.');
-      }
+      const b64 = arrayBufferToBase64(buffer);
+      const [placeholders, rawResult] = await Promise.all([
+        inspectDocxPlaceholders(buffer),
+        mammoth.extractRawText({ arrayBuffer: buffer }).catch(() => ({ value: '' })),
+      ]);
+      const text = (rawResult.value || '').trim();
+
+      setDocxBuffer(buffer);
+      setDocxBase64(b64);
+      setDocxFileName(file.name);
+      setDocxPlaceholders(placeholders);
+      setPlaceholderOverrides({});
+      setCustomPrintContent(text || `Word Form: ${file.name}`);
+      const baseDocName = file.name.replace(/\.docx$/i, '');
+      setCustomFileName(baseDocName);
+
+      notify(
+        'success',
+        placeholders.length > 0
+          ? `Loaded "${file.name}" (${placeholders.length} placeholder${placeholders.length === 1 ? '' : 's'} detected) with exact Word formatting.`
+          : `Loaded "${file.name}" with exact Word formatting.`
+      );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to read Word document.');
     } finally {
       setUploadingDocx(false);
     }
+  }
+
+  async function handleLoadSavedTemplate(tmpl: {
+    id: string;
+    name: string;
+    content: string;
+    docxBase64?: string;
+    fileName?: string;
+  }) {
+    setCustomFileName(tmpl.name.replace(/\s+/g, '_'));
+    setCustomPrintContent(tmpl.content);
+    setPlaceholderOverrides({});
+    if (tmpl.docxBase64) {
+      try {
+        const buffer = base64ToArrayBuffer(tmpl.docxBase64);
+        const placeholders = await inspectDocxPlaceholders(buffer);
+        setDocxBuffer(buffer);
+        setDocxBase64(tmpl.docxBase64);
+        setDocxFileName(tmpl.fileName || `${tmpl.name}.docx`);
+        setDocxPlaceholders(placeholders);
+        notify('success', `Loaded saved Word form "${tmpl.name}" with original formatting.`);
+        return;
+      } catch {
+        notify('error', 'Saved Word binary could not be decoded; showing text fallback.');
+      }
+    }
+    setDocxBuffer(null);
+    setDocxBase64('');
+    setDocxFileName('');
+    setDocxPlaceholders([]);
+    notify(
+      'info',
+      `"${tmpl.name}" is a legacy text-only template. Upload your .docx file above and save with the same name to keep exact Word formatting.`
+    );
   }
 
   const canEdit = permissions.canCreateCandidate || permissions.canEditCandidate;
@@ -390,6 +746,199 @@ export function SampleTablesModule() {
       });
   }, [activeTable, rowsByTableId, searchQuery, tableById]);
 
+  const selectedPrintTable = printTableId ? tableById.get(printTableId) ?? null : null;
+  const selectedPrintRow = useMemo(() => {
+    if (!printTableId || !printRowId) return null;
+    return (rowsByTableId.get(printTableId) ?? []).find((r) => r.id === printRowId) ?? null;
+  }, [rowsByTableId, printTableId, printRowId]);
+
+  const selectedPrintResolvedCells = useMemo(() => {
+    if (!selectedPrintTable || !selectedPrintRow) return {};
+    return computeResolvedCells(selectedPrintTable, selectedPrintRow.cells);
+  }, [selectedPrintTable, selectedPrintRow, rowsByTableId, tableById]);
+
+  const valuesByLowerKey = useMemo(() => {
+    const map: Record<string, string> = {};
+
+    if (selectedPrintTable && selectedPrintRow) {
+      for (const col of selectedPrintTable.columns) {
+        const key = col.label.trim().toLowerCase();
+        if (key) {
+          map[key] = selectedPrintResolvedCells[col.id] ?? '';
+        }
+      }
+    }
+
+    const activePlaceholders = new Set<string>(docxPlaceholders);
+    if (!docxBuffer && customPrintContent) {
+      const textRegex = /\{\{\s*([^{}\n\r\t]{1,60}?)\s*\}\}|\{\s*([^{}\n\r\t]{1,60}?)\s*\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = textRegex.exec(customPrintContent)) !== null) {
+        const key = (m[1] ?? m[2] ?? '').trim();
+        if (key) activePlaceholders.add(key);
+      }
+    }
+
+    for (const ph of activePlaceholders) {
+      const lower = ph.trim().toLowerCase();
+      if (!lower) continue;
+      const override = placeholderOverrides[ph];
+      if (override?.mode === 'custom') {
+        map[lower] = override.customValue ?? '';
+      } else if (override?.mode === 'column' && override.columnId) {
+        if (selectedPrintRow) {
+          map[lower] = selectedPrintResolvedCells[override.columnId] ?? '';
+        }
+      } else if (selectedPrintTable && selectedPrintRow) {
+        if (!Object.prototype.hasOwnProperty.call(map, lower)) {
+          const matchedCol = findAutoMatchingColumn(ph, selectedPrintTable.columns);
+          if (matchedCol) {
+            map[lower] = selectedPrintResolvedCells[matchedCol.id] ?? '';
+          }
+        }
+      }
+    }
+
+    return map;
+  }, [
+    selectedPrintTable,
+    selectedPrintRow,
+    selectedPrintResolvedCells,
+    docxPlaceholders,
+    docxBuffer,
+    customPrintContent,
+    placeholderOverrides,
+  ]);
+
+  function recomputeFitZoom() {
+    const area = previewAreaRef.current;
+    const preview = docxPreviewRef.current;
+    if (!area || !preview) return;
+    const firstSection = preview.querySelector('section.docx') as HTMLElement | null;
+    if (!firstSection) return;
+    const pageWidth = firstSection.offsetWidth;
+    const availableWidth = Math.max(240, area.clientWidth - 44);
+    if (pageWidth > 0) {
+      const ratio = Math.min(1, Math.max(0.35, availableWidth / pageWidth));
+      setFitZoom(Number(ratio.toFixed(3)));
+    }
+  }
+
+  useEffect(() => {
+    if (!printModalOpen || !docxBuffer) return;
+    const area = previewAreaRef.current;
+    if (!area || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      recomputeFitZoom();
+    });
+    ro.observe(area);
+    return () => ro.disconnect();
+  }, [printModalOpen, docxBuffer]);
+
+  useEffect(() => {
+    if (!printModalOpen || !docxBuffer || !docxPreviewRef.current) {
+      setPopulatedDocxBuffer(null);
+      return;
+    }
+
+    let cancelled = false;
+    const container = docxPreviewRef.current;
+
+    async function renderPreview() {
+      setRenderingDocx(true);
+      try {
+        const hasDataToInject =
+          Boolean(selectedPrintRow) || Object.keys(valuesByLowerKey).length > 0;
+        const outBuffer = hasDataToInject
+          ? await populateDocxBuffer(docxBuffer!, valuesByLowerKey)
+          : docxBuffer!;
+
+        if (cancelled) return;
+        setPopulatedDocxBuffer(outBuffer);
+
+        container.innerHTML = '';
+        await renderAsync(outBuffer, container, undefined, {
+          className: 'docx',
+          inWrapper: true,
+          hideWrapperOnPrint: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          ignoreFonts: false,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: false,
+          renderHeaders: true,
+          renderFooters: true,
+          renderFootnotes: true,
+          renderEndnotes: true,
+          useBase64URL: true,
+          experimental: true,
+        });
+
+        if (!cancelled) {
+          requestAnimationFrame(() => recomputeFitZoom());
+        }
+      } catch (err) {
+        if (!cancelled) {
+          notify(
+            'error',
+            err instanceof Error ? err.message : 'Failed to render Word document preview.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setRenderingDocx(false);
+        }
+      }
+    }
+
+    void renderPreview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [printModalOpen, docxBuffer, selectedPrintRow, valuesByLowerKey]);
+
+  function handlePrintDocument() {
+    const origTitle = document.title;
+    const safeName = customFileName.trim() || 'Employee_Document';
+    document.title = safeName;
+    document.body.classList.add('printing-sample-doc');
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.body.classList.remove('printing-sample-doc');
+      document.title = origTitle;
+      window.removeEventListener('afterprint', cleanup);
+    };
+
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    setTimeout(cleanup, 1500);
+  }
+
+  function handleDownloadPopulatedDocx() {
+    const bufferToSave = populatedDocxBuffer || docxBuffer;
+    if (!bufferToSave) return;
+    const blob = new Blob([bufferToSave], {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const rawName =
+      customFileName.trim() ||
+      docxFileName.replace(/\.docx$/i, '') ||
+      'Employee_Document';
+    const baseName = rawName.replace(/\.docx$/i, '');
+    a.href = url;
+    a.download = `${baseName}.docx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   // Helper: get pickable options for a 'link' column from its source Main table
   function getLinkColumnOptions(col: SampleColumnDef, fallbackParentId?: string): string[] {
     const srcId = col.sourceTableId || fallbackParentId || '';
@@ -409,6 +958,9 @@ export function SampleTablesModule() {
   function openCreateTableModal(kind: SampleTableKind) {
     setEditingTable(null);
     setExcelImportedRowsDraft([]);
+    setExcelColIdxByColId({});
+    setExcelHeaderRowIndex(0);
+    setExcelRowPreviews([]);
     setExcelWorkbook(null);
     setExcelSheetNames([]);
     setSelectedExcelSheet('');
@@ -456,6 +1008,9 @@ export function SampleTablesModule() {
   function openEditTableModal(table: SampleTableRecord) {
     setEditingTable(table);
     setExcelImportedRowsDraft([]);
+    setExcelColIdxByColId({});
+    setExcelHeaderRowIndex(0);
+    setExcelRowPreviews([]);
     setExcelWorkbook(null);
     setExcelSheetNames([]);
     setSelectedExcelSheet('');
@@ -640,26 +1195,40 @@ export function SampleTablesModule() {
         notify('success', `Created ${tableKind === 'main' ? 'Main' : 'Sub'} table "${cleanName}".`);
       }
 
-      if (excelImportedRowsDraft.length > 0 && !editingTable) {
+      if (excelImportedRowsDraft.length > 0) {
         const currentCols = validCols;
-        for (let rIdx = 0; rIdx < excelImportedRowsDraft.length; rIdx++) {
-          const rawRow = excelImportedRowsDraft[rIdx];
+        const rowsToImport = excelImportedRowsDraft.map((rawRow, rIdx) => {
           const cellRecord: Record<string, string> = {};
           for (const col of currentCols) {
-            const matchedKey = Object.keys(rawRow).find(
-              (k) => k.trim().toLowerCase() === col.label.trim().toLowerCase()
-            );
-            cellRecord[col.id] = matchedKey !== undefined ? String(rawRow[matchedKey] ?? '') : '';
+            const mappedIdx = excelColIdxByColId[col.id];
+            if (mappedIdx !== undefined && Object.prototype.hasOwnProperty.call(rawRow, `__idx_${mappedIdx}`)) {
+              cellRecord[col.id] = String(rawRow[`__idx_${mappedIdx}`] ?? '');
+            } else {
+              const matchedKey = Object.keys(rawRow).find(
+                (k) => !k.startsWith('__idx_') && k.trim().toLowerCase() === col.label.trim().toLowerCase()
+              );
+              cellRecord[col.id] = matchedKey !== undefined ? String(rawRow[matchedKey] ?? '') : '';
+            }
           }
-          await createSampleRow(profile, {
-            tableId: newId,
+          return {
             rowOrder: rIdx + 1,
             cells: cellRecord,
-          });
-        }
-        notify('success', `Imported ${excelImportedRowsDraft.length} rows from Excel into "${cleanName}".`);
+          };
+        });
+
+        const existingRows = editingTable ? (rowsByTableId.get(editingTable.id) ?? []) : [];
+        const importedCount = await bulkImportSampleRows(
+          profile,
+          newId,
+          rowsToImport,
+          existingRows
+        );
+        setSearchQuery('');
+        notify('success', `Imported ${importedCount} rows from Excel into "${cleanName}".`);
       }
       setExcelImportedRowsDraft([]);
+      setExcelColIdxByColId({});
+      setExcelRowPreviews([]);
       setTableModalOpen(false);
     } catch (err) {
       notify('error', formatFriendlyFirestoreError(err));
@@ -776,7 +1345,7 @@ export function SampleTablesModule() {
   return (
     <div className="space-y-5">
       {/* Header & Action Bar */}
-      <div className="bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="sample-print-hide bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-bold text-[#111111]">
             Customize Table &amp; Form · Custom Tables &amp; Sub-Table Lookups
@@ -805,6 +1374,17 @@ export function SampleTablesModule() {
                 Load Sample Example
               </button>
             )}
+
+
+
+            <button
+              type="button"
+              onClick={() => setAiModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#FF6900] to-[#C84D00] hover:from-[#E55E00] hover:to-[#CC5200] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Generate Table with AI (aiInterpreter)
+            </button>
 
             <button
               type="button"
@@ -847,7 +1427,7 @@ export function SampleTablesModule() {
 
       {/* Empty State when no tables exist yet */}
       {sampleTables.length === 0 ? (
-        <div className="bg-white border border-[#E3E3E3] rounded-xl p-10 text-center">
+        <div className="sample-print-hide bg-white border border-[#E3E3E3] rounded-xl p-10 text-center">
           <div className="w-11 h-11 rounded-xl bg-[#F6F6F6] border border-[#E3E3E3] flex items-center justify-center mx-auto text-[#FF6900]">
             <Table2 className="w-5 h-5" />
           </div>
@@ -885,7 +1465,7 @@ export function SampleTablesModule() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="sample-print-hide grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Table Directory Panel */}
           <div className="lg:col-span-4 xl:col-span-3 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E3E3E3] flex items-center justify-between">
@@ -1276,28 +1856,110 @@ export function SampleTablesModule() {
                   </button>
                 </div>
 
-                {excelSheetNames.length > 1 && (
-                  <div className="pt-2.5 border-t border-[#CBD5E1] flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#1E293B]">
-                      Multiple Sheets Detected ({excelSheetNames.length}): Select Sheet
-                    </span>
-                    <select
-                      value={selectedExcelSheet}
-                      onChange={(e) => {
-                        const nextSheet = e.target.value;
-                        setSelectedExcelSheet(nextSheet);
-                        if (excelWorkbook) {
-                          parseExcelSheet(excelWorkbook, nextSheet);
-                        }
-                      }}
-                      className="px-2.5 py-1 text-xs bg-white border border-[#CBD5E1] rounded-md font-medium text-[#1E293B] focus:outline-none focus:border-[#0284C7]"
-                    >
-                      {excelSheetNames.map((sName) => (
-                        <option key={sName} value={sName}>
-                          {sName}
-                        </option>
-                      ))}
-                    </select>
+                {excelWorkbook && (
+                  <div className="pt-2.5 border-t border-[#CBD5E1] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {excelSheetNames.length > 1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#1E293B]">
+                          Sheet ({excelSheetNames.length}):
+                        </span>
+                        <select
+                          value={selectedExcelSheet}
+                          onChange={(e) => {
+                            const nextSheet = e.target.value;
+                            setSelectedExcelSheet(nextSheet);
+                            if (excelWorkbook) {
+                              parseExcelSheet(excelWorkbook, nextSheet);
+                            }
+                          }}
+                          className="flex-1 min-w-0 px-2.5 py-1 text-xs bg-white border border-[#CBD5E1] rounded-md font-medium text-[#1E293B] focus:outline-none focus:border-[#0284C7]"
+                        >
+                          {excelSheetNames.map((sName) => (
+                            <option key={sName} value={sName}>
+                              {sName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#1E293B] shrink-0">
+                        Header Row:
+                      </span>
+                      <select
+                        value={excelHeaderRowIndex}
+                        onChange={(e) => {
+                          const nextRow = Number(e.target.value);
+                          if (excelWorkbook && selectedExcelSheet) {
+                            parseExcelSheet(excelWorkbook, selectedExcelSheet, nextRow);
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-2.5 py-1 text-xs bg-white border border-[#CBD5E1] rounded-md font-medium text-[#1E293B] focus:outline-none focus:border-[#0284C7]"
+                      >
+                        {excelRowPreviews.map((previewText, idx) => (
+                          <option key={idx} value={idx}>
+                            Row {idx + 1} — {previewText.slice(0, 48)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {excelImportedRowsDraft.length > 0 && columnsDraft.length > 0 && (
+                  <div className="pt-2.5 border-t border-[#CBD5E1] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[#0F172A]">
+                        Data Preview (showing {Math.min(3, excelImportedRowsDraft.length)} of {excelImportedRowsDraft.length} rows)
+                      </span>
+                      {editingTable && (
+                        <span className="text-[#C84D00] font-medium">
+                          Saving will replace existing rows in this table
+                        </span>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto bg-white border border-[#E2E8F0] rounded-lg">
+                      <table className="w-full text-left border-collapse text-[11px]">
+                        <thead>
+                          <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0] text-[#334155]">
+                            {columnsDraft.slice(0, 6).map((c) => (
+                              <th key={c.id} className="px-2 py-1.5 font-semibold whitespace-nowrap">
+                                {c.label}
+                              </th>
+                            ))}
+                            {columnsDraft.length > 6 && (
+                              <th className="px-2 py-1.5 font-normal text-[#64748B] whitespace-nowrap">
+                                +{columnsDraft.length - 6} more
+                              </th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F5F9]">
+                          {excelImportedRowsDraft.slice(0, 3).map((row, idx) => (
+                            <tr key={idx}>
+                              {columnsDraft.slice(0, 6).map((c) => {
+                                const mappedIdx = excelColIdxByColId[c.id];
+                                const val =
+                                  mappedIdx !== undefined
+                                    ? row[`__idx_${mappedIdx}`] ?? ''
+                                    : row[c.label] ?? '';
+                                return (
+                                  <td
+                                    key={c.id}
+                                    className="px-2 py-1 text-[#0F172A] max-w-[140px] truncate whitespace-nowrap"
+                                  >
+                                    {val || <span className="text-[#94A3B8]">—</span>}
+                                  </td>
+                                );
+                              })}
+                              {columnsDraft.length > 6 && (
+                                <td className="px-2 py-1 text-[#94A3B8]">...</td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1794,16 +2456,16 @@ export function SampleTablesModule() {
 
       {/* Print Employee Document Modal */}
       {printModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#1E1E22]/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between shrink-0">
+        <div className="sample-print-modal-overlay fixed inset-0 z-50 bg-[#1E1E22]/60 flex items-center justify-center p-4">
+          <div className="sample-print-modal-card bg-white border border-[#E3E3E3] rounded-xl w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="sample-print-hide px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between shrink-0">
               <div>
                 <h3 className="font-display text-base font-bold text-[#111111] flex items-center gap-2">
                   <Printer className="w-4 h-4 text-[#C84D00]" />
                   Print Employee Document &amp; Form Generator
                 </h3>
                 <p className="text-xs text-[#646469] mt-0.5">
-                  Select an employee record from your tables to automatically populate official document templates for printing.
+                  Upload your Word (.docx) form and pick an employee record. Your exact Word layout, tables, fonts, and logos are preserved during preview and printing.
                 </p>
               </div>
               <button
@@ -1816,9 +2478,9 @@ export function SampleTablesModule() {
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-[#E3E3E3] overflow-y-auto">
+            <div className="sample-print-grid flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E3E3E3] overflow-hidden">
               {/* Left Column: Selection & Template Options */}
-              <div className="md:col-span-5 p-5 space-y-4 bg-[#FAFAFA]">
+              <div className="sample-print-hide lg:col-span-4 p-5 space-y-4 bg-[#FAFAFA] overflow-y-auto">
                 <div>
                   <label className="block text-xs font-semibold text-[#323233] mb-1">
                     1. Select Source Table
@@ -1856,7 +2518,7 @@ export function SampleTablesModule() {
                   </div>
 
                   {printTableId ? (
-                    <div className="max-h-52 overflow-y-auto border border-[#E3E3E3] rounded-lg bg-white divide-y divide-[#EFEFEF]">
+                    <div className="max-h-48 overflow-y-auto border border-[#E3E3E3] rounded-lg bg-white divide-y divide-[#EFEFEF]">
                       {!employeeSearchQuery.trim() ? (
                         <div className="p-4 text-center text-xs text-[#646469]">
                           Type a name, email, or number above to search matching employees...
@@ -1932,19 +2594,129 @@ export function SampleTablesModule() {
                     className="hidden"
                     onChange={(e) => void handleWordTemplateUpload(e)}
                   />
-                  <button
-                    type="button"
-                    disabled={uploadingDocx}
-                    onClick={() => wordInputRef.current?.click()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#18181B] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer disabled:opacity-60 mb-2.5 shadow-xs"
-                  >
-                    {uploadingDocx ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF6900]" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5 text-[#FF6900]" />
+                  <div className="flex items-center gap-2 mb-2.5">
+                    <button
+                      type="button"
+                      disabled={uploadingDocx}
+                      onClick={() => wordInputRef.current?.click()}
+                      className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#18181B] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer disabled:opacity-60 shadow-xs"
+                    >
+                      {uploadingDocx ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF6900] shrink-0" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {docxFileName ? docxFileName : 'Upload Word Form (.docx)'}
+                      </span>
+                    </button>
+                    {docxBuffer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDocxBuffer(null);
+                          setDocxBase64('');
+                          setDocxFileName('');
+                          setDocxPlaceholders([]);
+                          setPlaceholderOverrides({});
+                          setPopulatedDocxBuffer(null);
+                        }}
+                        title="Clear uploaded Word file"
+                        className="px-2.5 py-2 text-xs font-semibold text-[#646469] hover:text-[#DC2626] bg-white border border-[#E3E3E3] rounded-lg cursor-pointer shrink-0"
+                      >
+                        Clear
+                      </button>
                     )}
-                    {docxFileName ? `Word Template: ${docxFileName}` : 'Upload Word Form (.docx)'}
-                  </button>
+                  </div>
+
+                  {docxBuffer && docxPlaceholders.length > 0 && (
+                    <div className="p-3 bg-white border border-[#E3E3E3] rounded-lg space-y-2 mb-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[#111111]">
+                          Detected Word Placeholders ({docxPlaceholders.length})
+                        </span>
+                        <span className="text-[10px] text-[#646469]">Auto-mapped</span>
+                      </div>
+                      <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                        {docxPlaceholders.map((ph) => {
+                          const override = placeholderOverrides[ph];
+                          const autoCol = selectedPrintTable
+                            ? findAutoMatchingColumn(ph, selectedPrintTable.columns)
+                            : undefined;
+                          const selectVal =
+                            override?.mode === 'custom'
+                              ? '__custom__'
+                              : override?.mode === 'column' && override.columnId
+                                ? override.columnId
+                                : '__auto__';
+                          const currentResolved = valuesByLowerKey[ph.trim().toLowerCase()];
+
+                          return (
+                            <div
+                              key={ph}
+                              className="p-2 bg-[#FAFAFA] border border-[#EFEFEF] rounded-md space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[11px] font-bold text-[#C84D00] truncate">
+                                  {`{${ph}}`}
+                                </span>
+                                <span className="text-[10px] text-[#646469] truncate max-w-[130px]">
+                                  {currentResolved !== undefined
+                                    ? currentResolved || '(empty)'
+                                    : 'Unmatched'}
+                                </span>
+                              </div>
+                              <select
+                                value={selectVal}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setPlaceholderOverrides((prev) => {
+                                    const next = { ...prev };
+                                    if (v === '__auto__') {
+                                      delete next[ph];
+                                    } else if (v === '__custom__') {
+                                      next[ph] = {
+                                        mode: 'custom',
+                                        customValue: prev[ph]?.customValue ?? '',
+                                      };
+                                    } else {
+                                      next[ph] = { mode: 'column', columnId: v };
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                className="w-full px-2 py-1 text-[11px] bg-white border border-[#E3E3E3] rounded focus:outline-none focus:border-[#FF6900]"
+                              >
+                                <option value="__auto__">
+                                  Auto-match {autoCol ? `(${autoCol.label})` : '(No match)'}
+                                </option>
+                                {selectedPrintTable?.columns.map((col) => (
+                                  <option key={col.id} value={col.id}>
+                                    Column: {col.label}
+                                  </option>
+                                ))}
+                                <option value="__custom__">Enter Custom Value...</option>
+                              </select>
+                              {override?.mode === 'custom' && (
+                                <input
+                                  type="text"
+                                  value={override.customValue ?? ''}
+                                  onChange={(e) =>
+                                    setPlaceholderOverrides((prev) => ({
+                                      ...prev,
+                                      [ph]: { mode: 'custom', customValue: e.target.value },
+                                    }))
+                                  }
+                                  placeholder={`Type value for {${ph}}...`}
+                                  className="w-full px-2 py-1 text-[11px] bg-white border border-[#E3E3E3] rounded focus:outline-none focus:border-[#FF6900]"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {sampleDocumentTemplates.length > 0 && (
                     <div className="space-y-1.5 mb-3">
@@ -1959,25 +2731,52 @@ export function SampleTablesModule() {
                           >
                             <button
                               type="button"
-                              onClick={() => {
-                                setCustomPrintContent(tmpl.content);
-                                setCustomFileName(tmpl.name.replace(/\s+/g, '_'));
-                                notify('success', `Loaded saved template "${tmpl.name}".`);
-                              }}
-                              className="text-left text-xs font-semibold text-[#111111] truncate flex-1 hover:text-[#C84D00] cursor-pointer"
+                              onClick={() => void handleLoadSavedTemplate(tmpl)}
+                              className="text-left text-xs font-semibold text-[#111111] truncate flex-1 hover:text-[#C84D00] cursor-pointer flex items-center gap-1.5 min-w-0"
                             >
-                              📁 {tmpl.name}
+                              <FileText className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+                              <span className="truncate">{tmpl.name}</span>
+                              {tmpl.docxBase64 ? (
+                                <span className="text-[9px] font-bold uppercase text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded shrink-0">
+                                  Word
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-medium text-[#646469] bg-[#F3F4F6] px-1.5 py-0.5 rounded shrink-0">
+                                  Text only
+                                </span>
+                              )}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteSavedTemplate(tmpl.id, tmpl.name)}
-                              disabled={deletingTemplate}
-                              aria-label="Delete template"
-                              className="p-1 text-[#646469] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded cursor-pointer shrink-0"
-                              title="Delete saved template"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {confirmDeleteTemplateId === tmpl.id ? (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={deletingTemplate}
+                                  onClick={() => void handleDeleteSavedTemplate(tmpl.id, tmpl.name)}
+                                  className="px-2 py-0.5 text-[10px] font-bold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingTemplate ? '...' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingTemplate}
+                                  onClick={() => setConfirmDeleteTemplateId(null)}
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-[#646469] hover:text-[#111111] bg-[#F3F4F6] rounded cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTemplateId(tmpl.id)}
+                                disabled={deletingTemplate}
+                                aria-label="Delete template"
+                                className="p-1 text-[#646469] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded cursor-pointer shrink-0"
+                                title="Delete saved template"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -2007,121 +2806,98 @@ export function SampleTablesModule() {
                   </div>
                 </div>
 
-                {printTemplateKind === 'memo' && (
+                {!docxBuffer && (
                   <div>
                     <label className="block text-xs font-semibold text-[#323233] mb-1">
-                      Custom Template Content (use {'{{Column Name}}'})
+                      Plain Text Template (if no .docx uploaded — use {'{{Column}}'} or {'{Column}'})
                     </label>
                     <textarea
                       rows={5}
                       value={customPrintContent}
                       onChange={(e) => setCustomPrintContent(e.target.value)}
-                      placeholder="Enter custom template text with placeholders like {{Name}}, {{Department}}, etc."
+                      placeholder="Upload a Word (.docx) form above to preserve exact formatting, or type plain template text here..."
                       className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                     />
                   </div>
                 )}
               </div>
 
-              {/* Right Column: Live Preview & Print Action */}
-              <div className="md:col-span-7 p-6 bg-white flex flex-col justify-between">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#E3E3E3]">
-                    <span className="text-xs font-bold text-[#111111]">Document Preview</span>
-                    <span className="text-[11px] font-mono text-[#646469]">
-                      Ready for Print / PDF Export
+              {/* Right Column: Live Exact Word Preview & Print Action */}
+              <div className="sample-print-right-col lg:col-span-8 p-5 bg-white flex flex-col min-h-0 overflow-hidden">
+                <div className="sample-print-hide flex items-center justify-between gap-2 pb-3 border-b border-[#E3E3E3] shrink-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#111111]">
+                      {docxBuffer ? 'Word Document Preview (Exact Format)' : 'Document Preview'}
                     </span>
+                    {renderingDocx && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#C84D00]">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Updating...
+                      </span>
+                    )}
                   </div>
-
-                  {/* Printable Document Sheet */}
-                  <div className="bg-[#FCFCFD] border border-[#D1D5DB] rounded-xl p-8 shadow-sm space-y-6 font-sans text-[#111111]">
-                    <div className="text-center space-y-1 pb-4 border-b border-[#E5E7EB]">
-                      <h4 className="font-display font-bold text-base uppercase tracking-wider text-[#1F2937]">
-                        APPLUS RECRUITMENT &amp; MOBILIZATION OOK
-                      </h4>
-                      <p className="text-[11px] text-[#4B5563]">
-                        HR &amp; Recruitment Division · Official Employee Record
-                      </p>
-                    </div>
-
-                    {(() => {
-                      const targetTbl = tableById.get(printTableId);
-                      const targetRow = (rowsByTableId.get(printTableId) ?? []).find(
-                        (r) => r.id === printRowId
-                      );
-                      if (!targetTbl || !targetRow) {
-                        return (
-                          <div className="py-16 text-center text-xs text-[#646469]">
-                            Please select a table and an employee record row on the left to preview populated data.
-                          </div>
-                        );
-                      }
-                      const resolved = computeResolvedCells(targetTbl, targetRow.cells);
-                      const cellMap = new Map<string, string>();
-                      for (const col of targetTbl.columns) {
-                        cellMap.set(col.label.trim().toLowerCase(), resolved[col.id] || '');
-                      }
-
-                      let title = 'OFFICIAL EMPLOYEE JOINING FORM';
-                      let bodyHtml = '';
-
-                      if (printTemplateKind === 'joining') {
-                        title = 'EMPLOYEE ONBOARDING & JOINING RECORD';
-                        bodyHtml = `This document certifies the official joining and onboarding verification for the candidate listed below under the organization's recruitment guidelines.\n\n` +
-                          `• Employee Name: ${cellMap.get('name') || cellMap.get(targetTbl.columns[0]?.label.toLowerCase() || '') || 'N/A'}\n` +
-                          `• Department: ${cellMap.get('department') || cellMap.get('dept') || 'N/A'}\n` +
-                          `• ID / Number: ${cellMap.get('number') || cellMap.get('salt') || cellMap.get('id') || 'N/A'}\n` +
-                          `• Date / Status: ${cellMap.get('date') || new Date().toISOString().slice(0, 10)}\n\n` +
-                          `All credentials, assessments, medical reports, and mobilization documents have been verified and transferred to the department HR file.`;
-                      } else if (printTemplateKind === 'certificate') {
-                        title = 'CERTIFICATE OF EMPLOYMENT VERIFICATION';
-                        bodyHtml = `This is to certify that ${cellMap.get('name') || 'the employee'} is officially registered in our recruitment and mobilization database under Department: ${cellMap.get('department') || 'N/A'} (Record ID: ${cellMap.get('number') || 'N/A'}).\n\n` +
-                          `This certificate is issued upon request for official verification and record purposes.`;
-                      } else if (printTemplateKind === 'clearance') {
-                        title = 'MOBILIZATION & CLEARANCE MEMORANDUM';
-                        bodyHtml = `MEMORANDUM\n\nTo: HR Mobilization Department\nSubject: Clearance & Transfer for ${cellMap.get('name') || 'Employee'}\n\n` +
-                          `The candidate associated with Department: ${cellMap.get('department') || 'N/A'} and Reference ID: ${cellMap.get('number') || 'N/A'} has successfully completed all pre-mobilization assessments, background checks (BI), and contract formalities.\n\n` +
-                          `Status: APPROVED FOR DEPLOYMENT.`;
-                      } else {
-                        title = 'CUSTOM EMPLOYEE DOCUMENT';
-                        let parsed = customPrintContent;
-                        for (const col of targetTbl.columns) {
-                          const regex = new RegExp(`\\{\\{\\s*${col.label}\\s*\\}\\}`, 'gi');
-                          parsed = parsed.replace(regex, resolved[col.id] || '');
-                        }
-                        bodyHtml = parsed;
-                      }
-
-                      return (
-                        <div className="space-y-4">
-                          <h5 className="font-display font-bold text-sm text-center text-[#111111] underline">
-                            {title}
-                          </h5>
-                          <div className="p-4 bg-white border border-[#E5E7EB] rounded-lg text-xs leading-relaxed whitespace-pre-wrap font-mono text-[#374151]">
-                            {bodyHtml}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-6 pt-8 text-xs">
-                            <div>
-                              <p className="text-[#646469]">Prepared by HR Officer:</p>
-                              <p className="font-semibold mt-4 border-b border-[#D1D5DB] pb-1">
-                                {profile?.displayName || 'HR Department'}
-                              </p>
-                            </div>
-                            <div>
-                              <p className="text-[#646469]">Authorized Approval:</p>
-                              <p className="font-semibold mt-4 border-b border-[#D1D5DB] pb-1">
-                                Recruitment Manager
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                  <div className="flex items-center gap-2">
+                    {docxBuffer && (
+                      <div className="inline-flex rounded-md border border-[#E3E3E3] overflow-hidden text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewZoomMode('fit')}
+                          className={`px-2 py-0.5 font-semibold cursor-pointer ${
+                            previewZoomMode === 'fit'
+                              ? 'bg-[#2C2C31] text-white'
+                              : 'bg-white text-[#646469] hover:bg-[#F6F6F6]'
+                          }`}
+                        >
+                          Fit Page
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewZoomMode('actual')}
+                          className={`px-2 py-0.5 font-semibold cursor-pointer ${
+                            previewZoomMode === 'actual'
+                              ? 'bg-[#2C2C31] text-white'
+                              : 'bg-white text-[#646469] hover:bg-[#F6F6F6]'
+                          }`}
+                        >
+                          100%
+                        </button>
+                      </div>
+                    )}
+                    <span className="text-[11px] font-mono text-[#646469]">
+                      {selectedPrintRow ? 'Data Inserted · Ready to Print' : 'Select Employee on Left'}
+                    </span>
                   </div>
                 </div>
 
-                <div className="pt-5 mt-5 border-t border-[#E3E3E3] flex items-center justify-end gap-3">
+                <div
+                  ref={previewAreaRef}
+                  className="sample-print-preview-area flex-1 min-h-0 overflow-auto mt-3 rounded-lg border border-[#E3E3E3] bg-[#F3F4F6]"
+                >
+                  {docxBuffer ? (
+                    <div>
+                      {!selectedPrintRow && (
+                        <div className="sample-print-hide bg-[#FFF4ED] border-b border-[#FFD2B3] px-4 py-2 text-[11px] text-[#A23B00]">
+                          Previewing your original Word layout. Search and select an employee on the left to automatically insert their data into the form.
+                        </div>
+                      )}
+                      <div
+                        ref={docxPreviewRef}
+                        className="sample-docx-preview"
+                        style={{ zoom: previewZoomMode === 'fit' ? fitZoom : 1 }}
+                      />
+                    </div>
+                  ) : !selectedPrintTable || !selectedPrintRow ? (
+                    <div className="py-20 px-6 text-center text-xs text-[#646469]">
+                      Upload a Word (.docx) form on the left to preserve your exact Word formatting, or select an employee record to preview text template output.
+                    </div>
+                  ) : (
+                    <div className="sample-text-doc-sheet bg-white m-4 p-8 border border-[#E5E7EB] shadow-xs text-xs leading-relaxed whitespace-pre-wrap text-[#111111] font-sans">
+                      {replacePlaceholdersInText(customPrintContent, valuesByLowerKey)}
+                    </div>
+                  )}
+                </div>
+
+                <div className="sample-print-hide pt-4 mt-4 border-t border-[#E3E3E3] flex flex-wrap items-center justify-end gap-3 shrink-0">
                   <button
                     type="button"
                     onClick={() => setPrintModalOpen(false)}
@@ -2129,25 +2905,108 @@ export function SampleTablesModule() {
                   >
                     Cancel
                   </button>
+                  {docxBuffer && (
+                    <button
+                      type="button"
+                      disabled={renderingDocx}
+                      onClick={handleDownloadPopulatedDocx}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#111111] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-4 h-4 text-[#C84D00]" />
+                      Download Word (.docx)
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={!printTableId || !printRowId}
-                    onClick={() => {
-                      const origTitle = document.title;
-                      const safeName = customFileName.trim() || 'Employee_Document';
-                      document.title = safeName;
-                      window.print();
-                      setTimeout(() => {
-                        document.title = origTitle;
-                      }, 1000);
-                    }}
+                    disabled={!docxBuffer && (!printTableId || !printRowId)}
+                    onClick={handlePrintDocument}
                     className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
                   >
                     <Printer className="w-4 h-4" />
-                    Print / Export Document
+                    Print / Export PDF
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* AI Prompt Table Generator Modal (aiInterpreter) */}
+      {aiModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#1E1E22]/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FF6900] to-[#C84D00] flex items-center justify-center text-white shadow-xs">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-[#111111]">
+                    Generate Table &amp; Lookup with aiInterpreter
+                  </h3>
+                  <p className="text-xs text-[#646469] mt-0.5">
+                    Describe what table you want in natural language. aiInterpreter will interpret it and build the columns and lookup functions for you.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 text-[#646469] hover:text-[#111111] rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#323233] mb-1.5">
+                  Describe Your Table &amp; Requirements
+                </label>
+                <textarea
+                  rows={4}
+                  value={aiPromptInput}
+                  onChange={(e) => setAiPromptInput(e.target.value)}
+                  placeholder="e.g. Create a sub-table for Employee Bonuses that links to the Main Employee Table by Name and auto-lookups Department and Salary number..."
+                  className="w-full px-3.5 py-2.5 text-xs bg-[#FAFAFA] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900] leading-relaxed resize-none"
+                />
+              </div>
+
+              <div className="p-3 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-[11px] text-[#A23B00] space-y-1">
+                <p className="font-bold flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  aiInterpreter Intelligence Features:
+                </p>
+                <ul className="list-disc list-inside space-y-0.5 text-[#643200]">
+                  <li>Automatically detects whether it should be a Main or Sub table</li>
+                  <li>Sets up cross-table linking and live auto-lookups from your Main tables</li>
+                  <li>Generates clean column headers (Text, Number, Date, Link, Lookup)</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-[#E3E3E3] bg-[#FAFAFA] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-[#323233] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={generatingTableWithAi || !aiPromptInput.trim()}
+                onClick={() => void handleGenerateTableWithAi()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                {generatingTableWithAi ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {generatingTableWithAi ? 'Interpreting Prompt...' : 'Generate with aiInterpreter'}
+              </button>
             </div>
           </div>
         </div>

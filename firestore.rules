@@ -687,11 +687,166 @@ service cloud.firestore {
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'content',
+          'name', 'content', 'docxBase64', 'fileName',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqString(data, 'name', 1, 160)
         && isReqString(data, 'content', 1, 20000)
+        && isOptString(data, 'docxBase64', 900000)
+        && isOptString(data, 'fileName', 200)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeeRequest(data) {
+      return data.keys().hasAll([
+          'requestCode', 'requestType', 'status', 'urgency',
+          'employeeName', 'employeeDepartment',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestCode', 'requestType', 'status', 'urgency', 'emailVerified',
+          'employeeName', 'badgeNo', 'position', 'nationality',
+          'contactNumber', 'email', 'employeeDepartment', 'projectName',
+          'accommodationType', 'preferredLocation', 'checkInDate', 'checkOutDate',
+          'durationNotes', 'occupantsCount',
+          'leaveType', 'startDate', 'endDate', 'returnToWorkDate', 'totalDays',
+          'flightTicketRequired', 'destinationCountry', 'relieverName', 'emergencyContact',
+          'vehicleType', 'pickupLocation', 'dropOffLocation', 'driverRequired',
+          'passengersCount', 'drivingLicenseNo',
+          'reason',
+          'departmentHODName', 'departmentHODEmail', 'departmentReviewerName',
+          'departmentReviewedAt', 'departmentRemarks',
+          'concernedDepartment', 'assignedTo', 'concernedDeptStartedAt',
+          'concernedDeptCompletedAt', 'accommodationAssigned',
+          'concernedDeptRemarks',
+          'formTemplateId', 'formTitle', 'requestedServiceDepartment', 'customFields',
+          'followUpCount', 'lastFollowUpAt', 'lastFollowUpBy', 'lastFollowUpNote', 'followUpHistory',
+          'deptAcknowledgedBy', 'deptAcknowledgedAt', 'deptAcknowledgmentNotes',
+          'rejectionReason',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'requestCode', 3, 40)
+        && data.requestType in ['Vacation', 'Accommodation', 'Vehicle', 'Custom']
+        && data.status in [
+          'Pending Department Review',
+          'Sent to Concerned Department',
+          'In Progress',
+          'Returned to Department (Done)',
+          'Completed',
+          'Rejected'
+        ]
+        && data.urgency in ['Normal', 'Urgent', 'Emergency']
+        && isOptBool(data, 'emailVerified')
+        && isReqString(data, 'employeeName', 1, 160)
+        && isOptString(data, 'badgeNo', 60)
+        && isOptString(data, 'position', 120)
+        && isOptString(data, 'nationality', 80)
+        && isOptString(data, 'contactNumber', 60)
+        && isOptString(data, 'email', 160)
+        && isReqString(data, 'employeeDepartment', 1, 120)
+        && isOptString(data, 'projectName', 160)
+        && (!('accommodationType' in data) || data.accommodationType in [
+          '',
+          'Single Room',
+          'Shared Room',
+          'Camp Accommodation',
+          'Family Unit',
+          'Temporary Hotel'
+        ])
+        && isOptString(data, 'preferredLocation', 160)
+        && isOptString(data, 'checkInDate', 40)
+        && isOptString(data, 'checkOutDate', 40)
+        && isOptString(data, 'durationNotes', 120)
+        && isOptNumber(data, 'occupantsCount', 0, 20)
+        && (!('leaveType' in data) || data.leaveType in [
+          '',
+          'Annual Leave',
+          'Emergency Leave',
+          'Sick Leave',
+          'Unpaid Leave',
+          'Compassionate Leave'
+        ])
+        && isOptString(data, 'startDate', 40)
+        && isOptString(data, 'endDate', 40)
+        && isOptString(data, 'returnToWorkDate', 40)
+        && isOptNumber(data, 'totalDays', 0, 365)
+        && (!('flightTicketRequired' in data) || data.flightTicketRequired in ['', 'Yes', 'No'])
+        && isOptString(data, 'destinationCountry', 120)
+        && isOptString(data, 'relieverName', 160)
+        && isOptString(data, 'emergencyContact', 160)
+        && (!('vehicleType' in data) || data.vehicleType in [
+          '',
+          'Sedan',
+          'SUV / 4x4',
+          'Pickup Truck',
+          'Crew Van / Bus',
+          'Pool Car / Driver Dispatch'
+        ])
+        && isOptString(data, 'pickupLocation', 160)
+        && isOptString(data, 'dropOffLocation', 160)
+        && (!('driverRequired' in data) || data.driverRequired in ['', 'Self-Drive', 'With Company Driver'])
+        && isOptNumber(data, 'passengersCount', 0, 50)
+        && isOptString(data, 'drivingLicenseNo', 80)
+        && isOptString(data, 'reason', 1000)
+        && isOptString(data, 'departmentHODName', 160)
+        && isOptString(data, 'departmentHODEmail', 160)
+        && isOptString(data, 'departmentReviewerName', 160)
+        && isOptString(data, 'departmentReviewedAt', 60)
+        && isOptString(data, 'departmentRemarks', 1000)
+        && isOptString(data, 'concernedDepartment', 120)
+        && isOptString(data, 'assignedTo', 160)
+        && isOptString(data, 'concernedDeptStartedAt', 60)
+        && isOptString(data, 'concernedDeptCompletedAt', 60)
+        && isOptString(data, 'accommodationAssigned', 240)
+        && isOptString(data, 'concernedDeptRemarks', 1000)
+        && isOptString(data, 'formTemplateId', 128)
+        && isOptString(data, 'formTitle', 160)
+        && isOptString(data, 'requestedServiceDepartment', 120)
+        && (!('customFields' in data) || (
+          data.customFields is list
+          && data.customFields.size() <= 25
+          && (data.customFields.size() == 0 || data.customFields[0] is map)
+        ))
+        && isOptNumber(data, 'followUpCount', 0, 50)
+        && isOptString(data, 'lastFollowUpAt', 60)
+        && isOptString(data, 'lastFollowUpBy', 160)
+        && isOptString(data, 'lastFollowUpNote', 500)
+        && (!('followUpHistory' in data) || (
+          data.followUpHistory is list
+          && data.followUpHistory.size() <= 20
+          && (data.followUpHistory.size() == 0 || data.followUpHistory[0] is map)
+        ))
+        && isOptString(data, 'deptAcknowledgedBy', 160)
+        && isOptString(data, 'deptAcknowledgedAt', 60)
+        && isOptString(data, 'deptAcknowledgmentNotes', 1000)
+        && isOptString(data, 'rejectionReason', 1000)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequestFormTemplate(data) {
+      return data.keys().hasAll([
+          'formCode', 'title', 'ownerDepartment', 'category', 'active', 'fields',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'active', 'fields',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'formCode', 2, 40)
+        && isReqString(data, 'title', 2, 120)
+        && isOptString(data, 'description', 500)
+        && isReqString(data, 'ownerDepartment', 1, 120)
+        && data.category in ['Vacation', 'Accommodation', 'Vehicle', 'Custom']
+        && data.active is bool
+        && data.fields is list
+        && data.fields.size() <= 25
+        && (data.fields.size() == 0 || data.fields[0] is map)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -1291,7 +1446,92 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'content', 'docxBase64', 'fileName', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(templateId) && canManageCandidates();
+    }
+
+    match /employee_requests/{requestId} {
+      allow get: if isValidId(requestId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(requestId)
+        && isValidEmployeeRequest(incoming())
+        && isActiveUser()
+        && incoming().status == 'Pending Department Review'
+        && isReqString(incoming(), 'email', 5, 160)
+        && incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && incoming().emailVerified == true
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isValidEmployeeRequest(incoming())
+        && canManageCandidates()
+        && incoming().requestCode == existing().requestCode
+        && incoming().requestType == existing().requestType
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          incoming().status in ['Pending Department Review', 'Rejected']
+          || isReqString(incoming(), 'concernedDepartment', 1, 120)
+        )
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'urgency', 'emailVerified',
+          'employeeName', 'badgeNo', 'position', 'nationality',
+          'contactNumber', 'email', 'employeeDepartment', 'projectName',
+          'accommodationType', 'preferredLocation', 'checkInDate', 'checkOutDate',
+          'durationNotes', 'occupantsCount',
+          'leaveType', 'startDate', 'endDate', 'returnToWorkDate', 'totalDays',
+          'flightTicketRequired', 'destinationCountry', 'relieverName', 'emergencyContact',
+          'vehicleType', 'pickupLocation', 'dropOffLocation', 'driverRequired',
+          'passengersCount', 'drivingLicenseNo',
+          'reason',
+          'departmentHODName', 'departmentHODEmail', 'departmentReviewerName',
+          'departmentReviewedAt', 'departmentRemarks',
+          'concernedDepartment', 'assignedTo', 'concernedDeptStartedAt',
+          'concernedDeptCompletedAt', 'accommodationAssigned',
+          'concernedDeptRemarks',
+          'formTemplateId', 'formTitle', 'requestedServiceDepartment', 'customFields',
+          'followUpCount', 'lastFollowUpAt', 'lastFollowUpBy', 'lastFollowUpNote', 'followUpHistory',
+          'deptAcknowledgedBy', 'deptAcknowledgedAt', 'deptAcknowledgmentNotes',
+          'rejectionReason',
+          'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(requestId) && canManageCandidates();
+    }
+
+    match /request_form_templates/{templateId} {
+      allow get: if isValidId(templateId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(templateId)
+        && isValidRequestFormTemplate(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(templateId)
+        && isValidRequestFormTemplate(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'active', 'fields',
+          'updatedBy', 'updatedAt'
+        ]);
 
       allow delete: if isValidId(templateId) && canManageCandidates();
     }

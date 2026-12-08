@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardList,
   Database,
+  FileCheck2,
   FileSpreadsheet,
   FolderKanban,
   IdCard,
@@ -58,6 +59,7 @@ const NAV_ITEMS: Array<{
   { key: 'master_hr_record', label: 'Master HR Record', icon: IdCard },
   { key: 'department_directory', label: 'Department', icon: Building2 },
   { key: 'sample', label: 'Customize Table & Form', icon: Table2 },
+  { key: 'request_forms', label: 'Request Form', icon: FileCheck2 },
   { key: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
   { key: 'users', label: 'User Management', icon: Shield, adminOnly: true },
   { key: 'master_data', label: 'Master Data', icon: Database },
@@ -86,6 +88,7 @@ export function AppShell({
     masterHrTempIds,
     departmentDirectory,
     sampleTables,
+    employeeRequests,
     settings,
     signInWithGoogle,
     signOutUser,
@@ -313,6 +316,34 @@ export function AppShell({
       if (results.length >= 34) break;
     }
 
+    for (const req of employeeRequests) {
+      if (
+        req.requestCode.toLowerCase().includes(q) ||
+        req.requestType.toLowerCase().includes(q) ||
+        req.formTitle.toLowerCase().includes(q) ||
+        req.requestedServiceDepartment.toLowerCase().includes(q) ||
+        req.employeeName.toLowerCase().includes(q) ||
+        req.email.toLowerCase().includes(q) ||
+        req.badgeNo.toLowerCase().includes(q) ||
+        req.employeeDepartment.toLowerCase().includes(q) ||
+        req.concernedDepartment.toLowerCase().includes(q) ||
+        req.preferredLocation.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: req.id,
+          module: 'request_forms',
+          moduleLabel: req.formTitle || `Request Form · ${req.requestType}`,
+          title: `${req.requestCode} · ${req.employeeName}`,
+          subtitle: `${
+            req.concernedDepartment
+              ? `${req.employeeDepartment} → ${req.concernedDepartment}`
+              : req.employeeDepartment
+          } · ${req.status}`,
+        });
+      }
+      if (results.length >= 38) break;
+    }
+
     return results;
   }, [
     globalQuery,
@@ -325,6 +356,7 @@ export function AppShell({
     masterHrEmployees,
     masterHrTempIds,
     departmentDirectory,
+    employeeRequests,
   ]);
 
   const countsByModule: Partial<Record<ModuleKey, number>> = {
@@ -343,6 +375,9 @@ export function AppShell({
         ? departmentDirectory.length
         : DEPARTMENT_DIRECTORY_SEED.length,
     sample: sampleTables.length,
+    request_forms: employeeRequests.filter(
+      (r) => r.status !== 'Completed' && r.status !== 'Rejected'
+    ).length,
   };
 
   const activeNavTitle =
@@ -352,7 +387,7 @@ export function AppShell({
     <div className="min-h-screen bg-[#F6F6F6] text-[#222222] flex">
       {/* Desktop Dark Charcoal Collapsible Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col bg-[#1E1E22] text-white border-r border-[#323233] transition-[width] duration-200 shrink-0 ${
+        className={`sample-print-hide hidden lg:flex flex-col bg-[#1E1E22] text-white border-r border-[#323233] transition-[width] duration-200 shrink-0 ${
           collapsed ? 'w-[72px]' : 'w-64'
         }`}
       >
@@ -427,7 +462,7 @@ export function AppShell({
 
       {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="sample-print-hide fixed inset-0 z-50 lg:hidden flex">
           <div
             className="fixed inset-0 bg-[#1E1E22]/70"
             onClick={() => setMobileMenuOpen(false)}
@@ -480,7 +515,7 @@ export function AppShell({
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-[#E3E3E3] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="sample-print-hide h-16 bg-white border-b border-[#E3E3E3] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -620,7 +655,7 @@ export function AppShell({
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+          className="sample-print-hide fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
         >
           {toasts.map((toast) => (
             <div

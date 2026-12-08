@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { db, mapApplicationRow, mapJobRow, UPLOADS_DIR } from './server/db.ts';
 import { registerMicrosoftGraphRoutes } from './server/microsoftGraph.ts';
 import { registerResumeParserRoutes } from './server/resumeParser.ts';
+import { registerAiInterpreterRoutes } from './server/aiInterpreter.ts';
 import {
   APPLICATION_STAGES,
   DIVISIONS,
@@ -230,6 +231,9 @@ async function startServer(): Promise<void> {
 
   // Resume / CV extraction route for CV Tracker auto-fill
   registerResumeParserRoutes(app);
+
+  // AI Table & Form Prompt aiInterpreter routes
+  registerAiInterpreterRoutes(app);
 
   // =========================================================================
   // AUTH ROUTES (First-Run Local Setup OR Server-Side HR_ADMIN_PASSCODE)

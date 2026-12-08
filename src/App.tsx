@@ -14,6 +14,7 @@ import { CriticalPositionModule } from './components/CriticalPositionModule';
 import { CVTrackerModule } from './components/CVTrackerModule';
 import { DashboardModule } from './components/DashboardModule';
 import { DepartmentDirectoryModule } from './components/DepartmentDirectoryModule';
+import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { MasterDataModule } from './components/MasterDataModule';
@@ -21,6 +22,7 @@ import { MasterHRRecordModule } from './components/MasterHRRecordModule';
 import { NewlyJoinedModule } from './components/NewlyJoinedModule';
 import { RecruitmentPlanModule } from './components/RecruitmentPlanModule';
 import { ReportsModule } from './components/ReportsModule';
+import { RequestFormModule } from './components/RequestFormModule';
 import { SampleTablesModule } from './components/SampleTablesModule';
 import { SettingsModule } from './components/SettingsModule';
 import { UnderprocessModule } from './components/UnderprocessModule';
@@ -45,6 +47,11 @@ function AuthenticatedWorkspace() {
   } = useAppData();
 
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  const [standaloneRequestPortal, setStandaloneRequestPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('portal') === 'request';
+  });
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [selectedJumpOptions, setSelectedJumpOptions] = useState<{
@@ -259,6 +266,29 @@ function AuthenticatedWorkspace() {
     );
   }
 
+  // 3b. Standalone Employee Request Web Page (?portal=request or preview mode)
+  if (standaloneRequestPortal) {
+    return (
+      <EmployeeRequestPortal
+        standalone
+        onExitStandalone={() => {
+          setStandaloneRequestPortal(false);
+          setActiveModule('request_forms');
+          if (typeof window !== 'undefined' && window.location.search.includes('portal=request')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('portal');
+            window.history.replaceState({}, '', url.toString());
+          }
+        }}
+        onTrackRequest={(id) => {
+          setStandaloneRequestPortal(false);
+          setActiveModule('request_forms');
+          setSelectedRecordId(id);
+        }}
+      />
+    );
+  }
+
   // 4. Active Enterprise Workspace
   return (
     <>
@@ -350,6 +380,14 @@ function AuthenticatedWorkspace() {
         )}
 
         {activeModule === 'sample' && <SampleTablesModule />}
+
+        {activeModule === 'request_forms' && (
+          <RequestFormModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+            onOpenStandalonePortal={() => setStandaloneRequestPortal(true)}
+          />
+        )}
 
         {activeModule === 'reports' && <ReportsModule />}
 

@@ -41,3 +41,92 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* Word (.docx) preview container styling */
+.sample-docx-preview .docx-wrapper {
+  background: #F3F4F6;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.sample-docx-preview .docx-wrapper > section.docx {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+  margin: 0 auto !important;
+  flex-shrink: 0;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  body.printing-sample-doc {
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.printing-sample-doc .sample-print-hide {
+    display: none !important;
+  }
+
+  body.printing-sample-doc #root,
+  body.printing-sample-doc #root > div,
+  body.printing-sample-doc #root > div > div,
+  body.printing-sample-doc main,
+  body.printing-sample-doc .sample-print-modal-overlay,
+  body.printing-sample-doc .sample-print-modal-card,
+  body.printing-sample-doc .sample-print-grid,
+  body.printing-sample-doc .sample-print-right-col,
+  body.printing-sample-doc .sample-print-preview-area {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+  }
+
+  body.printing-sample-doc .sample-docx-preview {
+    zoom: 1 !important;
+  }
+
+  body.printing-sample-doc .sample-docx-preview .docx-wrapper {
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    display: block !important;
+  }
+
+  body.printing-sample-doc .sample-docx-preview .docx-wrapper > section.docx {
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    max-width: none !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  body.printing-sample-doc .sample-docx-preview .docx-wrapper > section.docx:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  body.printing-sample-doc .sample-text-doc-sheet {
+    padding: 15mm !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}
