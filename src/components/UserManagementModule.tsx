@@ -378,7 +378,7 @@ export function UserManagementModule() {
                   list="user-dept-suggestions"
                   value={editDept}
                   onChange={(e) => setEditDept(e.target.value)}
-                  placeholder="e.g. HR & Mobilization"
+                  placeholder="e.g. Recruitment, HR, TSS"
                   className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                 />
                 <datalist id="user-dept-suggestions">

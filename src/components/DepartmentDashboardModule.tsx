@@ -1,0 +1,1163 @@
+import { useMemo } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ArrowRight } from 'lucide-react';
+import { useAppData } from '../context/AppDataContext';
+import { DEPARTMENT_ASSIGNED_MODULES } from '../config/departmentModules';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
+import {
+  MASTER_HR_EMPLOYEES_SEED,
+  MASTER_HR_TEMP_IDS_SEED,
+} from '../data/masterHrSeed';
+import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
+import {
+  computeDaysPassed,
+  getCandidateOverdueAlerts,
+  type CandidateBaseFields,
+  type CandidateModalTabKey,
+  type ModuleKey,
+} from '../types/mobilization';
+import {
+  matchesDepartmentListScope,
+  matchesDepartmentScope,
+} from '../utils/textFormat';
+
+interface DepartmentDashboardModuleProps {
+  onNavigate: (mod: ModuleKey) => void;
+  onSelectRecord: (
+    mod: ModuleKey,
+    id: string,
+    options?: {
+      tab?: CandidateModalTabKey;
+      highlightFields?: Array<keyof CandidateBaseFields>;
+    }
+  ) => void;
+}
+
+interface DynamicModuleKpi {
+  key: ModuleKey;
+  label: string;
+  primaryValue: string | number;
+  accentClass: string;
+  metaLine: string;
+}
+
+export function DepartmentDashboardModule({
+  onNavigate,
+  onSelectRecord,
+}: DepartmentDashboardModuleProps) {
+  const {
+    profile,
+    cvTracker,
+    cvLineupHistory,
+    recruitmentPlan,
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    employeeRequests,
+    departmentDirectory,
+    masterHrEmployees,
+    masterHrTempIds,
+    settings,
+    dataLoading,
+  } = useAppData();
+
+  const userDept = (profile?.department || '').trim();
+  const activeFeatureModules = useMemo<ModuleKey[]>(
+    () => DEPARTMENT_ASSIGNED_MODULES.filter((m) => m !== 'dashboard'),
+    []
+  );
+  const hasModule = (mod: ModuleKey) => activeFeatureModules.includes(mod);
+
+  // Scoped datasets strictly for the active department
+  const lineupByCandidateId = useMemo(() => {
+    const map = new Map<string, typeof cvLineupHistory>();
+    for (const entry of cvLineupHistory) {
+      const list = map.get(entry.cvTrackerId);
+      if (list) list.push(entry);
+      else map.set(entry.cvTrackerId, [entry]);
+    }
+    return map;
+  }, [cvLineupHistory]);
+
+  const deptCvRows = useMemo(() => {
+    let hiddenIds: string[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(
+          `hidden_candidates_${userDept.toLowerCase() || 'general'}`
+        );
+        hiddenIds = saved ? (JSON.parse(saved) as string[]) : [];
+      } catch {
+        hiddenIds = [];
+      }
+    }
+
+    return cvTracker.filter((r) => {
+      if (hiddenIds.includes(r.id)) return false;
+      const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
+      const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
+      if (deptSt.includes('reject') || clientSt.includes('reject')) return false;
+
+      const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+      const matchedLineup = rowLineups.some((e) =>
+        matchesDepartmentScope(e.department, userDept)
+      );
+      const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+      return matchedDept || matchedLineup;
+    });
+  }, [cvTracker, lineupByCandidateId, userDept]);
+
+  const deptSaltRows = useMemo(() => {
+    const source =
+      recruitmentPlan.length > 0 ? recruitmentPlan : RECRUITMENT_PLAN_SEED_ROWS;
+    let lastDept = '';
+    let lastSaltNo = '';
+    let lastSaltPosition = '';
+
+    const results: Array<{
+      id: string;
+      saltNo: string;
+      position: string;
+      name: string;
+      status: string;
+      joiningDate: string;
+      department: string;
+    }> = [];
+
+    source.forEach((row, idx) => {
+      const ownDept = (row.department || '').trim();
+      if (ownDept) lastDept = ownDept;
+      const effDept = ownDept || lastDept;
+
+      if ((row.saltNo || '').trim()) lastSaltNo = row.saltNo.trim();
+      if ((row.saltPosition || '').trim()) lastSaltPosition = row.saltPosition.trim();
+
+      if (matchesDepartmentScope(effDept, userDept)) {
+        const recId =
+          'id' in row && typeof row.id === 'string' && row.id ? row.id : `seed-${idx}`;
+        results.push({
+          id: recId,
+          saltNo: (row.saltNo || '').trim() || lastSaltNo,
+          position: (row.actualPosition || '').trim() || (row.saltPosition || '').trim() || lastSaltPosition,
+          name: (row.name || '').trim(),
+          status: (row.status || '').trim(),
+          joiningDate: (row.joiningDate || '').trim(),
+          department: effDept,
+        });
+      }
+    });
+
+    return results;
+  }, [recruitmentPlan, userDept]);
+
+  const deptUnderprocess = useMemo(
+    () =>
+      activeUnderprocess.filter((c) => matchesDepartmentScope(c.department, userDept)),
+    [activeUnderprocess, userDept]
+  );
+
+  const deptNewlyJoined = useMemo(
+    () => newlyJoined.filter((n) => matchesDepartmentScope(n.department, userDept)),
+    [newlyJoined, userDept]
+  );
+
+  const deptClosed = useMemo(
+    () =>
+      closedApplicants.filter(
+        (c) => !c.isReopened && matchesDepartmentScope(c.department, userDept)
+      ),
+    [closedApplicants, userDept]
+  );
+
+  // Ready-to-sync scoped datasets for any future assigned modules
+  const deptCriticalPositions = useMemo(
+    () =>
+      criticalPositions.filter(
+        (p) =>
+          p.status.toLowerCase() !== 'closed' &&
+          matchesDepartmentScope(p.department, userDept)
+      ),
+    [criticalPositions, userDept]
+  );
+
+  const deptRequests = useMemo(
+    () =>
+      employeeRequests.filter(
+        (r) =>
+          matchesDepartmentScope(r.employeeDepartment, userDept) ||
+          matchesDepartmentScope(r.concernedDepartment, userDept)
+      ),
+    [employeeRequests, userDept]
+  );
+
+  const deptDirectoryRows = useMemo(() => {
+    const source =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    return source.filter((d) => matchesDepartmentScope(d.department, userDept));
+  }, [departmentDirectory, userDept]);
+
+  const deptMasterHrCount = useMemo(() => {
+    const empSrc =
+      masterHrEmployees.length > 0 ? masterHrEmployees : MASTER_HR_EMPLOYEES_SEED;
+    const tmpSrc =
+      masterHrTempIds.length > 0 ? masterHrTempIds : MASTER_HR_TEMP_IDS_SEED;
+    const empCount = empSrc.filter((e) => matchesDepartmentScope(e.department, userDept)).length;
+    const tmpCount = tmpSrc.filter((t) => matchesDepartmentScope(t.department, userDept)).length;
+    return { empCount, tmpCount, total: empCount + tmpCount };
+  }, [masterHrEmployees, masterHrTempIds, userDept]);
+
+  // Derived metrics per module
+  const cvMetrics = useMemo(() => {
+    let interviewing = 0;
+    let pendingDept = 0;
+    let offers = 0;
+    let readyToMobilize = 0;
+
+    for (const r of deptCvRows) {
+      const review = (r.recruitmentCvReviewResult || '').toLowerCase();
+      const deptEval = (r.departmentEvaluationResult || '').toLowerCase();
+      const deptInt = (r.interviewStatusDept || '').toLowerCase();
+      const clientInt = (r.interviewStatusClient || '').toLowerCase();
+      const hiring = (r.statusOfHiringProcess || '').toLowerCase();
+      const offerSt = (r.offerStatus || '').toLowerCase();
+      const offerAcc = (r.offerAcceptance || '').toLowerCase();
+      const proceed = (r.proceedToMobilization || '').toLowerCase();
+
+      if (
+        r.mobilizedCandidateId ||
+        proceed === 'yes' ||
+        proceed.includes('proceed') ||
+        proceed.includes('mobiliz')
+      ) {
+        readyToMobilize += 1;
+      }
+      if (
+        r.jobOfferIssuedDate ||
+        offerSt.includes('issued') ||
+        offerSt.includes('accept') ||
+        offerSt.includes('sent') ||
+        offerAcc.includes('accept') ||
+        offerAcc === 'yes'
+      ) {
+        offers += 1;
+      }
+      if (
+        review.includes('shortlist') ||
+        review.includes('suit') ||
+        deptEval.includes('shortlist') ||
+        deptInt.includes('sched') ||
+        deptInt.includes('shortlist') ||
+        deptInt.includes('pass') ||
+        clientInt.includes('sched') ||
+        clientInt.includes('shortlist') ||
+        hiring.includes('interview') ||
+        hiring.includes('shortlist')
+      ) {
+        interviewing += 1;
+      }
+      if (!deptInt || deptInt.includes('pending') || deptInt.includes('sched')) {
+        pendingDept += 1;
+      }
+    }
+
+    return {
+      total: deptCvRows.length,
+      interviewing,
+      pendingDept,
+      offers,
+      readyToMobilize,
+    };
+  }, [deptCvRows]);
+
+  const saltMetrics = useMemo(() => {
+    let joined = 0;
+    let underprocess = 0;
+    let removed = 0;
+    let openSlots = 0;
+
+    for (const row of deptSaltRows) {
+      const st = row.status.toLowerCase();
+      if (st === 'joined') joined += 1;
+      else if (st === 'underprocess') underprocess += 1;
+      else if (st.includes('removed')) removed += 1;
+      else openSlots += 1;
+    }
+
+    const total = deptSaltRows.length;
+    const fillRate = total > 0 ? Math.round((joined / total) * 100) : 0;
+
+    return { total, joined, underprocess, removed, openSlots, fillRate };
+  }, [deptSaltRows]);
+
+  const underprocessMetrics = useMemo(() => {
+    let overdue = 0;
+    let withTravelDate = 0;
+    const stageMap = new Map<string, number>();
+
+    for (const c of deptUnderprocess) {
+      if (getCandidateOverdueAlerts(c, settings.overdueDaysThreshold).length > 0) {
+        overdue += 1;
+      }
+      if (c.tentativeTravelDate || c.joinedDate) {
+        withTravelDate += 1;
+      }
+      const stage = (c.currentStage || 'In Processing').trim();
+      stageMap.set(stage, (stageMap.get(stage) ?? 0) + 1);
+    }
+
+    const upcoming = [...deptUnderprocess]
+      .sort((a, b) => {
+        const da = a.tentativeTravelDate || a.joinedDate || '9999-12-31';
+        const db = b.tentativeTravelDate || b.joinedDate || '9999-12-31';
+        return da.localeCompare(db);
+      })
+      .slice(0, 6);
+
+    const stages = Array.from(stageMap.entries())
+      .map(([stage, count]) => ({ stage, count }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      total: deptUnderprocess.length,
+      overdue,
+      withTravelDate,
+      upcoming,
+      stages,
+    };
+  }, [deptUnderprocess, settings.overdueDaysThreshold]);
+
+  const newlyJoinedMetrics = useMemo(() => {
+    const docsPending = deptNewlyJoined.filter((n) => Boolean(n.outstandingDocs?.trim())).length;
+    const recent = [...deptNewlyJoined]
+      .sort((a, b) => (b.joinedDate || '').localeCompare(a.joinedDate || ''))
+      .slice(0, 6);
+    return { total: deptNewlyJoined.length, docsPending, recent };
+  }, [deptNewlyJoined]);
+
+  const closedMetrics = useMemo(() => {
+    const reasonMap = new Map<string, number>();
+    for (const c of deptClosed) {
+      const reason = (c.closureReason || c.finalStatus || 'Closed').trim();
+      reasonMap.set(reason, (reasonMap.get(reason) ?? 0) + 1);
+    }
+    const topReason =
+      Array.from(reasonMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const recent = [...deptClosed]
+      .sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || ''))
+      .slice(0, 6);
+    return { total: deptClosed.length, topReason, recent };
+  }, [deptClosed]);
+
+  // Dynamically assembled top KPI cards driven strictly by DEPARTMENT_ASSIGNED_MODULES
+  const dynamicKpis: DynamicModuleKpi[] = useMemo(() => {
+    const cards: DynamicModuleKpi[] = [];
+
+    for (const mod of activeFeatureModules) {
+      switch (mod) {
+        case 'cv_tracker':
+          cards.push({
+            key: mod,
+            label: 'CV Tracker',
+            primaryValue: cvMetrics.total,
+            accentClass: 'text-[#111111]',
+            metaLine: `${cvMetrics.interviewing} active · ${cvMetrics.offers} offers`,
+          });
+          break;
+        case 'recruitment_plan':
+          cards.push({
+            key: mod,
+            label: 'SALT Status',
+            primaryValue: saltMetrics.total,
+            accentClass: 'text-[#C84D00]',
+            metaLine: `${saltMetrics.fillRate}% filled · ${saltMetrics.openSlots} open`,
+          });
+          break;
+        case 'underprocess':
+          cards.push({
+            key: mod,
+            label: 'Underprocess',
+            primaryValue: underprocessMetrics.total,
+            accentClass: 'text-[#111111]',
+            metaLine:
+              underprocessMetrics.overdue > 0
+                ? `${underprocessMetrics.overdue} overdue · ${underprocessMetrics.withTravelDate} scheduled`
+                : `${underprocessMetrics.withTravelDate} with travel date`,
+          });
+          break;
+        case 'newly_joined':
+          cards.push({
+            key: mod,
+            label: 'Newly Joined',
+            primaryValue: newlyJoinedMetrics.total,
+            accentClass: 'text-[#15803D]',
+            metaLine:
+              newlyJoinedMetrics.docsPending > 0
+                ? `${newlyJoinedMetrics.docsPending} pending docs`
+                : 'Onboarding complete',
+          });
+          break;
+        case 'closed_applicant':
+          cards.push({
+            key: mod,
+            label: 'Closed Applicants',
+            primaryValue: closedMetrics.total,
+            accentClass: 'text-[#52525B]',
+            metaLine: closedMetrics.topReason
+              ? `Top: ${closedMetrics.topReason}`
+              : 'Archived records',
+          });
+          break;
+        case 'critical_position': {
+          const remaining = deptCriticalPositions.reduce(
+            (sum, p) => sum + Math.max(0, p.balance),
+            0
+          );
+          cards.push({
+            key: mod,
+            label: 'Critical Positions',
+            primaryValue: deptCriticalPositions.length,
+            accentClass: 'text-[#C84D00]',
+            metaLine: `${remaining} remaining slots`,
+          });
+          break;
+        }
+        case 'request_forms': {
+          const openReq = deptRequests.filter(
+            (r) => r.status !== 'Completed' && r.status !== 'Rejected'
+          ).length;
+          cards.push({
+            key: mod,
+            label: 'Request Forms',
+            primaryValue: deptRequests.length,
+            accentClass: 'text-[#111111]',
+            metaLine: `${openReq} active requests`,
+          });
+          break;
+        }
+        case 'department_directory':
+          cards.push({
+            key: mod,
+            label: 'Department Team',
+            primaryValue: deptDirectoryRows.length,
+            accentClass: 'text-[#111111]',
+            metaLine: 'Registered contacts',
+          });
+          break;
+        case 'master_hr_record':
+          cards.push({
+            key: mod,
+            label: 'Master HR Record',
+            primaryValue: deptMasterHrCount.total,
+            accentClass: 'text-[#111111]',
+            metaLine: `${deptMasterHrCount.empCount} employees · ${deptMasterHrCount.tmpCount} temp`,
+          });
+          break;
+        default:
+          break;
+      }
+    }
+
+    return cards;
+  }, [
+    activeFeatureModules,
+    cvMetrics,
+    saltMetrics,
+    underprocessMetrics,
+    newlyJoinedMetrics,
+    closedMetrics,
+    deptCriticalPositions,
+    deptRequests,
+    deptDirectoryRows.length,
+    deptMasterHrCount,
+  ]);
+
+  // Dynamic Pipeline Bar Chart synced with whichever pipeline modules are assigned
+  const pipelineChartData = useMemo(() => {
+    const bars: Array<{ name: string; count: number; color: string; target: ModuleKey }> = [];
+
+    if (hasModule('cv_tracker')) {
+      bars.push({
+        name: 'CVs Tracked',
+        count: cvMetrics.total,
+        color: '#1E1E22',
+        target: 'cv_tracker',
+      });
+    }
+    if (hasModule('recruitment_plan')) {
+      bars.push({
+        name: 'SALT Open',
+        count: saltMetrics.openSlots,
+        color: '#FF6900',
+        target: 'recruitment_plan',
+      });
+    }
+    if (hasModule('underprocess')) {
+      bars.push({
+        name: 'Underprocess',
+        count: underprocessMetrics.total,
+        color: '#D97706',
+        target: 'underprocess',
+      });
+    }
+    if (hasModule('newly_joined')) {
+      bars.push({
+        name: 'Newly Joined',
+        count: newlyJoinedMetrics.total,
+        color: '#15803D',
+        target: 'newly_joined',
+      });
+    }
+    if (hasModule('closed_applicant')) {
+      bars.push({
+        name: 'Closed',
+        count: closedMetrics.total,
+        color: '#71717A',
+        target: 'closed_applicant',
+      });
+    }
+    if (hasModule('critical_position')) {
+      bars.push({
+        name: 'Critical Open',
+        count: deptCriticalPositions.length,
+        color: '#C84D00',
+        target: 'critical_position',
+      });
+    }
+
+    return bars;
+  }, [
+    activeFeatureModules,
+    cvMetrics.total,
+    saltMetrics.openSlots,
+    underprocessMetrics.total,
+    newlyJoinedMetrics.total,
+    closedMetrics.total,
+    deptCriticalPositions.length,
+  ]);
+
+  const recentCvs = useMemo(
+    () =>
+      [...deptCvRows]
+        .sort((a, b) => (b.srNo || 0) - (a.srNo || 0))
+        .slice(0, 6),
+    [deptCvRows]
+  );
+
+  const openSaltSlots = useMemo(
+    () =>
+      deptSaltRows
+        .filter((r) => {
+          const st = r.status.toLowerCase();
+          return st !== 'joined' && !st.includes('removed');
+        })
+        .slice(0, 6),
+    [deptSaltRows]
+  );
+
+  // Adaptive KPI grid class based on number of active modules
+  const kpiGridColsClass =
+    dynamicKpis.length <= 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : dynamicKpis.length === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : dynamicKpis.length === 4
+          ? 'grid-cols-2 lg:grid-cols-4'
+          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+
+  return (
+    <div className="space-y-6">
+      {/* Department Overview Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold text-[#111111] tracking-tight">
+            {userDept} Department Dashboard
+          </h2>
+          <p className="text-xs text-[#646469] mt-0.5">
+            Live core overview synchronized with your {activeFeatureModules.length} assigned
+            workspace module{activeFeatureModules.length === 1 ? '' : 's'}
+            {userDept.toLowerCase() === 'rig services'
+              ? ' · Includes Rig Services & Lifting records'
+              : ''}
+          </p>
+        </div>
+        {hasModule('cv_tracker') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('cv_tracker')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            Open CV Tracker
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Dynamic Module KPI Strip — auto-adjusts to all assigned navigation modules */}
+      <section aria-label="Department module summary metrics">
+        <div className={`grid ${kpiGridColsClass} gap-3.5`}>
+          {dynamicKpis.map((kpi) => (
+            <button
+              key={kpi.key}
+              type="button"
+              onClick={() => onNavigate(kpi.key)}
+              className="group text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#646469] truncate">
+                  {kpi.label}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#A1A1AA] group-hover:text-[#FF6900] transition-colors shrink-0" />
+              </div>
+              <p
+                className={`font-mono text-2xl font-extrabold mt-2.5 tabular-nums ${kpi.accentClass}`}
+              >
+                {dataLoading ? '—' : kpi.primaryValue}
+              </p>
+              <p className="text-[11px] text-[#646469] mt-1.5 truncate tabular-nums">
+                {kpi.metaLine}
+              </p>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Dynamic Core Analytics Row: Pipeline Overview + SALT Progress */}
+      {(pipelineChartData.length > 0 || hasModule('recruitment_plan')) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {pipelineChartData.length > 0 && (
+            <section
+              className={`${
+                hasModule('recruitment_plan') ? 'lg:col-span-7' : 'lg:col-span-12'
+              } bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col`}
+            >
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#111111]">
+                    Department Recruitment Pipeline
+                  </h3>
+                  <p className="text-xs text-[#646469] mt-0.5">
+                    Real-time counts across your assigned modules
+                  </p>
+                </div>
+              </div>
+
+              <div className="h-60 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={pipelineChartData}
+                    margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEFEF" />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 11, fill: '#52525B' }}
+                      axisLine={{ stroke: '#E3E3E3' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#646469' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: '#F6F6F6' }}
+                      contentStyle={{
+                        backgroundColor: '#FFFFFF',
+                        borderColor: '#E3E3E3',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={48}>
+                      {pipelineChartData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
+
+          {hasModule('recruitment_plan') && (
+            <section className="lg:col-span-5 bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#111111]">
+                      SALT Status Progress
+                    </h3>
+                    <p className="text-xs text-[#646469] mt-0.5">
+                      Allocated slots & fill completion for {userDept}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('recruitment_plan')}
+                    className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    View all
+                  </button>
+                </div>
+
+                {/* Fill Progress Bar */}
+                <div className="mt-4">
+                  <div className="flex items-baseline justify-between text-xs mb-1.5">
+                    <span className="font-medium text-[#323233]">Fill Rate</span>
+                    <span className="font-mono font-bold text-[#111111] tabular-nums">
+                      {saltMetrics.fillRate}% ({saltMetrics.joined}/{saltMetrics.total})
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full bg-[#F1F1F2] rounded-full overflow-hidden flex">
+                    {saltMetrics.total > 0 && (
+                      <>
+                        <div
+                          className="bg-[#15803D] h-full"
+                          style={{
+                            width: `${(saltMetrics.joined / saltMetrics.total) * 100}%`,
+                          }}
+                        />
+                        <div
+                          className="bg-[#FF6900] h-full"
+                          style={{
+                            width: `${(saltMetrics.underprocess / saltMetrics.total) * 100}%`,
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Structured 4-Row Breakdown with Hairline Dividers */}
+                <div className="mt-4 divide-y divide-[#EFEFEF] border-t border-[#EFEFEF] text-xs">
+                  <div className="py-2.5 flex items-center justify-between">
+                    <span className="text-[#323233]">Joined</span>
+                    <span className="font-mono font-bold text-[#15803D] tabular-nums">
+                      {saltMetrics.joined}
+                    </span>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between">
+                    <span className="text-[#323233]">Underprocess</span>
+                    <span className="font-mono font-bold text-[#C84D00] tabular-nums">
+                      {saltMetrics.underprocess}
+                    </span>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between">
+                    <span className="text-[#323233]">Open / Pending Slots</span>
+                    <span className="font-mono font-bold text-[#B45309] tabular-nums">
+                      {saltMetrics.openSlots}
+                    </span>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between">
+                    <span className="text-[#323233]">Removed from Mobilization</span>
+                    <span className="font-mono font-bold text-[#52525B] tabular-nums">
+                      {saltMetrics.removed}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {openSaltSlots.length > 0 && (
+                <div className="mt-3 pt-3 border-t border-[#E3E3E3]">
+                  <p className="text-[11px] font-semibold text-[#646469] mb-1.5">
+                    Active / Open SALT Positions
+                  </p>
+                  <div className="space-y-1">
+                    {openSaltSlots.slice(0, 3).map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => onNavigate('recruitment_plan')}
+                        className="w-full text-left flex items-center justify-between gap-2 text-xs py-1 hover:text-[#C84D00] transition-colors cursor-pointer"
+                      >
+                        <span className="truncate font-medium text-[#111111]">
+                          {slot.position || 'Open Position'}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#646469] shrink-0">
+                          {slot.status || 'Open'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* Dynamic Operational Highlights Grid — only renders panels for assigned modules */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* CV Tracker Highlights */}
+        {hasModule('cv_tracker') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  CV Tracker Highlights
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {cvMetrics.total} active · {cvMetrics.interviewing} shortlisted / interviewing ·{' '}
+                  {cvMetrics.readyToMobilize} ready to mobilize
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('cv_tracker')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open tracker
+              </button>
+            </div>
+
+            {recentCvs.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No active CVs currently assigned to {userDept}.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {recentCvs.map((cv) => (
+                  <button
+                    key={cv.id}
+                    type="button"
+                    onClick={() => onSelectRecord('cv_tracker', cv.id)}
+                    className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {cv.candidateName || 'Unnamed Candidate'}
+                      </p>
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                        {cv.positionApplied || 'Position N/A'}
+                        {cv.nationality ? ` · ${cv.nationality}` : ''}
+                        {cv.totalYearsExperience ? ` · ${cv.totalYearsExperience} exp` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-[11px] font-semibold text-[#C84D00] whitespace-nowrap">
+                        {cv.interviewStatusClient ||
+                          cv.interviewStatusDept ||
+                          cv.statusOfHiringProcess ||
+                          'In Review'}
+                      </p>
+                      {cv.priority && (
+                        <p className="text-[11px] text-[#646469] whitespace-nowrap">
+                          {cv.priority}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Underprocess Mobilization Highlights */}
+        {hasModule('underprocess') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Underprocess Mobilization
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {underprocessMetrics.total} in mobilization
+                  {underprocessMetrics.overdue > 0
+                    ? ` · ${underprocessMetrics.overdue} require follow-up`
+                    : ' · On schedule'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('underprocess')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+
+            {underprocessMetrics.upcoming.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No candidates currently under mobilization for {userDept}.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {underprocessMetrics.upcoming.map((c) => {
+                  const days = computeDaysPassed(c.interviewResultSentDate, c.daysPassed);
+                  const isOverdue =
+                    getCandidateOverdueAlerts(c, settings.overdueDaysThreshold).length > 0;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onSelectRecord('underprocess', c.id)}
+                      className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#111111] truncate">
+                          {c.name}
+                        </p>
+                        <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                          {c.positionDisc || 'Position N/A'}
+                          {c.currentStage ? ` · ${c.currentStage}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                            isOverdue ? 'text-[#DC2626]' : 'text-[#111111]'
+                          }`}
+                        >
+                          {c.tentativeTravelDate || c.joinedDate || `${days}d elapsed`}
+                        </p>
+                        <p className="text-[11px] text-[#646469] whitespace-nowrap">
+                          {c.finalStatus || c.visaStatus || 'Processing'}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Newly Joined Highlights */}
+        {hasModule('newly_joined') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Newly Joined Employees
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {newlyJoinedMetrics.total} onboarded
+                  {newlyJoinedMetrics.docsPending > 0
+                    ? ` · ${newlyJoinedMetrics.docsPending} with outstanding docs`
+                    : ' · All onboarding docs complete'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('newly_joined')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+
+            {newlyJoinedMetrics.recent.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No newly joined employees recorded for {userDept} yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {newlyJoinedMetrics.recent.map((nj) => (
+                  <button
+                    key={nj.id}
+                    type="button"
+                    onClick={() => onSelectRecord('newly_joined', nj.id)}
+                    className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {nj.name}
+                      </p>
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                        {nj.positionDisc || 'Position N/A'}
+                        {nj.salt ? ` · ${nj.salt}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono text-[11px] font-semibold text-[#15803D] tabular-nums whitespace-nowrap">
+                        {nj.joinedDate || 'Joined'}
+                      </p>
+                      <p
+                        className={`text-[11px] whitespace-nowrap ${
+                          nj.outstandingDocs?.trim() ? 'text-[#B45309]' : 'text-[#646469]'
+                        }`}
+                      >
+                        {nj.outstandingDocs?.trim() ? 'Docs Pending' : 'Complete'}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Closed Applicants Highlights */}
+        {hasModule('closed_applicant') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Closed Applicants
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {closedMetrics.total} archived applicant{closedMetrics.total === 1 ? '' : 's'}
+                  {closedMetrics.topReason ? ` · Primary: ${closedMetrics.topReason}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('closed_applicant')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+
+            {closedMetrics.recent.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No closed applicants recorded for {userDept}.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {closedMetrics.recent.map((cl) => (
+                  <button
+                    key={cl.id}
+                    type="button"
+                    onClick={() => onSelectRecord('closed_applicant', cl.id)}
+                    className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {cl.name}
+                      </p>
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                        {cl.positionDisc || 'Position N/A'}
+                        {cl.projectProposed ? ` · ${cl.projectProposed}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0 max-w-[180px]">
+                      <p className="text-[11px] font-semibold text-[#991B1B] truncate">
+                        {cl.closureReason || cl.finalStatus || 'Closed'}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Auto-Synced Optional Module Panel: Critical Positions (activates automatically if added to DEPARTMENT_ASSIGNED_MODULES) */}
+        {hasModule('critical_position') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Critical Positions
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {deptCriticalPositions.length} open priority requirement
+                  {deptCriticalPositions.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('critical_position')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+            {deptCriticalPositions.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No open critical positions for {userDept}.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {deptCriticalPositions.slice(0, 6).map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() => onSelectRecord('critical_position', pos.id)}
+                    className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {pos.position}
+                      </p>
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                        {pos.project || 'General'} · Required {pos.required}
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] font-bold text-[#C84D00] tabular-nums shrink-0">
+                      Bal: {Math.max(0, pos.balance)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Auto-Synced Optional Module Panel: Request Forms (activates automatically if added to DEPARTMENT_ASSIGNED_MODULES) */}
+        {hasModule('request_forms') && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Request Forms
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {deptRequests.length} department request{deptRequests.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('request_forms')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+            {deptRequests.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646469]">
+                No request forms logged for {userDept}.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEFEF]">
+                {deptRequests.slice(0, 6).map((req) => (
+                  <button
+                    key={req.id}
+                    type="button"
+                    onClick={() => onSelectRecord('request_forms', req.id)}
+                    className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111111] truncate">
+                        {req.requestCode} · {req.employeeName}
+                      </p>
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                        {req.formTitle || req.requestType}
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#323233] shrink-0">
+                      {req.status}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

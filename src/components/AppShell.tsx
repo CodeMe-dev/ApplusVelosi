@@ -31,7 +31,15 @@ import {
   MASTER_HR_TEMP_IDS_SEED,
 } from '../data/masterHrSeed';
 import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
+import {
+  isDepartmentAssignedModule,
+  isDepartmentOnlyUserProfile,
+} from '../config/departmentModules';
 import type { ModuleKey } from '../types/mobilization';
+import {
+  matchesDepartmentListScope,
+  matchesDepartmentScope,
+} from '../utils/textFormat';
 import { ApplusLogo, ApplusMark } from './ApplusLogo';
 
 interface AppShellProps {
@@ -51,7 +59,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'cv_tracker', label: 'CV Tracker', icon: ClipboardList },
-  { key: 'recruitment_plan', label: 'Recruitment Plan', icon: FolderKanban },
+  { key: 'recruitment_plan', label: 'SALT Status', icon: FolderKanban },
   { key: 'underprocess', label: 'Underprocess', icon: Users },
   { key: 'newly_joined', label: 'Newly Joined', icon: UserCheck },
   { key: 'closed_applicant', label: 'Closed Applicant', icon: UserMinus },
@@ -92,6 +100,7 @@ export function AppShell({
     settings,
     signInWithGoogle,
     signOutUser,
+    switchDepartmentRole,
     toasts,
     dismissToast,
   } = useAppData();
@@ -101,15 +110,55 @@ export function AppShell({
   const [globalQuery, setGlobalQuery] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
-  const visibleNavItems = useMemo(
-    () =>
-      NAV_ITEMS.filter((item) => {
-        if (item.adminOnly && !permissions.canManageUsers) return false;
-        if (item.managerLogsOnly && !permissions.canViewActivityLogs) return false;
-        return true;
-      }),
-    [permissions]
-  );
+  const userDept = (profile?.department || '').trim();
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+
+  const visibleNavItems = useMemo(() => {
+    return NAV_ITEMS.filter((item) => {
+      if (isDepartmentOnlyUser) {
+        return isDepartmentAssignedModule(item.key);
+      }
+      if (item.adminOnly && !permissions.canManageUsers) return false;
+      if (item.managerLogsOnly && !permissions.canViewActivityLogs) return false;
+      return true;
+    });
+  }, [permissions, isDepartmentOnlyUser]);
+
+  const switchableDepartments = useMemo(() => {
+    const list: Array<{
+      name: string;
+      label: string;
+      role: 'Super Admin' | 'Mobilization Officer';
+      displayName: string;
+    }> = [
+      { name: 'Recruitment', label: 'Recruitment (Owner)', role: 'Super Admin', displayName: 'Recruitment Manager' },
+      { name: 'HR', label: 'HR Department', role: 'Mobilization Officer', displayName: 'HR Department Head' },
+      { name: 'Admin', label: 'Admin', role: 'Mobilization Officer', displayName: 'Admin Department Head' },
+      { name: 'TSS', label: 'TSS Department', role: 'Mobilization Officer', displayName: 'TSS Department Head' },
+      { name: 'VID', label: 'VID Department', role: 'Mobilization Officer', displayName: 'VID Department Head' },
+      { name: 'NDT', label: 'NDT Department', role: 'Mobilization Officer', displayName: 'NDT Department Head' },
+      { name: 'Power & Renewables', label: 'Power & Renewables', role: 'Mobilization Officer', displayName: 'Power Department Head' },
+      { name: 'BD', label: 'Business Development (BD)', role: 'Mobilization Officer', displayName: 'BD Department Head' },
+      { name: 'Rig Services', label: 'Rig Services', role: 'Mobilization Officer', displayName: 'Rig Services Head' },
+    ];
+    const source = departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    const existingNames = new Set(list.map((d) => d.name.toLowerCase()));
+    existingNames.add('lifting');
+    for (const row of source) {
+      const dName = (row.department || '').trim();
+      if (!dName) continue;
+      if (!existingNames.has(dName.toLowerCase())) {
+        existingNames.add(dName.toLowerCase());
+        list.push({
+          name: dName,
+          label: `${dName} Department`,
+          role: 'Mobilization Officer',
+          displayName: `${dName} Department Head`,
+        });
+      }
+    }
+    return list;
+  }, [departmentDirectory]);
 
   const globalResults = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -359,26 +408,100 @@ export function AppShell({
     employeeRequests,
   ]);
 
-  const countsByModule: Partial<Record<ModuleKey, number>> = {
-    cv_tracker: cvTracker.length,
-    recruitment_plan:
-      recruitmentPlan.length > 0 ? recruitmentPlan.length : RECRUITMENT_PLAN_SEED_ROWS.length,
-    underprocess: activeUnderprocess.length,
-    newly_joined: newlyJoined.length,
-    closed_applicant: closedApplicants.filter((c) => !c.isReopened).length,
-    critical_position: criticalPositions.filter((p) => p.status.toLowerCase() !== 'closed').length,
-    master_hr_record:
-      (masterHrEmployees.length > 0 ? masterHrEmployees.length : MASTER_HR_EMPLOYEES_SEED.length) +
-      (masterHrTempIds.length > 0 ? masterHrTempIds.length : MASTER_HR_TEMP_IDS_SEED.length),
-    department_directory:
-      departmentDirectory.length > 0
-        ? departmentDirectory.length
-        : DEPARTMENT_DIRECTORY_SEED.length,
-    sample: sampleTables.length,
-    request_forms: employeeRequests.filter(
-      (r) => r.status !== 'Completed' && r.status !== 'Rejected'
-    ).length,
-  };
+  const countsByModule: Partial<Record<ModuleKey, number>> = useMemo(() => {
+    const planSource =
+      recruitmentPlan.length > 0 ? recruitmentPlan : RECRUITMENT_PLAN_SEED_ROWS;
+
+    if (isDepartmentOnlyUser) {
+      let lastDept = '';
+      let saltCount = 0;
+      for (const row of planSource) {
+        const effDept = (row.department || '').trim() || lastDept;
+        if ((row.department || '').trim()) lastDept = row.department.trim();
+        if (matchesDepartmentScope(effDept, userDept)) {
+          saltCount += 1;
+        }
+      }
+
+      const cvCount = cvTracker.filter((r) => {
+        const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
+        const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
+        if (deptSt.includes('reject') || clientSt.includes('reject')) return false;
+        return matchesDepartmentListScope(r.departments, userDept);
+      }).length;
+
+      const dirSource =
+        departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+      const empSource =
+        masterHrEmployees.length > 0 ? masterHrEmployees : MASTER_HR_EMPLOYEES_SEED;
+      const tmpSource =
+        masterHrTempIds.length > 0 ? masterHrTempIds : MASTER_HR_TEMP_IDS_SEED;
+
+      return {
+        cv_tracker: cvCount,
+        recruitment_plan: saltCount,
+        underprocess: activeUnderprocess.filter((c) =>
+          matchesDepartmentScope(c.department, userDept)
+        ).length,
+        newly_joined: newlyJoined.filter((n) =>
+          matchesDepartmentScope(n.department, userDept)
+        ).length,
+        closed_applicant: closedApplicants.filter(
+          (c) => !c.isReopened && matchesDepartmentScope(c.department, userDept)
+        ).length,
+        critical_position: criticalPositions.filter(
+          (p) => p.status.toLowerCase() !== 'closed' && matchesDepartmentScope(p.department, userDept)
+        ).length,
+        department_directory: dirSource.filter((d) =>
+          matchesDepartmentScope(d.department, userDept)
+        ).length,
+        master_hr_record:
+          empSource.filter((e) => matchesDepartmentScope(e.department, userDept)).length +
+          tmpSource.filter((t) => matchesDepartmentScope(t.department, userDept)).length,
+        request_forms: employeeRequests.filter(
+          (r) =>
+            r.status !== 'Completed' &&
+            r.status !== 'Rejected' &&
+            (matchesDepartmentScope(r.employeeDepartment, userDept) ||
+              matchesDepartmentScope(r.concernedDepartment, userDept))
+        ).length,
+      };
+    }
+
+    return {
+      cv_tracker: cvTracker.length,
+      recruitment_plan: planSource.length,
+      underprocess: activeUnderprocess.length,
+      newly_joined: newlyJoined.length,
+      closed_applicant: closedApplicants.filter((c) => !c.isReopened).length,
+      critical_position: criticalPositions.filter((p) => p.status.toLowerCase() !== 'closed').length,
+      master_hr_record:
+        (masterHrEmployees.length > 0 ? masterHrEmployees.length : MASTER_HR_EMPLOYEES_SEED.length) +
+        (masterHrTempIds.length > 0 ? masterHrTempIds.length : MASTER_HR_TEMP_IDS_SEED.length),
+      department_directory:
+        departmentDirectory.length > 0
+          ? departmentDirectory.length
+          : DEPARTMENT_DIRECTORY_SEED.length,
+      sample: sampleTables.length,
+      request_forms: employeeRequests.filter(
+        (r) => r.status !== 'Completed' && r.status !== 'Rejected'
+      ).length,
+    };
+  }, [
+    isDepartmentOnlyUser,
+    userDept,
+    cvTracker,
+    recruitmentPlan,
+    activeUnderprocess,
+    newlyJoined,
+    closedApplicants,
+    criticalPositions,
+    masterHrEmployees,
+    masterHrTempIds,
+    departmentDirectory,
+    sampleTables,
+    employeeRequests,
+  ]);
 
   const activeNavTitle =
     NAV_ITEMS.find((i) => i.key === activeModule)?.label ?? 'Dashboard';
@@ -615,6 +738,30 @@ export function AppShell({
                     {profile?.department ? ` · ${profile.department}` : ''}
                   </p>
                   <div className="mt-3 pt-2.5 border-t border-[#E3E3E3]">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
+                      Switch Department / Role
+                    </p>
+                    <div className="space-y-1 mb-2.5 max-h-96 overflow-y-auto pr-1">
+                      {switchableDepartments.map((dept) => {
+                        const isCurrent =
+                          (profile?.department || '').trim().toLowerCase() === dept.name.toLowerCase();
+                        return (
+                          <button
+                            key={dept.name}
+                            type="button"
+                            onClick={() => {
+                              setProfileMenuOpen(false);
+                              switchDepartmentRole(dept.name, dept.role, dept.displayName);
+                            }}
+                            className="w-full text-left px-2 py-1.5 text-xs rounded hover:bg-[#FFF4ED] hover:text-[#C84D00] transition-colors flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="truncate">{dept.label}</span>
+                            {isCurrent && <span className="text-[#FF6900] font-bold shrink-0">✓</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {firebaseUser ? (
                       <button
                         type="button"

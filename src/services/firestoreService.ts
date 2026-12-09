@@ -363,7 +363,7 @@ export async function ensureUserProfile(firebaseUser: {
       displayName: clampStr(firebaseUser.displayName || email.split('@')[0] || 'User', 120),
       role: (isBootstrap ? 'Super Admin' : 'Viewer') as UserRole,
       status: (isBootstrap ? 'Active' : 'Pending') as UserStatus,
-      department: isBootstrap ? 'HR & Mobilization' : '',
+      department: isBootstrap ? 'Recruitment' : '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };

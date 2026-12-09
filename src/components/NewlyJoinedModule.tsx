@@ -29,6 +29,7 @@ import {
 } from '../utils/candidateFolder';
 import {
   capitalizeUserTextOnCommit,
+  matchesDepartmentScope,
   mergeUniqueDropdownOptions,
 } from '../utils/textFormat';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
@@ -44,6 +45,13 @@ export function NewlyJoinedModule({
   onClearInitialSelection,
 }: NewlyJoinedModuleProps) {
   const { newlyJoined, profile, permissions, notify } = useAppData();
+
+  const userDept = (profile?.department || '').trim();
+  const isDepartmentOnlyUser = Boolean(
+    userDept &&
+      userDept.toLowerCase() !== 'recruitment' &&
+      profile?.role !== 'Super Admin'
+  );
 
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
@@ -61,13 +69,18 @@ export function NewlyJoinedModule({
   const [copiedFolderPath, setCopiedFolderPath] = useState(false);
   const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
+  const deptScopedRecords = useMemo(() => {
+    if (!isDepartmentOnlyUser) return newlyJoined;
+    return newlyJoined.filter((n) => matchesDepartmentScope(n.department, userDept));
+  }, [newlyJoined, isDepartmentOnlyUser, userDept]);
+
   useEffect(() => {
     if (initialSelectedId) {
-      const found = newlyJoined.find((n) => n.id === initialSelectedId);
+      const found = deptScopedRecords.find((n) => n.id === initialSelectedId);
       if (found) openProfile(found);
       onClearInitialSelection?.();
     }
-  }, [initialSelectedId, newlyJoined, onClearInitialSelection]);
+  }, [initialSelectedId, deptScopedRecords, onClearInitialSelection]);
 
   function openProfile(rec: NewlyJoinedRecord) {
     setSelected(rec);
@@ -82,19 +95,19 @@ export function NewlyJoinedModule({
   }
 
   const departments = useMemo(
-    () => Array.from(new Set(newlyJoined.map((n) => n.department).filter(Boolean))).sort(),
-    [newlyJoined]
+    () => Array.from(new Set(deptScopedRecords.map((n) => n.department).filter(Boolean))).sort(),
+    [deptScopedRecords]
   );
 
   const agents = useMemo(
-    () => Array.from(new Set(newlyJoined.map((n) => n.processingAgent).filter(Boolean))).sort(),
-    [newlyJoined]
+    () => Array.from(new Set(deptScopedRecords.map((n) => n.processingAgent).filter(Boolean))).sort(),
+    [deptScopedRecords]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return newlyJoined.filter((n) => {
-      if (deptFilter && n.department !== deptFilter) return false;
+    return deptScopedRecords.filter((n) => {
+      if (!isDepartmentOnlyUser && deptFilter && n.department !== deptFilter) return false;
       if (agentFilter && n.processingAgent !== agentFilter) return false;
       if (docsPendingOnly && !n.outstandingDocs.trim()) return false;
       if (q) {
@@ -105,7 +118,7 @@ export function NewlyJoinedModule({
       }
       return true;
     });
-  }, [newlyJoined, search, deptFilter, agentFilter, docsPendingOnly]);
+  }, [deptScopedRecords, isDepartmentOnlyUser, search, deptFilter, agentFilter, docsPendingOnly]);
 
   const statusOptions = useMemo(
     () =>
@@ -197,7 +210,11 @@ export function NewlyJoinedModule({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            isDepartmentOnlyUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+          } gap-2.5`}
+        >
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -208,18 +225,20 @@ export function NewlyJoinedModule({
               className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={agentFilter}
             onChange={(e) => setAgentFilter(e.target.value)}

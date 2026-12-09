@@ -93,6 +93,8 @@ import {
   capitalizeUserTextOnCommit,
   formatDepartmentList,
   getPrimaryDepartment,
+  matchesDepartmentListScope,
+  matchesDepartmentScope,
   mergeUniqueDropdownOptions,
   parseDepartmentList,
 } from '../utils/textFormat';
@@ -366,9 +368,75 @@ export function CVTrackerModule({
   const [lineupFilter, setLineupFilter] = useState('');
   const [page, setPage] = useState(1);
 
-  const [visibleKeys, setVisibleKeys] = useState<Set<keyof CVTrackerBaseFields>>(
-    () => new Set(CV_TRACKER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key))
-  );
+  const userDept = (profile?.department || '').trim().toLowerCase();
+  const isDepartmentOnlyUser =
+    userDept &&
+    userDept !== 'recruitment' &&
+    profile?.role !== 'Super Admin';
+
+  const [hiddenCandidateIds, setHiddenCandidateIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const key = `hidden_candidates_${userDept || 'general'}`;
+      const saved = localStorage.getItem(key);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [hideModalRecord, setHideModalRecord] = useState<CVTrackerRecord | null>(null);
+  const [hideReasonInput, setHideReasonInput] = useState('');
+  const [hidingRecord, setHidingRecord] = useState(false);
+
+  const handleHideCandidateId = (candidateId: string) => {
+    const next = [...hiddenCandidateIds, candidateId];
+    setHiddenCandidateIds(next);
+    try {
+      const key = `hidden_candidates_${userDept || 'general'}`;
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleConfirmHideCandidate = async () => {
+    if (!hideModalRecord || !profile) return;
+    const reason = hideReasonInput.trim() || 'Not Suitable / Hidden by Department';
+    setHidingRecord(true);
+    try {
+      await updateCVTrackerRecord(profile, hideModalRecord, {
+        offerFeedback: `Not Suitable / Rejection Reason: ${reason}`,
+        interviewStatusDept: 'Rejected',
+      });
+      handleHideCandidateId(hideModalRecord.id);
+      notify('success', 'Candidate marked Not Suitable, reason recorded in Final Remarks, and profile hidden.');
+      setHideModalRecord(null);
+      setHideReasonInput('');
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setHidingRecord(false);
+    }
+  };
+
+  const [visibleKeys, setVisibleKeys] = useState<Set<keyof CVTrackerBaseFields>>(() => {
+    if (isDepartmentOnlyUser) {
+      return new Set<keyof CVTrackerBaseFields>([
+        'srNo',
+        'candidateName',
+        'positionApplied',
+        'departments',
+        'totalYearsExperience',
+        'education',
+        'nationality',
+        'priority',
+        'interviewStatusDept',
+        'interviewStatusClient',
+      ]);
+    }
+    return new Set(CV_TRACKER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key));
+  });
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const columnMenuRef = useRef<HTMLDivElement>(null);
 
@@ -668,13 +736,73 @@ export function CVTrackerModule({
     mobilizationSummary,
   ]);
 
-  // KPI metrics derived strictly from live cvTracker records
+  // Map lineup history entries by CV Tracker candidate ID (newest first)
+  const lineupByCandidateId = useMemo(() => {
+    const map = new Map<string, CVLineupHistoryEntry[]>();
+    for (const entry of cvLineupHistory) {
+      const list = map.get(entry.cvTrackerId);
+      if (list) {
+        list.push(entry);
+      } else {
+        map.set(entry.cvTrackerId, [entry]);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          (b.lineupDate || '').localeCompare(a.lineupDate || '') ||
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+    }
+    return map;
+  }, [cvLineupHistory]);
+
+  // KPI metrics derived strictly from department-filtered cvTracker records
+  const kpiBaseRows = useMemo(() => {
+    const userDept = (profile?.department || '').trim().toLowerCase();
+    const isSuperAdminOrRecruitment =
+      !userDept ||
+      userDept === 'recruitment' ||
+      profile?.role === 'Super Admin';
+
+    return cvTracker.filter((r) => {
+      if (hiddenCandidateIds.includes(r.id)) return false;
+
+      const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
+      const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
+      if (deptSt.includes('reject') || clientSt.includes('reject')) {
+        return false;
+      }
+
+      if (!isSuperAdminOrRecruitment && userDept) {
+        const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+        const matchedLineup = rowLineups.some((e) => matchesDepartmentScope(e.department, userDept));
+        const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+        if (!matchedDept && !matchedLineup) {
+          return false;
+        }
+      }
+      if (deptFilter) {
+        const depts = parseDepartmentList(r.departments);
+        if (deptFilter === '__blank__') {
+          if (depts.length > 0) return false;
+        } else {
+          const deptNorm = deptFilter.trim().toLowerCase();
+          if (!depts.some((d) => d.trim().toLowerCase() === deptNorm)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+  }, [cvTracker, lineupByCandidateId, deptFilter, profile?.department, profile?.role, permissions, hiddenCandidateIds]);
+
   const kpis = useMemo(() => {
     let interviewing = 0;
     let offers = 0;
     let mobilized = 0;
 
-    for (const r of cvTracker) {
+    for (const r of kpiBaseRows) {
       const review = (r.recruitmentCvReviewResult || '').toLowerCase();
       const deptEval = (r.departmentEvaluationResult || '').toLowerCase();
       const deptInt = (r.interviewStatusDept || '').toLowerCase();
@@ -721,33 +849,14 @@ export function CVTrackerModule({
     }
 
     return {
-      total: cvTracker.length,
+      total: kpiBaseRows.length,
       interviewing,
       offers,
       mobilized,
     };
-  }, [cvTracker]);
+  }, [kpiBaseRows]);
 
-  // Map lineup history entries by CV Tracker candidate ID (newest first)
-  const lineupByCandidateId = useMemo(() => {
-    const map = new Map<string, CVLineupHistoryEntry[]>();
-    for (const entry of cvLineupHistory) {
-      const list = map.get(entry.cvTrackerId);
-      if (list) {
-        list.push(entry);
-      } else {
-        map.set(entry.cvTrackerId, [entry]);
-      }
-    }
-    for (const list of map.values()) {
-      list.sort(
-        (a, b) =>
-          (b.lineupDate || '').localeCompare(a.lineupDate || '') ||
-          (b.createdAt || '').localeCompare(a.createdAt || '')
-      );
-    }
-    return map;
-  }, [cvLineupHistory]);
+
 
   const activeCandidateLineups = useMemo(
     () => (editingRecord ? lineupByCandidateId.get(editingRecord.id) ?? [] : []),
@@ -768,8 +877,30 @@ export function CVTrackerModule({
   // Filtered & sorted rows
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const userDept = (profile?.department || '').trim().toLowerCase();
+    const isSuperAdminOrRecruitment =
+      !userDept ||
+      userDept === 'recruitment' ||
+      profile?.role === 'Super Admin';
+
     return cvTracker
       .filter((r) => {
+        if (hiddenCandidateIds.includes(r.id)) return false;
+
+        const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
+        const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
+        if (deptSt.includes('reject') || clientSt.includes('reject')) {
+          return false;
+        }
+
+        if (!isSuperAdminOrRecruitment && userDept) {
+          const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+          const matchedLineup = rowLineups.some((e) => matchesDepartmentScope(e.department, userDept));
+          const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+          if (!matchedDept && !matchedLineup) {
+            return false;
+          }
+        }
         if (deptFilter) {
           const depts = parseDepartmentList(r.departments);
           if (deptFilter === '__blank__') {
@@ -888,6 +1019,10 @@ export function CVTrackerModule({
     offerStatusFilter,
     mobilizationFilter,
     lineupFilter,
+    profile?.department,
+    profile?.role,
+    permissions,
+    hiddenCandidateIds,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
@@ -1082,7 +1217,16 @@ export function CVTrackerModule({
   function openNewLineupForm(prefillFromForm: boolean) {
     setEditingLineupId(null);
     setConfirmDeleteLineupId(null);
-    if (prefillFromForm) {
+    if (isDepartmentOnlyUser && profile?.department) {
+      setLineupDepartment(profile.department);
+      setLineupClientName(formState.recruitmentInterviewSendCvTo || '');
+      setLineupPosition(formState.positionApplied || '');
+      setLineupDate(new Date().toISOString().slice(0, 10));
+      setLineupOutcome('Lined Up');
+      setLineupRejectionReason('');
+      setLineupRemarks('');
+      setLineupUpdateActiveDept(false);
+    } else if (prefillFromForm) {
       const inferred = inferLineupOutcomeFromForm(formState);
       setLineupDepartment(getPrimaryDepartment(formState.departments) || '');
       setLineupClientName(formState.recruitmentInterviewSendCvTo || '');
@@ -1231,6 +1375,11 @@ export function CVTrackerModule({
 
     setLiningUpRowId(row.id);
     try {
+      await updateCVTrackerRecord(profile, row, {
+        recruitmentCvReviewResult: 'Suitable',
+        interviewStatusDept: 'Pending Interview',
+      });
+
       await createCVLineupHistoryEntry(profile, row, {
         department: trimmedDept,
         clientName: row.recruitmentInterviewSendCvTo || '',
@@ -1238,10 +1387,10 @@ export function CVTrackerModule({
         lineupDate: new Date().toISOString().slice(0, 10),
         outcome: 'Lined Up',
         rejectionReason: '',
-        remarks: 'Lined up from CV Tracker list',
+        remarks: 'Resume Review: Suitable — Interview Status Dept: Pending Interview',
         updateActiveTracker: true,
       });
-      notify('success', `Lined up ${row.candidateName} to ${trimmedDept}.`);
+      notify('success', `Lined up ${row.candidateName} to ${trimmedDept}. Status set to Pending Interview.`);
     } catch (err) {
       notify('error', formatFriendlyFirestoreError(err));
     } finally {
@@ -2971,9 +3120,7 @@ export function CVTrackerModule({
                       </th>
                       );
                     })}
-                    <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
-                      Line
-                    </th>
+
                     <th className="text-left font-semibold px-3.5 py-2.5 whitespace-nowrap border-r border-[#EEF2F7]">
                       Lineup History
                     </th>
@@ -3060,32 +3207,7 @@ export function CVTrackerModule({
                         );
                       })}
 
-                      <td
-                        className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9]"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1.5">
-                          <select
-                            aria-label={`Line department for ${row.candidateName}`}
-                            value={latestLineup?.department ?? ''}
-                            disabled={!permissions.canEditCandidate || liningUpRowId === row.id}
-                            onChange={(e) => {
-                              void handleQuickLineDepartment(row, e.target.value);
-                            }}
-                            className="min-w-[140px] max-w-[190px] px-2 py-1 text-[11px] font-medium bg-white border border-[#E3E3E3] rounded-md text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#FF6900]/20 focus:border-[#FF6900] disabled:bg-[#F6F6F6] disabled:text-[#646469] cursor-pointer"
-                          >
-                            <option value="">Select Dept...</option>
-                            {(datalistMap.departments ?? []).map((dept) => (
-                              <option key={dept} value={dept}>
-                                {dept}
-                              </option>
-                            ))}
-                          </select>
-                          {liningUpRowId === row.id && (
-                            <Loader2 className="w-3.5 h-3.5 text-[#FF6900] animate-spin shrink-0" />
-                          )}
-                        </div>
-                      </td>
+
 
                       <td
                         className="px-3.5 py-2 whitespace-nowrap border-r border-[#F1F5F9] max-w-[260px]"
@@ -3199,6 +3321,16 @@ export function CVTrackerModule({
                           >
                             <Pencil className="w-3 h-3" />
                             Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setHideModalRecord(row)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded cursor-pointer"
+                            title="Hide Profile (candidate will no longer show up in list)"
+                          >
+                            <Ban className="w-3 h-3" />
+                            Hide Profile
                           </button>
 
                           {row.mobilizedCandidateId ? (
@@ -4102,15 +4234,24 @@ export function CVTrackerModule({
                               >
                                 Department <span className="text-[#DC2626]">*</span>
                               </label>
-                              {renderDroplistControl({
-                                id: 'lineup-dept-input',
-                                fieldKey: 'lineup_department',
-                                value: lineupDepartment,
-                                options: datalistMap.departments ?? [],
-                                placeholder: 'Select Department...',
-                                customPlaceholder: 'e.g. TSS, QA/QC, NDT',
-                                onChange: setLineupDepartment,
-                              })}
+                              {isDepartmentOnlyUser ? (
+                                <input
+                                  type="text"
+                                  disabled
+                                  value={lineupDepartment || profile?.department || ''}
+                                  className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#111111] font-semibold cursor-not-allowed"
+                                />
+                              ) : (
+                                renderDroplistControl({
+                                  id: 'lineup-dept-input',
+                                  fieldKey: 'lineup_department',
+                                  value: lineupDepartment,
+                                  options: datalistMap.departments ?? [],
+                                  placeholder: 'Select Department...',
+                                  customPlaceholder: 'e.g. TSS, QA/QC, NDT',
+                                  onChange: setLineupDepartment,
+                                })
+                              )}
                             </div>
 
                             <div>
@@ -4742,6 +4883,59 @@ export function CVTrackerModule({
             : undefined
         }
       />
+
+      {/* Hide / Not Suitable Rejection Reason Modal */}
+      {hideModalRecord && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E3E3E3] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#111111]">
+                Mark Not Suitable & Hide Profile
+              </h3>
+              <button
+                type="button"
+                onClick={() => setHideModalRecord(null)}
+                className="p-1.5 text-[#64748B] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#64748B] leading-relaxed">
+              Provide a rejection reason for <strong className="text-[#111111]">{hideModalRecord.candidateName}</strong>. This reason will be recorded in <strong className="text-[#111111]">Final Remarks</strong> and the profile will be hidden from your active list.
+            </p>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                Rejection Reason / Remarks <span className="text-[#DC2626]">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={hideReasonInput}
+                onChange={(e) => setHideReasonInput(e.target.value)}
+                placeholder="Enter reason for marking not suitable..."
+                className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E3E3E3]">
+              <button
+                type="button"
+                onClick={() => setHideModalRecord(null)}
+                className="px-4 py-2 text-xs font-semibold text-[#323233] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={hidingRecord || !hideReasonInput.trim()}
+                onClick={() => void handleConfirmHideCandidate()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {hidingRecord && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Confirm & Hide Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

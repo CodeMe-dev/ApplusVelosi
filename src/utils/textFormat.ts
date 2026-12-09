@@ -79,3 +79,49 @@ export function getPrimaryDepartment(value: string | undefined | null): string {
   return parseDepartmentList(value)[0] || '';
 }
 
+/**
+ * Checks whether a single record department belongs to the active user's department scope.
+ * Groups "Lifting" under "Rig Services" without changing the underlying record values.
+ */
+export function matchesDepartmentScope(
+  recordDepartment: string | undefined | null,
+  activeUserDepartment: string | undefined | null
+): boolean {
+  const userNorm = (activeUserDepartment || '').trim().toLowerCase();
+  if (!userNorm) return false;
+  const recNorm = (recordDepartment || '').trim().toLowerCase();
+  if (!recNorm) return false;
+
+  const isRigServicesUser =
+    userNorm === 'rig services' || userNorm === 'rig';
+
+  if (isRigServicesUser) {
+    return (
+      recNorm === 'rig services' ||
+      recNorm === 'rig' ||
+      recNorm === 'lifting' ||
+      recNorm.includes('rig service') ||
+      recNorm.includes('lifting')
+    );
+  }
+
+  return recNorm === userNorm;
+}
+
+/**
+ * Checks whether a comma/semicolon-delimited department string matches the active user's department scope.
+ */
+export function matchesDepartmentListScope(
+  departmentListStr: string | undefined | null,
+  activeUserDepartment: string | undefined | null
+): boolean {
+  const userNorm = (activeUserDepartment || '').trim().toLowerCase();
+  if (!userNorm) return false;
+  const depts = parseDepartmentList(departmentListStr);
+  return depts.some((d) => {
+    if (matchesDepartmentScope(d, userNorm)) return true;
+    const dNorm = d.toLowerCase();
+    return dNorm.includes(userNorm) || userNorm.includes(dNorm);
+  });
+}
+

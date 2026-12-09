@@ -86,6 +86,7 @@ import {
   type EmployeeRequestRecord,
   type SystemSettings,
   type UserProfile,
+  type UserRole,
 } from '../types/mobilization';
 
 export const LOGIN_REQUIRED = false;
@@ -94,10 +95,10 @@ const DEFAULT_OPEN_PROFILE: UserProfile = {
   id: 'open_super_admin',
   uid: 'open_super_admin',
   email: BOOTSTRAP_SUPER_ADMIN_EMAIL,
-  displayName: 'HR Operations Admin',
+  displayName: 'Recruitment Manager',
   role: 'Super Admin',
   status: 'Active',
-  department: 'HR & Mobilization',
+  department: 'Recruitment',
 };
 
 export interface ToastMessage {
@@ -144,6 +145,7 @@ interface AppDataContextValue {
   dismissToast: (id: string) => void;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
+  switchDepartmentRole: (department: string, role: UserRole, displayName: string) => void;
   getDropdownOptions: (category: MasterDataCategory, preserveValue?: string) => string[];
   resolveAssignedSalt: (name: string) => string;
 }
@@ -736,6 +738,16 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     await signOut(auth);
   }, []);
 
+  const switchDepartmentRole = useCallback((department: string, role: UserRole, displayName: string) => {
+    setProfile((prev) => ({
+      ...(prev || DEFAULT_OPEN_PROFILE),
+      department,
+      role,
+      displayName,
+    }));
+    notify('success', `Switched view to ${department} (${role})`);
+  }, [notify]);
+
   const value: AppDataContextValue = {
     loginRequired: LOGIN_REQUIRED,
     authReady,
@@ -774,6 +786,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     dismissToast,
     signInWithGoogle,
     signOutUser,
+    switchDepartmentRole,
     getDropdownOptions,
     resolveAssignedSalt,
   };

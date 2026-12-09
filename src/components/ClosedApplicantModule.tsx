@@ -33,7 +33,10 @@ import {
   resolveConnectedStageBaseHandle,
   transferCandidateStageFolder,
 } from '../utils/localCandidateDocs';
-import { capitalizeUserTextOnCommit } from '../utils/textFormat';
+import {
+  capitalizeUserTextOnCommit,
+  matchesDepartmentScope,
+} from '../utils/textFormat';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 interface ClosedApplicantModuleProps {
@@ -47,6 +50,13 @@ export function ClosedApplicantModule({
 }: ClosedApplicantModuleProps) {
   const { closedApplicants, profile, permissions, notify } = useAppData();
 
+  const userDept = (profile?.department || '').trim();
+  const isDepartmentOnlyUser = Boolean(
+    userDept &&
+      userDept.toLowerCase() !== 'recruitment' &&
+      profile?.role !== 'Super Admin'
+  );
+
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
   const [showReopened, setShowReopened] = useState(false);
@@ -59,13 +69,18 @@ export function ClosedApplicantModule({
   const [copiedFolderPath, setCopiedFolderPath] = useState(false);
   const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
+  const deptScopedRecords = useMemo(() => {
+    if (!isDepartmentOnlyUser) return closedApplicants;
+    return closedApplicants.filter((c) => matchesDepartmentScope(c.department, userDept));
+  }, [closedApplicants, isDepartmentOnlyUser, userDept]);
+
   useEffect(() => {
     if (initialSelectedId) {
-      const found = closedApplicants.find((c) => c.id === initialSelectedId);
+      const found = deptScopedRecords.find((c) => c.id === initialSelectedId);
       if (found) openClosedProfile(found);
       onClearInitialSelection?.();
     }
-  }, [initialSelectedId, closedApplicants, onClearInitialSelection]);
+  }, [initialSelectedId, deptScopedRecords, onClearInitialSelection]);
 
   function openClosedProfile(rec: ClosedApplicantRecord) {
     setSelected(rec);
@@ -77,15 +92,15 @@ export function ClosedApplicantModule({
   }
 
   const departments = useMemo(
-    () => Array.from(new Set(closedApplicants.map((c) => c.department).filter(Boolean))).sort(),
-    [closedApplicants]
+    () => Array.from(new Set(deptScopedRecords.map((c) => c.department).filter(Boolean))).sort(),
+    [deptScopedRecords]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return closedApplicants.filter((c) => {
+    return deptScopedRecords.filter((c) => {
       if (!showReopened && c.isReopened) return false;
-      if (deptFilter && c.department !== deptFilter) return false;
+      if (!isDepartmentOnlyUser && deptFilter && c.department !== deptFilter) return false;
       if (q) {
         const hay = [
           c.name,
@@ -103,7 +118,7 @@ export function ClosedApplicantModule({
       }
       return true;
     });
-  }, [closedApplicants, search, deptFilter, showReopened]);
+  }, [deptScopedRecords, isDepartmentOnlyUser, search, deptFilter, showReopened]);
 
   async function handleConfirmReopen() {
     if (!selected || !profile || !permissions.canReopenCandidate) return;
@@ -194,7 +209,11 @@ export function ClosedApplicantModule({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div
+          className={`grid grid-cols-1 ${
+            isDepartmentOnlyUser ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+          } gap-2.5`}
+        >
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#646469] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -205,18 +224,20 @@ export function ClosedApplicantModule({
               className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
           <label className="inline-flex items-center gap-2 px-3 py-2 text-xs text-[#323233] bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg cursor-pointer">
             <input
               type="checkbox"

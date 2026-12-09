@@ -39,6 +39,7 @@ import {
   saveRecruitmentOOKRootDirHandle,
   type LocalDirHandleLike,
 } from '../utils/localCandidateDocs';
+import { matchesDepartmentScope } from '../utils/textFormat';
 import { CandidateProfileModal } from './CandidateProfileModal';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
@@ -277,8 +278,14 @@ export function UnderprocessModule({
   const { activeUnderprocess, profile, permissions, settings, getDropdownOptions, notify } =
     useAppData();
 
+  const userDept = (profile?.department || '').trim();
+  const isDepartmentOnlyUser =
+    userDept &&
+    userDept.toLowerCase() !== 'recruitment' &&
+    profile?.role !== 'Super Admin';
+
   const [search, setSearch] = useState('');
-  const [deptFilter, setDeptFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState(() => (isDepartmentOnlyUser ? userDept : ''));
   const [agentFilter, setAgentFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -288,9 +295,30 @@ export function UnderprocessModule({
   const [overdueOnly, setOverdueOnly] = useState(false);
 
   const [sectionFilter, setSectionFilter] = useState<SectionFilterKey>('all');
-  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(() =>
-    getColumnsForSection('all')
-  );
+  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(() => {
+    if (isDepartmentOnlyUser) {
+      const excludedKeys = new Set<ColumnKey>([
+        'interviewResultSentDate',
+        'daysPassed',
+        'biDatePaid',
+        'medicalTestDate',
+        'medicalResult',
+        'jobOfferAttestation',
+        'degreeAttestation',
+        'biometricDate',
+        'biometricDone',
+        'visaStampedDate',
+        'oecClearance',
+        'immigrationClearance',
+        'eLearningSentDate',
+        'joinedDate',
+        'drivingLicense',
+        'projectProposed',
+      ]);
+      return new Set(ALL_COLUMN_KEYS.filter((k) => !excludedKeys.has(k)));
+    }
+    return getColumnsForSection('all');
+  });
   const [colMenuOpen, setColMenuOpen] = useState(false);
 
   const [sortField, setSortField] = useState<
@@ -407,7 +435,11 @@ export function UnderprocessModule({
     const q = search.trim().toLowerCase();
     return activeUnderprocess
       .filter((c) => {
-        if (deptFilter && c.department !== deptFilter) return false;
+        if (isDepartmentOnlyUser && userDept) {
+          if (!matchesDepartmentScope(c.department, userDept)) return false;
+        } else if (deptFilter && c.department !== deptFilter) {
+          return false;
+        }
         if (agentFilter && c.processingAgent !== agentFilter) return false;
         if (methodFilter && c.processMethod !== methodFilter) return false;
         if (statusFilter && c.finalStatus !== statusFilter) return false;
@@ -479,6 +511,8 @@ export function UnderprocessModule({
     settings.overdueDaysThreshold,
     sortField,
     sortDir,
+    isDepartmentOnlyUser,
+    userDept,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -1065,22 +1099,24 @@ export function UnderprocessModule({
               className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
-          <select
-            aria-label="Filter by department"
-            value={deptFilter}
-            onChange={(e) => {
-              setDeptFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <select
+              aria-label="Filter by department"
+              value={deptFilter}
+              onChange={(e) => {
+                setDeptFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Filter by processing agent"
             value={agentFilter}

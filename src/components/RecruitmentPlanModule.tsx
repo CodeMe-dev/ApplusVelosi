@@ -37,6 +37,7 @@ import {
 } from '../types/mobilization';
 import {
   capitalizeUserTextOnCommit,
+  matchesDepartmentScope,
   mergeUniqueDropdownOptions,
 } from '../utils/textFormat';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
@@ -53,6 +54,7 @@ interface EnrichedPlanRow {
   effectiveSaltNo: string;
   effectiveDateReqRaised: string;
   effectiveSaltPosition: string;
+  effectiveDept: string;
   isGroupStart: boolean;
 }
 
@@ -107,8 +109,14 @@ export function RecruitmentPlanModule({
     notify,
   } = useAppData();
 
+  const userDept = (profile?.department || '').trim();
+  const isDepartmentOnlyUser =
+    userDept &&
+    userDept.toLowerCase() !== 'recruitment' &&
+    profile?.role !== 'Super Admin';
+
   const [search, setSearch] = useState('');
-  const [deptFilter, setDeptFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState(() => (isDepartmentOnlyUser ? userDept : ''));
   const [statusFilter, setStatusFilter] = useState('');
   const [pageSize, setPageSize] = useState<number>(100);
   const [page, setPage] = useState(1);
@@ -146,11 +154,13 @@ export function RecruitmentPlanModule({
     let curSaltNo = '';
     let curDateReq = '';
     let curSaltPos = '';
+    let curDept = '';
     let prevGroupKey = '';
 
     return activeRows.map((record, idx) => {
       const rawSr = record.srNo.trim();
       const rawSalt = record.saltNo.trim();
+      const rawDept = record.department.trim();
       if (rawSr) curSrNo = rawSr;
       if (rawSalt) {
         curSaltNo = rawSalt;
@@ -160,9 +170,11 @@ export function RecruitmentPlanModule({
         if (record.dateReqRaised.trim() !== '') curDateReq = record.dateReqRaised.trim();
         if (record.saltPosition.trim() !== '') curSaltPos = record.saltPosition.trim();
       }
+      if (rawDept) curDept = rawDept;
 
       const effectiveSrNo = rawSr || curSrNo;
       const effectiveSaltNo = rawSalt || curSaltNo;
+      const effectiveDept = rawDept || curDept;
       const groupKey = `${effectiveSrNo}::${effectiveSaltNo}`;
       const isGroupStart = idx === 0 || groupKey !== prevGroupKey;
       prevGroupKey = groupKey;
@@ -173,6 +185,7 @@ export function RecruitmentPlanModule({
         effectiveSaltNo,
         effectiveDateReqRaised: record.dateReqRaised.trim() || curDateReq,
         effectiveSaltPosition: record.saltPosition.trim() || curSaltPos,
+        effectiveDept,
         isGroupStart,
       };
     });
@@ -244,8 +257,8 @@ export function RecruitmentPlanModule({
 
   const departmentCounts = useMemo(() => {
     const map = new Map<string, { total: number; joined: number; underprocess: number; open: number }>();
-    for (const row of activeRows) {
-      const dept = row.department.trim() || 'Unspecified';
+    for (const { record: row, effectiveDept } of enrichedRows) {
+      const dept = effectiveDept.trim() || 'Unspecified';
       const entry = map.get(dept) ?? { total: 0, joined: 0, underprocess: 0, open: 0 };
       entry.total += 1;
       const st = row.status.trim().toLowerCase();
@@ -255,50 +268,22 @@ export function RecruitmentPlanModule({
       map.set(dept, entry);
     }
     return Array.from(map.entries());
-  }, [activeRows]);
-
-  const kpis = useMemo(() => {
-    let joined = 0;
-    let underprocess = 0;
-    let removed = 0;
-    let openSlots = 0;
-    const uniqueSr = new Set<string>();
-    const uniqueSalt = new Set<string>();
-
-    for (const row of activeRows) {
-      const st = row.status.trim().toLowerCase();
-      if (st === 'joined') joined += 1;
-      else if (st === 'underprocess') underprocess += 1;
-      else if (st.includes('removed')) removed += 1;
-      else openSlots += 1;
-
-      if (row.srNo.trim()) uniqueSr.add(row.srNo.trim());
-      if (row.saltNo.trim()) uniqueSalt.add(row.saltNo.trim());
-    }
-
-    const total = activeRows.length;
-    const fillRate = total > 0 ? Math.round((joined / total) * 100) : 0;
-
-    return {
-      total,
-      joined,
-      underprocess,
-      removed,
-      openSlots,
-      srGroups: uniqueSr.size,
-      saltCount: uniqueSalt.size,
-      fillRate,
-    };
-  }, [activeRows]);
+  }, [enrichedRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return enrichedRows.filter(({ record, effectiveSrNo, effectiveSaltNo, effectiveSaltPosition }) => {
-      if (deptFilter && record.department.trim() !== deptFilter) return false;
+    return enrichedRows.filter(({ record, effectiveSrNo, effectiveSaltNo, effectiveSaltPosition, effectiveDept }) => {
+      if (isDepartmentOnlyUser && userDept) {
+        if (!matchesDepartmentScope(effectiveDept, userDept)) return false;
+      } else if (deptFilter && effectiveDept !== deptFilter) {
+        return false;
+      }
       if (statusFilter === '__OPEN__') {
         if (record.status.trim() !== '') return false;
-      } else if (statusFilter && record.status.trim() !== statusFilter) {
-        return false;
+      } else if (statusFilter) {
+        const stNorm = record.status.trim().toLowerCase();
+        const filterNorm = statusFilter.trim().toLowerCase();
+        if (stNorm !== filterNorm) return false;
       }
 
       if (!q) return true;
@@ -322,7 +307,41 @@ export function RecruitmentPlanModule({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [enrichedRows, search, deptFilter, statusFilter]);
+  }, [enrichedRows, search, deptFilter, statusFilter, isDepartmentOnlyUser, userDept]);
+
+  const kpis = useMemo(() => {
+    let joined = 0;
+    let underprocess = 0;
+    let removed = 0;
+    let openSlots = 0;
+    const uniqueSr = new Set<string>();
+    const uniqueSalt = new Set<string>();
+
+    for (const { record: row, effectiveSrNo, effectiveSaltNo } of filteredRows) {
+      const st = row.status.trim().toLowerCase();
+      if (st === 'joined') joined += 1;
+      else if (st === 'underprocess') underprocess += 1;
+      else if (st.includes('removed')) removed += 1;
+      else openSlots += 1;
+
+      if (effectiveSrNo.trim()) uniqueSr.add(effectiveSrNo.trim());
+      if (effectiveSaltNo.trim()) uniqueSalt.add(effectiveSaltNo.trim());
+    }
+
+    const total = filteredRows.length;
+    const fillRate = total > 0 ? Math.round((joined / total) * 100) : 0;
+
+    return {
+      total,
+      joined,
+      underprocess,
+      removed,
+      openSlots,
+      srGroups: uniqueSr.size,
+      saltCount: uniqueSalt.size,
+      fillRate,
+    };
+  }, [filteredRows]);
 
   useEffect(() => {
     setPage(1);
@@ -483,7 +502,7 @@ export function RecruitmentPlanModule({
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="font-display text-xl font-bold text-[#111111]">
-              Recruitment Plan
+              SALT Status
             </h2>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold rounded-md border bg-white border-[#E3E3E3] text-[#475569]">
               <Briefcase className="w-3 h-3 text-[#FF6900]" />
@@ -657,49 +676,50 @@ export function RecruitmentPlanModule({
         </button>
       </div>
 
-      {/* Department Quick Filter Strip */}
-      <div className="bg-white border border-[#E3E3E3] rounded-xl p-3">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-            Department Allocation Breakdown
-          </span>
-          {deptFilter && (
-            <button
-              type="button"
-              onClick={() => setDeptFilter('')}
-              className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
-            >
-              Show All Departments
-            </button>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {departmentCounts.map(([dept, stats]) => {
-            const active = deptFilter === dept;
-            return (
+      {!isDepartmentOnlyUser && (
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+              Department Allocation Breakdown
+            </span>
+            {deptFilter && (
               <button
-                key={dept}
                 type="button"
-                onClick={() => setDeptFilter(active ? '' : dept)}
-                className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#2C2C31] text-white border-[#2C2C31] font-semibold'
-                    : 'bg-[#F8FAFC] text-[#1E293B] border-[#E2E8F0] hover:border-[#FF6900]'
-                }`}
+                onClick={() => setDeptFilter('')}
+                className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
               >
-                <span>{dept}</span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    active ? 'text-[#FF6900]' : 'text-[#64748B]'
+                Show All Departments
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {departmentCounts.map(([dept, stats]) => {
+              const active = deptFilter === dept;
+              return (
+                <button
+                  key={dept}
+                  type="button"
+                  onClick={() => setDeptFilter(active ? '' : dept)}
+                  className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#2C2C31] text-white border-[#2C2C31] font-semibold'
+                      : 'bg-[#F8FAFC] text-[#1E293B] border-[#E2E8F0] hover:border-[#FF6900]'
                   }`}
                 >
-                  {stats.joined}/{stats.total}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{dept}</span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      active ? 'text-[#FF6900]' : 'text-[#646469]'
+                    }`}
+                  >
+                    {stats.joined}/{stats.total}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Filter & Search Toolbar */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl p-3.5 flex flex-col md:flex-row md:items-center gap-3">
@@ -715,19 +735,21 @@ export function RecruitmentPlanModule({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            aria-label="Filter by Department"
-            className="px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Departments ({activeRows.length})</option>
-            {departmentOptions.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              aria-label="Filter by Department"
+              className="px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+            >
+              <option value="">All Departments ({activeRows.length})</option>
+              {departmentOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             value={statusFilter}

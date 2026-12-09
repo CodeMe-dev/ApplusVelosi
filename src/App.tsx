@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
@@ -13,7 +13,12 @@ import { ClosedApplicantModule } from './components/ClosedApplicantModule';
 import { CriticalPositionModule } from './components/CriticalPositionModule';
 import { CVTrackerModule } from './components/CVTrackerModule';
 import { DashboardModule } from './components/DashboardModule';
+import { DepartmentDashboardModule } from './components/DepartmentDashboardModule';
 import { DepartmentDirectoryModule } from './components/DepartmentDirectoryModule';
+import {
+  isDepartmentAssignedModule,
+  isDepartmentOnlyUserProfile,
+} from './config/departmentModules';
 import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExcelImportModal } from './components/ExcelImportModal';
@@ -47,6 +52,13 @@ function AuthenticatedWorkspace() {
   } = useAppData();
 
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+
+  useEffect(() => {
+    if (isDepartmentOnlyUser && !isDepartmentAssignedModule(activeModule)) {
+      setActiveModule('dashboard');
+    }
+  }, [isDepartmentOnlyUser, activeModule]);
   const [standaloneRequestPortal, setStandaloneRequestPortal] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -308,17 +320,27 @@ function AuthenticatedWorkspace() {
           </div>
         )}
 
-        {activeModule === 'dashboard' && (
-          <DashboardModule
-            onNavigate={(mod) => {
-              setActiveModule(mod);
-              setSelectedRecordId(null);
-              setSelectedJumpOptions(null);
-            }}
-            onOpenImport={() => setImportModalOpen(true)}
-            onSelectCandidate={(id, options) => handleQuickSelect('underprocess', id, options)}
-          />
-        )}
+        {activeModule === 'dashboard' &&
+          (isDepartmentOnlyUser ? (
+            <DepartmentDashboardModule
+              onNavigate={(mod) => {
+                setActiveModule(mod);
+                setSelectedRecordId(null);
+                setSelectedJumpOptions(null);
+              }}
+              onSelectRecord={(mod, id, options) => handleQuickSelect(mod, id, options)}
+            />
+          ) : (
+            <DashboardModule
+              onNavigate={(mod) => {
+                setActiveModule(mod);
+                setSelectedRecordId(null);
+                setSelectedJumpOptions(null);
+              }}
+              onOpenImport={() => setImportModalOpen(true)}
+              onSelectCandidate={(id, options) => handleQuickSelect('underprocess', id, options)}
+            />
+          ))}
 
         {activeModule === 'cv_tracker' && (
           <CVTrackerModule
