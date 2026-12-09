@@ -376,12 +376,13 @@ service cloud.firestore {
 
     function isValidSystemSettings(data) {
       return data.keys().hasAll(['organizationName', 'overdueDaysThreshold', 'duplicateMatchRule', 'balanceFormula', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['organizationName', 'overdueDaysThreshold', 'duplicateMatchRule', 'balanceFormula', 'allowNegativeBalanceDefault', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['organizationName', 'overdueDaysThreshold', 'duplicateMatchRule', 'balanceFormula', 'allowNegativeBalanceDefault', 'navAccessJson', 'updatedBy', 'updatedAt'])
         && isReqString(data, 'organizationName', 1, 140)
         && isReqNumber(data, 'overdueDaysThreshold', 1, 365)
         && data.duplicateMatchRule in ['name_and_salt', 'name_and_position', 'salt_only']
         && data.balanceFormula in ['required_minus_joined', 'required_minus_joined_and_under_hiring']
         && isOptBool(data, 'allowNegativeBalanceDefault')
+        && isOptString(data, 'navAccessJson', 12000)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.updatedAt is timestamp;
     }
@@ -641,13 +642,14 @@ service cloud.firestore {
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'tableKind', 'parentTableId', 'description', 'columns',
+          'name', 'tableKind', 'parentTableId', 'description', 'department', 'columns',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqString(data, 'name', 1, 120)
         && data.tableKind in ['main', 'sub']
         && isOptString(data, 'parentTableId', 128)
         && isOptString(data, 'description', 400)
+        && isOptString(data, 'department', 120)
         && data.columns is list
         && data.columns.size() >= 1
         && data.columns.size() <= 30
@@ -687,13 +689,14 @@ service cloud.firestore {
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'content', 'docxBase64', 'fileName',
+          'name', 'content', 'docxBase64', 'fileName', 'department',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqString(data, 'name', 1, 160)
         && isReqString(data, 'content', 1, 20000)
         && isOptString(data, 'docxBase64', 900000)
         && isOptString(data, 'fileName', 200)
+        && isOptString(data, 'department', 120)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -725,7 +728,7 @@ service cloud.firestore {
           'formTemplateId', 'formTitle', 'requestedServiceDepartment', 'customFields',
           'followUpCount', 'lastFollowUpAt', 'lastFollowUpBy', 'lastFollowUpNote', 'followUpHistory',
           'deptAcknowledgedBy', 'deptAcknowledgedAt', 'deptAcknowledgmentNotes',
-          'rejectionReason',
+          'rejectionReason', 'revisionNotes', 'statusComments',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqString(data, 'requestCode', 3, 40)
@@ -733,6 +736,7 @@ service cloud.firestore {
         && data.status in [
           'Pending Department Review',
           'Sent to Concerned Department',
+          'Revise Requested',
           'In Progress',
           'Returned to Department (Done)',
           'Completed',
@@ -823,6 +827,12 @@ service cloud.firestore {
         && isOptString(data, 'deptAcknowledgedAt', 60)
         && isOptString(data, 'deptAcknowledgmentNotes', 1000)
         && isOptString(data, 'rejectionReason', 1000)
+        && isOptString(data, 'revisionNotes', 1000)
+        && (!('statusComments' in data) || (
+          data.statusComments is list
+          && data.statusComments.size() <= 30
+          && (data.statusComments.size() == 0 || data.statusComments[0] is map)
+        ))
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -1389,10 +1399,13 @@ service cloud.firestore {
         )
         && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'tableKind', 'parentTableId', 'description', 'columns',
-            'updatedBy', 'updatedAt'
-          ])
+          (
+            (!('department' in existing()) || incoming().department == existing().department)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'tableKind', 'parentTableId', 'description', 'department', 'columns',
+              'updatedBy', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isValidId(tableId) && canManageCandidates();
@@ -1447,9 +1460,15 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && matchesActor(incoming().updatedBy)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'content', 'docxBase64', 'fileName', 'updatedBy', 'updatedAt'
-        ]);
+        && (
+          isAdmin() ||
+          (
+            (!('department' in existing()) || incoming().department == existing().department)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'content', 'docxBase64', 'fileName', 'department', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(templateId) && canManageCandidates();
     }
@@ -1478,7 +1497,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && (
-          incoming().status in ['Pending Department Review', 'Rejected']
+          incoming().status in ['Pending Department Review', 'Revise Requested', 'Rejected']
           || isReqString(incoming(), 'concernedDepartment', 1, 120)
         )
         && matchesActor(incoming().updatedBy)
@@ -1502,7 +1521,7 @@ service cloud.firestore {
           'formTemplateId', 'formTitle', 'requestedServiceDepartment', 'customFields',
           'followUpCount', 'lastFollowUpAt', 'lastFollowUpBy', 'lastFollowUpNote', 'followUpHistory',
           'deptAcknowledgedBy', 'deptAcknowledgedAt', 'deptAcknowledgmentNotes',
-          'rejectionReason',
+          'rejectionReason', 'revisionNotes', 'statusComments',
           'updatedBy', 'updatedAt'
         ]);
 

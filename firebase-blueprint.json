@@ -327,6 +327,7 @@
         "duplicateMatchRule": { "type": "string", "enum": ["name_and_salt", "name_and_position", "salt_only"] },
         "balanceFormula": { "type": "string", "enum": ["required_minus_joined", "required_minus_joined_and_under_hiring"] },
         "allowNegativeBalanceDefault": { "type": "boolean" },
+        "navAccessJson": { "type": "string", "maxLength": 12000 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -563,6 +564,7 @@
         "tableKind": { "type": "string", "enum": ["main", "sub"] },
         "parentTableId": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 400 },
+        "department": { "type": "string", "maxLength": 120 },
         "columns": { "type": "array", "description": "Ordered column definitions (1 to 30)." },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
@@ -595,6 +597,7 @@
         "content": { "type": "string", "maxLength": 20000 },
         "docxBase64": { "type": "string", "maxLength": 900000 },
         "fileName": { "type": "string", "maxLength": 200 },
+        "department": { "type": "string", "maxLength": 120 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -608,12 +611,13 @@
       "type": "object",
       "properties": {
         "requestCode": { "type": "string", "maxLength": 40 },
-        "requestType": { "type": "string", "enum": ["Vacation", "Accommodation", "Vehicle"] },
+        "requestType": { "type": "string", "enum": ["Vacation", "Accommodation", "Vehicle", "Custom"] },
         "status": {
           "type": "string",
           "enum": [
             "Pending Department Review",
             "Sent to Concerned Department",
+            "Revise Requested",
             "In Progress",
             "Returned to Department (Done)",
             "Completed",
@@ -706,6 +710,8 @@
         "deptAcknowledgedAt": { "type": "string", "maxLength": 60 },
         "deptAcknowledgmentNotes": { "type": "string", "maxLength": 1000 },
         "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "revisionNotes": { "type": "string", "maxLength": 1000 },
+        "statusComments": { "type": "array", "description": "Bounded comments and status action log on the request (max 30 entries)." },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },

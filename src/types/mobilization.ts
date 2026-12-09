@@ -412,6 +412,7 @@ export interface SystemSettings {
   duplicateMatchRule: 'name_and_salt' | 'name_and_position' | 'salt_only';
   balanceFormula: 'required_minus_joined' | 'required_minus_joined_and_under_hiring';
   allowNegativeBalanceDefault: boolean;
+  navAccessJson?: string;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -422,6 +423,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   duplicateMatchRule: 'name_and_salt',
   balanceFormula: 'required_minus_joined_and_under_hiring',
   allowNegativeBalanceDefault: false,
+  navAccessJson: '',
 };
 
 export const EMPTY_CANDIDATE_FIELDS: CandidateBaseFields = {
@@ -1270,6 +1272,7 @@ export interface SampleTableBaseFields {
   tableKind: SampleTableKind;
   parentTableId: string;
   description: string;
+  department?: string;
   columns: SampleColumnDef[];
 }
 
@@ -1301,6 +1304,7 @@ export interface SampleDocumentTemplateRecord {
   content: string;
   docxBase64?: string;
   fileName?: string;
+  department?: string;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
@@ -1323,6 +1327,7 @@ export const EMPLOYEE_REQUEST_TYPES: EmployeeRequestType[] = [
 export type EmployeeRequestStatus =
   | 'Pending Department Review'
   | 'Sent to Concerned Department'
+  | 'Revise Requested'
   | 'In Progress'
   | 'Returned to Department (Done)'
   | 'Completed'
@@ -1331,6 +1336,7 @@ export type EmployeeRequestStatus =
 export const EMPLOYEE_REQUEST_STATUSES: EmployeeRequestStatus[] = [
   'Pending Department Review',
   'Sent to Concerned Department',
+  'Revise Requested',
   'In Progress',
   'Returned to Department (Done)',
   'Completed',
@@ -1821,6 +1827,15 @@ export interface EmployeeRequestFollowUpEntry {
   sentAt: string;
 }
 
+export interface EmployeeRequestCommentEntry {
+  id: string;
+  authorName: string;
+  department: string;
+  actionStatus: EmployeeRequestStatus;
+  comment: string;
+  createdAt: string;
+}
+
 export interface EmployeeRequestBaseFields {
   requestCode: string;
   requestType: EmployeeRequestType;
@@ -1891,6 +1906,8 @@ export interface EmployeeRequestBaseFields {
   deptAcknowledgedAt: string;
   deptAcknowledgmentNotes: string;
   rejectionReason: string;
+  revisionNotes: string;
+  statusComments: EmployeeRequestCommentEntry[];
 }
 
 export interface EmployeeRequestRecord extends EmployeeRequestBaseFields {
@@ -1961,6 +1978,8 @@ export const EMPTY_EMPLOYEE_REQUEST_FIELDS: EmployeeRequestBaseFields = {
   deptAcknowledgedAt: '',
   deptAcknowledgmentNotes: '',
   rejectionReason: '',
+  revisionNotes: '',
+  statusComments: [],
 };
 
 export const EMPTY_ACCOMMODATION_REQUEST_FIELDS = EMPTY_EMPLOYEE_REQUEST_FIELDS;

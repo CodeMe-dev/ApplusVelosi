@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -40,7 +41,6 @@ import {
   matchesDepartmentScope,
   mergeUniqueDropdownOptions,
 } from '../utils/textFormat';
-import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 import { SmartDroplistControl } from './SmartDroplistControl';
 
 interface RecruitmentPlanModuleProps {
@@ -56,6 +56,29 @@ interface EnrichedPlanRow {
   effectiveSaltPosition: string;
   effectiveDept: string;
   isGroupStart: boolean;
+}
+
+interface SaltRequisitionGroup {
+  groupKey: string;
+  srNo: string;
+  saltNo: string;
+  dateReqRaised: string;
+  department: string;
+  saltPosition: string;
+  extraPositionCount: number;
+  slots: EnrichedPlanRow[];
+  totalSlots: number;
+  joined: number;
+  underprocess: number;
+  balance: number;
+  removed: number;
+}
+
+function normalizeBaseSaltNo(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s*-\s*\d+\s*\/\s*\d+\s*$/, '')
+    .trim();
 }
 
 const KNOWN_PLAN_DEPARTMENTS = [
@@ -120,6 +143,7 @@ export function RecruitmentPlanModule({
   const [statusFilter, setStatusFilter] = useState('');
   const [pageSize, setPageSize] = useState<number>(100);
   const [page, setPage] = useState(1);
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 
   const [syncingBaseline, setSyncingBaseline] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -128,6 +152,7 @@ export function RecruitmentPlanModule({
     EMPTY_RECRUITMENT_PLAN_FIELDS
   );
   const [slotCount, setSlotCount] = useState<number>(1);
+  const [saltPosSuggestOpen, setSaltPosSuggestOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RecruitmentPlanRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -231,6 +256,20 @@ export function RecruitmentPlanModule({
       ),
     [activeRows, getDropdownOptions]
   );
+
+  const saltPositionSuggestions = useMemo(() => {
+    const q = formState.saltPosition.trim().toLowerCase();
+    if (!q) return [];
+    const startsWith: string[] = [];
+    const includes: string[] = [];
+    for (const opt of saltPositionOptions) {
+      const lower = opt.toLowerCase();
+      if (lower === q) continue;
+      if (lower.startsWith(q)) startsWith.push(opt);
+      else if (lower.includes(q)) includes.push(opt);
+    }
+    return [...startsWith, ...includes].slice(0, 8);
+  }, [formState.saltPosition, saltPositionOptions]);
 
   const actualPositionOptions = useMemo(
     () =>
@@ -345,15 +384,93 @@ export function RecruitmentPlanModule({
 
   useEffect(() => {
     setPage(1);
+    setExpandedGroupKey(null);
   }, [search, deptFilter, statusFilter, pageSize]);
 
-  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  useEffect(() => {
+    setExpandedGroupKey(null);
+  }, [page]);
+
+  // Group filtered slots into compact one-row-per-SALT requisition summaries
+  const saltGroups: SaltRequisitionGroup[] = useMemo(() => {
+    const map = new Map<string, SaltRequisitionGroup>();
+    const positionSets = new Map<string, Set<string>>();
+
+    filteredRows.forEach((row, idx) => {
+      const salt = row.effectiveSaltNo.trim();
+      const sr = row.effectiveSrNo.trim();
+      const groupKey = !salt && !sr ? `row_${idx}` : `${sr.toLowerCase()}::${salt.toLowerCase()}`;
+
+      const st = row.record.status.trim().toLowerCase();
+      const isJoined = st === 'joined';
+      const isUnderprocess = st === 'underprocess';
+      const isRemoved = st.includes('removed');
+      const isBalance = !isJoined && !isUnderprocess && !isRemoved;
+
+      const existing = map.get(groupKey);
+      const posVal = (row.record.saltPosition || row.effectiveSaltPosition).trim();
+
+      if (!existing) {
+        const posSet = new Set<string>();
+        if (posVal) posSet.add(posVal.toLowerCase());
+        positionSets.set(groupKey, posSet);
+
+        map.set(groupKey, {
+          groupKey,
+          srNo: row.record.srNo || row.effectiveSrNo,
+          saltNo: row.record.saltNo || row.effectiveSaltNo,
+          dateReqRaised: row.record.dateReqRaised || row.effectiveDateReqRaised,
+          department: row.record.department || row.effectiveDept,
+          saltPosition: posVal,
+          extraPositionCount: 0,
+          slots: [row],
+          totalSlots: 1,
+          joined: isJoined ? 1 : 0,
+          underprocess: isUnderprocess ? 1 : 0,
+          balance: isBalance ? 1 : 0,
+          removed: isRemoved ? 1 : 0,
+        });
+      } else {
+        existing.slots.push(row);
+        existing.totalSlots += 1;
+        if (isJoined) existing.joined += 1;
+        else if (isUnderprocess) existing.underprocess += 1;
+        else if (isRemoved) existing.removed += 1;
+        else existing.balance += 1;
+
+        if (!existing.dateReqRaised && (row.record.dateReqRaised || row.effectiveDateReqRaised)) {
+          existing.dateReqRaised = row.record.dateReqRaised || row.effectiveDateReqRaised;
+        }
+        if (!existing.department && (row.record.department || row.effectiveDept)) {
+          existing.department = row.record.department || row.effectiveDept;
+        }
+        if (posVal) {
+          const posSet = positionSets.get(groupKey)!;
+          if (!existing.saltPosition) existing.saltPosition = posVal;
+          posSet.add(posVal.toLowerCase());
+          existing.extraPositionCount = Math.max(0, posSet.size - 1);
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [filteredRows]);
+
+  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(saltGroups.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const pagedRows = useMemo(() => {
-    if (pageSize === 0) return filteredRows;
+  const pagedSaltGroups = useMemo(() => {
+    if (pageSize === 0) return saltGroups;
     const start = (safePage - 1) * pageSize;
-    return filteredRows.slice(start, start + pageSize);
-  }, [filteredRows, safePage, pageSize]);
+    return saltGroups.slice(start, start + pageSize);
+  }, [saltGroups, safePage, pageSize]);
+
+  function isGroupExpanded(group: SaltRequisitionGroup): boolean {
+    return expandedGroupKey === group.groupKey;
+  }
+
+  function toggleGroup(group: SaltRequisitionGroup) {
+    setExpandedGroupKey((prev) => (prev === group.groupKey ? null : group.groupKey));
+  }
 
   function openAddModal() {
     const nextOrder =
@@ -368,9 +485,10 @@ export function RecruitmentPlanModule({
       rowOrder: nextOrder,
       srNo: String(maxSrNo + 1),
       dateReqRaised: getTodayDateInputValue(),
-      department: deptFilter || departmentOptions[0] || '',
+      department: isDepartmentOnlyUser && userDept ? userDept : deptFilter || departmentOptions[0] || '',
     });
     setSlotCount(1);
+    setSaltPosSuggestOpen(false);
     setModalOpen(true);
   }
 
@@ -429,9 +547,12 @@ export function RecruitmentPlanModule({
         await seedRecruitmentPlanBaseline(profile, RECRUITMENT_PLAN_SEED_ROWS);
       }
 
+      const effectiveDepartment =
+        isDepartmentOnlyUser && userDept ? userDept : formState.department;
+
       const normalizedState: RecruitmentPlanBaseFields = {
         ...formState,
-        department: capitalizeUserTextOnCommit(formState.department),
+        department: capitalizeUserTextOnCommit(effectiveDepartment),
         saltPosition: capitalizeUserTextOnCommit(formState.saltPosition),
         actualPosition: capitalizeUserTextOnCommit(formState.actualPosition),
         name: capitalizeUserTextOnCommit(formState.name),
@@ -444,7 +565,7 @@ export function RecruitmentPlanModule({
         notify('success', 'Recruitment Plan row updated.');
       } else {
         const qty = Math.max(1, Math.min(100, Math.round(slotCount || 1)));
-        const cleanSalt = normalizedState.saltNo.trim();
+        const cleanSalt = normalizeBaseSaltNo(normalizedState.saltNo);
         const padTotal = String(qty).padStart(2, '0');
         const newSlots: Array<Partial<RecruitmentPlanBaseFields>> = Array.from(
           { length: qty },
@@ -769,203 +890,345 @@ export function RecruitmentPlanModule({
           <select
             value={pageSize}
             onChange={(e) => setPageSize(Number(e.target.value))}
-            aria-label="Rows per page"
+            aria-label="SALTs per page"
             className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
           >
-            <option value={50}>50 / page</option>
-            <option value={100}>100 / page</option>
-            <option value={0}>All ({filteredRows.length})</option>
+            <option value={50}>50 SALTs / page</option>
+            <option value={100}>100 SALTs / page</option>
+            <option value={0}>All ({saltGroups.length} SALTs)</option>
           </select>
         </div>
       </div>
 
-      {/* Main Recruitment Plan Table */}
+      {/* Main SALT Summary Table (Compact — no horizontal scroll needed; click any SALT row for slot details) */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden shadow-xs">
-        <ScrollableTableWrapper
-          watchKey={`${pagedRows.length}-${page}-${pageSize}`}
-          ariaLabel="Recruitment Plan horizontal scrollbar"
-        >
+        <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-20 bg-[#2C2C31] text-white">
               <tr>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10 sticky left-0 z-30 bg-[#2C2C31] w-[64px] min-w-[64px] max-w-[64px]">
+                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10 w-[76px]">
                   Sr No
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10 sticky left-[64px] z-30 bg-[#2C2C31] min-w-[165px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.35)]">
+                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
                   SALT No.
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Date Req. Raised
+                <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10">
+                  Date Raised
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
+                <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10">
                   Department
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
+                <th className="px-3 py-2.5 font-semibold text-center border-r border-white/10">
                   SALT Position
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Actual Position
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10 w-[64px]">
+                  Slots
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Contract No.
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10 w-[72px]">
+                  Joined
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Name
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10 w-[96px]">
+                  Underprocess
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Status
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap text-center border-r border-white/10 w-[78px]">
+                  Balance
                 </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Joining Date
-                </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap border-r border-white/10">
-                  Badge No.
-                </th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right sticky right-0 z-30 bg-[#2C2C31] shadow-[-2px_0_4px_-2px_rgba(0,0,0,0.35)]">
-                  Actions
+                <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right w-[92px]">
+                  Details
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EAEAEA]">
-              {pagedRows.length === 0 ? (
+              {pagedSaltGroups.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-6 py-12 text-center text-[#64748B]">
+                  <td colSpan={10} className="px-6 py-12 text-center text-[#64748B]">
                     No Recruitment Plan rows match your current filters.
                   </td>
                 </tr>
               ) : (
-                pagedRows.map((item) => {
-                  const r = item.record;
-                  const displaySr = r.srNo || item.effectiveSrNo;
-                  const displaySalt = r.saltNo || item.effectiveSaltNo;
-                  const displayDateReq = r.dateReqRaised || item.effectiveDateReqRaised;
-                  const displaySaltPos = r.saltPosition || item.effectiveSaltPosition;
-                  const isBlankStatus = !r.status.trim();
+                pagedSaltGroups.map((group) => {
+                  const expanded = isGroupExpanded(group);
 
                   return (
-                    <tr
-                      key={r.id}
-                      className={`hover:bg-[#FFF9F4] transition-colors group ${
-                        item.isGroupStart
-                          ? 'border-t-2 border-t-[#CBD5E1] bg-[#FAFAFA]'
-                          : 'bg-white'
-                      }`}
-                    >
-                      <td
-                        className={`px-3 py-2 font-mono font-bold text-[#111111] whitespace-nowrap sticky left-0 z-10 w-[64px] min-w-[64px] max-w-[64px] border-r border-[#F1F5F9] group-hover:bg-[#FFF9F4] ${
-                          item.isGroupStart ? 'bg-[#FAFAFA]' : 'bg-white'
+                    <Fragment key={group.groupKey}>
+                      <tr
+                        onClick={() => toggleGroup(group)}
+                        className={`cursor-pointer transition-colors ${
+                          expanded
+                            ? 'bg-[#FFF7F1] border-t border-t-[#FED7AA]'
+                            : 'bg-white hover:bg-[#FFF9F4]'
                         }`}
                       >
-                        {displaySr || ''}
-                      </td>
-                      <td
-                        className={`px-3 py-2 font-mono whitespace-nowrap max-w-[230px] truncate font-semibold text-[#1E293B] sticky left-[64px] z-10 min-w-[165px] border-r border-[#E2E8F0] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)] group-hover:bg-[#FFF9F4] ${
-                          item.isGroupStart ? 'bg-[#FAFAFA]' : 'bg-white'
-                        }`}
-                        title={displaySalt || undefined}
-                      >
-                        {displaySalt || ''}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap text-[#334155]">
-                        {displayDateReq || ''}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        <span className="inline-flex px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] font-semibold border border-[#E2E8F0]">
-                          {r.department}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 min-w-[170px] max-w-[240px] font-medium text-[#111111]">
-                        {displaySaltPos || ''}
-                      </td>
-                      <td className="px-3 py-2 min-w-[180px] max-w-[250px] text-[#334155]">
-                        {r.actualPosition || (
-                          <span className="text-[#CBD5E1]">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-[#0F172A] whitespace-nowrap">
-                        {r.contractNo || <span className="text-[#CBD5E1]">—</span>}
-                      </td>
-                      <td className="px-3 py-2 min-w-[180px] font-semibold text-[#111111]">
-                        {r.name || (
-                          <span className="text-[#94A3B8] italic font-normal">
-                            Vacant slot
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getStatusBadgeClass(
-                            r.status
-                          )}`}
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#111111] whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {expanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                            )}
+                            <span>{group.srNo || '—'}</span>
+                          </div>
+                        </td>
+                        <td
+                          className="px-3 py-2.5 font-mono font-semibold text-[#1E293B] whitespace-nowrap"
+                          title={group.saltNo || undefined}
                         >
-                          {r.status.trim() === 'Joined' && (
-                            <CheckCircle2 className="w-3 h-3" />
+                          {group.saltNo || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-center text-[#334155]">
+                          {group.dateReqRaised || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-center">
+                          {group.department ? (
+                            <span className="inline-flex px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] font-semibold border border-[#E2E8F0]">
+                              {group.department}
+                            </span>
+                          ) : (
+                            <span className="text-[#CBD5E1]">—</span>
                           )}
-                          {isBlankStatus ? 'Open / Vacant' : r.status}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap text-[#334155]">
-                        {r.joiningDate || <span className="text-[#CBD5E1]">—</span>}
-                      </td>
-                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[#334155]">
-                        {r.badgeNo || <span className="text-[#CBD5E1]">—</span>}
-                      </td>
-                      <td
-                        className={`px-3 py-2 whitespace-nowrap text-right sticky right-0 z-10 border-l border-[#E2E8F0] shadow-[-2px_0_4px_-2px_rgba(15,23,42,0.06)] group-hover:bg-[#FFF9F4] ${
-                          item.isGroupStart ? 'bg-[#FAFAFA]' : 'bg-white'
-                        }`}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          {permissions.canEditCandidate && (
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(r)}
-                              title="Edit plan row"
-                              className="p-1.5 text-[#475569] hover:text-[#C84D00] hover:bg-[#FFF4ED] rounded-md cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-center text-[#111111]">
+                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                            <span>{group.saltPosition || '—'}</span>
+                            {group.extraPositionCount > 0 && (
+                              <span className="text-[10px] font-semibold text-[#64748B]">
+                                +{group.extraPositionCount} more
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono font-bold text-[#111111] tabular-nums bg-[#FAFAFA] border-l border-[#F1F5F9]">
+                          {group.totalSlots}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums border-l border-[#F1F5F9]">
+                          {group.joined > 0 ? (
+                            <span className="inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] font-bold">
+                              {group.joined}
+                            </span>
+                          ) : (
+                            <span className="text-[#CBD5E1] font-medium">0</span>
                           )}
-                          {permissions.canDeleteRecords && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(r)}
-                              title="Delete plan row"
-                              className="p-1.5 text-[#475569] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums border-l border-[#F1F5F9]">
+                          {group.underprocess > 0 ? (
+                            <span className="inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] font-bold">
+                              {group.underprocess}
+                            </span>
+                          ) : (
+                            <span className="text-[#CBD5E1] font-medium">0</span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums border-l border-[#F1F5F9]">
+                          <div className="flex flex-col items-center">
+                            {group.balance > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md bg-[#FFF4ED] text-[#C84D00] border border-[#FDBA74] font-bold">
+                                {group.balance}
+                              </span>
+                            ) : (
+                              <span className="text-[#16A34A] font-semibold">0</span>
+                            )}
+                            {group.removed > 0 && (
+                              <span className="mt-0.5 text-[10px] font-sans text-[#991B1B]">
+                                {group.removed} removed
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap border-l border-[#F1F5F9]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleGroup(group);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              expanded
+                                ? 'bg-[#FF6900] text-white border-[#FF6900]'
+                                : 'bg-white text-[#334155] border-[#E2E8F0] hover:border-[#FF6900] hover:text-[#C84D00]'
+                            }`}
+                          >
+                            {expanded ? 'Hide' : 'Details'}
+                          </button>
+                        </td>
+                      </tr>
+
+                      {expanded && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={10} className="p-0 border-b-2 border-b-[#CBD5E1]">
+                            <div className="px-4 py-3 border-l-4 border-l-[#FF6900]">
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px] text-[#475569]">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-bold text-[#111111]">
+                                    {group.saltNo || 'SALT Slot Details'}
+                                  </span>
+                                  <span className="text-[#CBD5E1]">|</span>
+                                  <span>
+                                    Slots: <strong className="text-[#111111]">{group.totalSlots}</strong>
+                                  </span>
+                                  <span>
+                                    Joined: <strong className="text-[#065F46]">{group.joined}</strong>
+                                  </span>
+                                  <span>
+                                    Underprocess:{' '}
+                                    <strong className="text-[#92400E]">{group.underprocess}</strong>
+                                  </span>
+                                  <span>
+                                    Balance: <strong className="text-[#C84D00]">{group.balance}</strong>
+                                  </span>
+                                  {group.removed > 0 && (
+                                    <span>
+                                      Removed: <strong className="text-[#991B1B]">{group.removed}</strong>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="overflow-x-auto bg-white border border-[#E2E8F0] rounded-lg">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead className="bg-[#F1F5F9] text-[#475569] border-b border-[#E2E8F0]">
+                                    <tr>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap w-[44px]">
+                                        Slot
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                                        Contract No.
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold">
+                                        Actual Position
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold">
+                                        Name
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                                        Status
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                                        Joining Date
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                                        Badge No.
+                                      </th>
+                                      <th className="px-3 py-2 font-semibold whitespace-nowrap text-right w-[80px]">
+                                        Actions
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#F1F5F9]">
+                                    {group.slots.map((slotItem, slotIdx) => {
+                                      const r = slotItem.record;
+                                      const isBlankStatus = !r.status.trim();
+
+                                      return (
+                                        <tr
+                                          key={r.id}
+                                          className="hover:bg-[#FFF9F4] transition-colors"
+                                        >
+                                          <td className="px-3 py-2 font-mono text-[11px] text-[#64748B] whitespace-nowrap">
+                                            {String(slotIdx + 1).padStart(2, '0')}
+                                          </td>
+                                          <td className="px-3 py-2 font-mono text-[#0F172A] whitespace-nowrap">
+                                            {r.contractNo || (
+                                              <span className="text-[#CBD5E1]">—</span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 text-[#334155]">
+                                            {r.actualPosition || (
+                                              <span className="text-[#CBD5E1]">—</span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 font-semibold text-[#111111]">
+                                            {r.name || (
+                                              <span className="text-[#94A3B8] italic font-normal">
+                                                Vacant slot
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 whitespace-nowrap">
+                                            <span
+                                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getStatusBadgeClass(
+                                                r.status
+                                              )}`}
+                                            >
+                                              {r.status.trim() === 'Joined' && (
+                                                <CheckCircle2 className="w-3 h-3" />
+                                              )}
+                                              {isBlankStatus ? 'Open / Vacant' : r.status}
+                                            </span>
+                                          </td>
+                                          <td className="px-3 py-2 whitespace-nowrap text-[#334155]">
+                                            {r.joiningDate || (
+                                              <span className="text-[#CBD5E1]">—</span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 font-mono whitespace-nowrap text-[#334155]">
+                                            {r.badgeNo || (
+                                              <span className="text-[#CBD5E1]">—</span>
+                                            )}
+                                          </td>
+                                          <td className="px-3 py-2 whitespace-nowrap text-right">
+                                            <div className="inline-flex items-center gap-1">
+                                              {permissions.canEditCandidate && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => openEditModal(r)}
+                                                  title="Edit slot row"
+                                                  className="p-1.5 text-[#475569] hover:text-[#C84D00] hover:bg-[#FFF4ED] rounded-md cursor-pointer"
+                                                >
+                                                  <Pencil className="w-3.5 h-3.5" />
+                                                </button>
+                                              )}
+                                              {permissions.canDeleteRecords && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setDeleteTarget(r)}
+                                                  title="Delete slot row"
+                                                  className="p-1.5 text-[#475569] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })
               )}
             </tbody>
           </table>
-        </ScrollableTableWrapper>
+        </div>
 
         {/* Footer Pagination Bar */}
         <div className="px-4 py-3 border-t border-[#E3E3E3] bg-[#FAFAFA] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[#64748B]">
           <div>
             Showing{' '}
             <strong className="text-[#111111] tabular-nums">
-              {filteredRows.length === 0
+              {saltGroups.length === 0
                 ? 0
                 : pageSize === 0
                   ? 1
                   : (safePage - 1) * pageSize + 1}
               –
               {pageSize === 0
-                ? filteredRows.length
-                : Math.min(safePage * pageSize, filteredRows.length)}
+                ? saltGroups.length
+                : Math.min(safePage * pageSize, saltGroups.length)}
             </strong>{' '}
             of{' '}
             <strong className="text-[#111111] tabular-nums">
-              {filteredRows.length}
+              {saltGroups.length}
             </strong>{' '}
-            matching slot(s)
+            SALT requisition(s) (
+            <strong className="text-[#111111] tabular-nums">{filteredRows.length}</strong>{' '}
+            matching slot(s))
             {isUsingBaseline
               ? ' · Baseline dataset loaded locally (click "Save 311 Rows to Cloud" to persist to Firestore)'
               : ' · Synced with Cloud Firestore'}
@@ -1076,39 +1339,95 @@ export function RecruitmentPlanModule({
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-[#334155] mb-1">
-                      Department <span className="text-[#DC2626]">*</span>
-                    </label>
-                    <SmartDroplistControl
-                      value={formState.department}
-                      options={departmentOptions}
-                      onChange={(nextVal) =>
-                        setFormState((s) => ({ ...s, department: nextVal }))
-                      }
-                      placeholder="Select Department..."
-                      customPlaceholder="Enter new department..."
-                      required
-                      allowSingleDropdown
-                      inputClassName="px-3 py-2 text-xs"
-                    />
+                    {isDepartmentOnlyUser && userDept ? (
+                      <>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="font-semibold text-[#334155]">Department</label>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[#C84D00]">
+                            Auto
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          readOnly
+                          value={userDept}
+                          className="w-full px-3 py-2 border border-[#E3E3E3] bg-[#F8FAFC] text-[#475569] font-semibold rounded-lg cursor-not-allowed"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <label className="block font-semibold text-[#334155] mb-1">
+                          Department <span className="text-[#DC2626]">*</span>
+                        </label>
+                        <SmartDroplistControl
+                          value={formState.department}
+                          options={departmentOptions}
+                          onChange={(nextVal) =>
+                            setFormState((s) => ({ ...s, department: nextVal }))
+                          }
+                          placeholder="Select Department..."
+                          customPlaceholder="Enter new department..."
+                          required
+                          allowSingleDropdown
+                          inputClassName="px-3 py-2 text-xs"
+                        />
+                      </>
+                    )}
                   </div>
 
-                  <div>
+                  <div className="relative">
                     <label className="block font-semibold text-[#334155] mb-1">
                       SALT Position <span className="text-[#DC2626]">*</span>
                     </label>
-                    <SmartDroplistControl
-                      value={formState.saltPosition}
-                      options={saltPositionOptions}
-                      onChange={(nextVal) =>
-                        setFormState((s) => ({ ...s, saltPosition: nextVal }))
-                      }
-                      placeholder="Select SALT Position..."
-                      customPlaceholder="Enter new SALT position..."
+                    <input
+                      type="text"
                       required
-                      allowSingleDropdown={false}
-                      inputClassName="px-3 py-2 text-xs"
+                      autoComplete="off"
+                      value={formState.saltPosition}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setFormState((s) => ({ ...s, saltPosition: nextVal }));
+                        setSaltPosSuggestOpen(nextVal.trim().length > 0);
+                      }}
+                      onFocus={() => {
+                        if (formState.saltPosition.trim().length > 0) {
+                          setSaltPosSuggestOpen(true);
+                        }
+                      }}
+                      onBlur={() => {
+                        setTimeout(() => setSaltPosSuggestOpen(false), 150);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setSaltPosSuggestOpen(false);
+                        }
+                      }}
+                      placeholder="Type SALT Position..."
+                      className="w-full px-3 py-2 border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                     />
+                    {saltPosSuggestOpen && saltPositionSuggestions.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-[#E3E3E3] rounded-lg shadow-lg overflow-hidden">
+                        <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#64748B] bg-[#FAFAFA] border-b border-[#EAEAEA]">
+                          Existing positions — click to use or keep typing
+                        </div>
+                        <div className="max-h-44 overflow-y-auto divide-y divide-[#F1F5F9]">
+                          {saltPositionSuggestions.map((pos) => (
+                            <button
+                              key={pos}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setFormState((s) => ({ ...s, saltPosition: pos }));
+                                setSaltPosSuggestOpen(false);
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs text-[#111111] hover:bg-[#FFF4ED] hover:text-[#C84D00] transition-colors cursor-pointer"
+                            >
+                              {pos}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1125,15 +1444,45 @@ export function RecruitmentPlanModule({
                       }
                       className="w-full px-3 py-2 border border-[#E3E3E3] rounded-lg font-mono focus:outline-none focus:border-[#FF6900]"
                     />
-                    {formState.saltNo.trim() && (
-                      <p className="mt-1 text-[11px] text-[#64748B] font-mono truncate">
-                        Creates {formState.saltNo.trim()}-01/{String(slotCount).padStart(2, '0')}
-                        {slotCount > 1
-                          ? ` … ${String(slotCount).padStart(2, '0')}/${String(slotCount).padStart(2, '0')}`
-                          : ''}
-                      </p>
-                    )}
                   </div>
+
+                  {normalizeBaseSaltNo(formState.saltNo) && (
+                    <div className="sm:col-span-2 p-3 bg-[#FAFAFA] border border-[#E3E3E3] rounded-lg space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#334155]">
+                          SALT No. (merged in display):{' '}
+                          <span className="font-mono text-[#111111]">
+                            {normalizeBaseSaltNo(formState.saltNo)}
+                          </span>
+                        </span>
+                        <span className="font-mono font-semibold text-[#C84D00]">
+                          {slotCount} slot{slotCount > 1 ? 's' : ''}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#64748B]">
+                        Auto-generated Contract No.{slotCount > 1 ? 's' : ''}:
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-[#0F172A]">
+                        {Array.from(
+                          { length: Math.min(slotCount, 4) },
+                          (_, i) =>
+                            `${normalizeBaseSaltNo(formState.saltNo)}-${String(i + 1).padStart(
+                              2,
+                              '0'
+                            )}/${String(slotCount).padStart(2, '0')}`
+                        ).map((contractCode) => (
+                          <span key={contractCode}>{contractCode}</span>
+                        ))}
+                        {slotCount > 4 && (
+                          <span className="text-[#64748B]">
+                            … {normalizeBaseSaltNo(formState.saltNo)}-
+                            {String(slotCount).padStart(2, '0')}/
+                            {String(slotCount).padStart(2, '0')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -1183,21 +1532,37 @@ export function RecruitmentPlanModule({
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-[#334155] mb-1">
-                      Department <span className="text-[#DC2626]">*</span>
-                    </label>
-                    <SmartDroplistControl
-                      value={formState.department}
-                      options={departmentOptions}
-                      onChange={(nextVal) =>
-                        setFormState((s) => ({ ...s, department: nextVal }))
-                      }
-                      placeholder="Select Department..."
-                      customPlaceholder="Enter new department..."
-                      required
-                      allowSingleDropdown
-                      inputClassName="px-3 py-2 text-xs"
-                    />
+                    {isDepartmentOnlyUser && userDept ? (
+                      <>
+                        <label className="block font-semibold text-[#334155] mb-1">
+                          Department
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={formState.department || userDept}
+                          className="w-full px-3 py-2 border border-[#E3E3E3] bg-[#F8FAFC] text-[#475569] font-semibold rounded-lg cursor-not-allowed"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <label className="block font-semibold text-[#334155] mb-1">
+                          Department <span className="text-[#DC2626]">*</span>
+                        </label>
+                        <SmartDroplistControl
+                          value={formState.department}
+                          options={departmentOptions}
+                          onChange={(nextVal) =>
+                            setFormState((s) => ({ ...s, department: nextVal }))
+                          }
+                          placeholder="Select Department..."
+                          customPlaceholder="Enter new department..."
+                          required
+                          allowSingleDropdown
+                          inputClassName="px-3 py-2 text-xs"
+                        />
+                      </>
+                    )}
                   </div>
 
                   <div>

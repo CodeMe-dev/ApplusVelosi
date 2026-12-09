@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,12 +16,14 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   MASTER_HR_EMPLOYEES_SEED,
   MASTER_HR_TEMP_IDS_SEED,
 } from '../data/masterHrSeed';
+import { matchesDepartmentScope } from '../utils/textFormat';
 import { createEmployeeRequest } from '../services/firestoreService';
 import {
   EMPTY_EMPLOYEE_REQUEST_FIELDS,
@@ -75,8 +77,12 @@ export function EmployeeRequestPortal({
     settings,
   } = useAppData();
 
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const userDept = (profile?.department || '').trim();
+  const isScopedEmbeddedDept = !standalone && isDepartmentOnlyUser && Boolean(userDept);
+
   // Step 1: Employee Identity Gate state
-  const [selectedDept, setSelectedDept] = useState('');
+  const [selectedDept, setSelectedDept] = useState(isScopedEmbeddedDept ? userDept : '');
   const [employeeEmail, setEmployeeEmail] = useState('');
   const [gateError, setGateError] = useState('');
   const [codeSent, setCodeSent] = useState(false);
@@ -86,8 +92,17 @@ export function EmployeeRequestPortal({
   const [emailVerified, setEmailVerified] = useState(false);
 
   // Step 2: Service Department & Form Template Selection
-  const [selectedServiceDept, setSelectedServiceDept] = useState<string>('');
+  const [selectedServiceDept, setSelectedServiceDept] = useState<string>(
+    isScopedEmbeddedDept ? 'ALL' : ''
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isScopedEmbeddedDept && userDept) {
+      setSelectedDept(userDept);
+      setSelectedServiceDept('ALL');
+    }
+  }, [isScopedEmbeddedDept, userDept]);
 
   // Step 3: Employee Info + Dynamic Field Values
   const [employeeInfo, setEmployeeInfo] = useState({
@@ -116,11 +131,13 @@ export function EmployeeRequestPortal({
   const [statusLookupQuery, setStatusLookupQuery] = useState('');
   const [showStatusCheck, setShowStatusCheck] = useState(false);
 
-  // Active published forms from all departments
-  const activeTemplates = useMemo(
-    () => requestFormTemplates.filter((t) => t.active),
-    [requestFormTemplates]
-  );
+  // Active published forms: embedded department page shows only forms created by that department;
+  // standalone web page and Recruitment owner see all active published forms.
+  const activeTemplates = useMemo(() => {
+    const published = requestFormTemplates.filter((t) => t.active);
+    if (!isScopedEmbeddedDept) return published;
+    return published.filter((t) => matchesDepartmentScope(t.ownerDepartment, userDept));
+  }, [requestFormTemplates, isScopedEmbeddedDept, userDept]);
 
   // Group active forms by owning Service Department (e.g. Admin, HR, IT, Finance)
   const serviceDepartments = useMemo(() => {
@@ -140,11 +157,11 @@ export function EmployeeRequestPortal({
   }, [activeTemplates]);
 
   const visibleForms = useMemo(() => {
-    if (!selectedServiceDept || selectedServiceDept === 'ALL') {
+    if (isScopedEmbeddedDept || !selectedServiceDept || selectedServiceDept === 'ALL') {
       return activeTemplates;
     }
     return activeTemplates.filter((t) => t.ownerDepartment === selectedServiceDept);
-  }, [activeTemplates, selectedServiceDept]);
+  }, [activeTemplates, selectedServiceDept, isScopedEmbeddedDept]);
 
   const selectedTemplate = useMemo(
     () => activeTemplates.find((t) => t.id === selectedTemplateId) ?? null,
@@ -831,79 +848,86 @@ export function EmployeeRequestPortal({
         <div className="bg-white border border-[#E3E3E3] rounded-xl p-6 space-y-5">
           <div>
             <h3 className="font-display text-sm font-bold text-[#1E1E22]">
-              Step 2 · Select Department Service &amp; Form
+              {isScopedEmbeddedDept
+                ? `Step 2 · Select ${userDept} Request Form`
+                : 'Step 2 · Select Department Service & Form'}
             </h3>
             <p className="text-xs text-[#616164] mt-0.5">
-              Choose the department that provides the service you need (for example, click{' '}
-              <strong>Admin</strong> for Accommodation or Car Request, or <strong>HR</strong> for
-              Leave / Certificate forms).
+              {isScopedEmbeddedDept
+                ? `Showing published forms created by ${userDept}. Use the standalone Employee Web Page to submit requests to other departments.`
+                : 'Choose the department that provides the service you need (for example, click Admin for Accommodation or Car Request, or HR for Leave / Certificate forms).'}
             </p>
           </div>
 
-          {/* 2A. Service Department Selector */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
-              1. Which Department&apos;s Form Do You Need?
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {serviceDepartments.map(({ department, forms }) => {
-                const isSelected = selectedServiceDept === department;
-                return (
-                  <button
-                    key={department}
-                    type="button"
-                    onClick={() => {
-                      setSelectedServiceDept(department);
-                      if (selectedTemplate && selectedTemplate.ownerDepartment !== department) {
-                        setSelectedTemplateId(null);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#FF6900] text-white border-[#FF6900]'
-                        : 'bg-[#FAFAFA] text-[#1E1E22] border-[#E3E3E3] hover:border-[#BDBDBD] hover:bg-white'
-                    }`}
-                  >
-                    <Building2 className="w-4 h-4" />
-                    <span>{department}</span>
-                    <span
-                      className={`font-mono text-[11px] ${
-                        isSelected ? 'text-white/85' : 'text-[#746661]'
+          {/* 2A. Service Department Selector (hidden when scoped to a single department's own page) */}
+          {!isScopedEmbeddedDept && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
+                1. Which Department&apos;s Form Do You Need?
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {serviceDepartments.map(({ department, forms }) => {
+                  const isSelected = selectedServiceDept === department;
+                  return (
+                    <button
+                      key={department}
+                      type="button"
+                      onClick={() => {
+                        setSelectedServiceDept(department);
+                        if (selectedTemplate && selectedTemplate.ownerDepartment !== department) {
+                          setSelectedTemplateId(null);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#FF6900] text-white border-[#FF6900]'
+                          : 'bg-[#FAFAFA] text-[#1E1E22] border-[#E3E3E3] hover:border-[#BDBDBD] hover:bg-white'
                       }`}
                     >
-                      ({forms.length})
-                    </span>
-                  </button>
-                );
-              })}
+                      <Building2 className="w-4 h-4" />
+                      <span>{department}</span>
+                      <span
+                        className={`font-mono text-[11px] ${
+                          isSelected ? 'text-white/85' : 'text-[#746661]'
+                        }`}
+                      >
+                        ({forms.length})
+                      </span>
+                    </button>
+                  );
+                })}
 
-              <button
-                type="button"
-                onClick={() => setSelectedServiceDept('ALL')}
-                className={`px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                  selectedServiceDept === 'ALL'
-                    ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
-                    : 'bg-white text-[#555558] border-[#E3E3E3] hover:bg-[#F6F6F6]'
-                }`}
-              >
-                Show All Forms ({activeTemplates.length})
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedServiceDept('ALL')}
+                  className={`px-3.5 py-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                    selectedServiceDept === 'ALL'
+                      ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
+                      : 'bg-white text-[#555558] border-[#E3E3E3] hover:bg-[#F6F6F6]'
+                  }`}
+                >
+                  Show All Forms ({activeTemplates.length})
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 2B. Available Forms under the Selected Service Department */}
-          {selectedServiceDept && (
+          {(isScopedEmbeddedDept || selectedServiceDept) && (
             <div className="space-y-2.5 pt-2 border-t border-[#EFEFEF]">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
-                2.{' '}
-                {selectedServiceDept === 'ALL'
-                  ? 'All Available Department Forms'
-                  : `${selectedServiceDept} Department Forms`}
+                {isScopedEmbeddedDept
+                  ? `${userDept} Published Forms (${visibleForms.length})`
+                  : selectedServiceDept === 'ALL'
+                  ? '2. All Available Department Forms'
+                  : `2. ${selectedServiceDept} Department Forms`}
               </div>
 
               {visibleForms.length === 0 ? (
                 <p className="text-xs text-[#746661] py-4">
-                  No published forms found under {selectedServiceDept}.
+                  {isScopedEmbeddedDept
+                    ? `No published forms created yet for ${userDept}. Create and publish a form in Form Builder first.`
+                    : `No published forms found under ${selectedServiceDept}.`}
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

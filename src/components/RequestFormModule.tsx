@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BedDouble,
   BellRing,
   Calendar,
@@ -12,6 +13,7 @@ import {
   FileText,
   MailCheck,
   MapPin,
+  MessageSquare,
   MessageSquarePlus,
   Plane,
   Play,
@@ -24,9 +26,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
+  addEmployeeRequestComment,
   deleteEmployeeRequest,
   sendEmployeeRequestFollowUp,
   updateEmployeeRequest,
@@ -34,10 +38,12 @@ import {
 import {
   DEFAULT_CONCERNED_DEPT_BY_TYPE,
   EMPLOYEE_REQUEST_TYPES,
+  type EmployeeRequestCommentEntry,
   type EmployeeRequestRecord,
   type EmployeeRequestStatus,
   type EmployeeRequestType,
 } from '../types/mobilization';
+import { matchesDepartmentScope } from '../utils/textFormat';
 import { DepartmentFormBuilder } from './DepartmentFormBuilder';
 import { DepartmentFormTables } from './DepartmentFormTables';
 import { DepartmentStatusTracker } from './DepartmentStatusTracker';
@@ -62,6 +68,13 @@ function formatDateTimeShort(iso: string): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function toLocalDateTimeInputValue(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
 }
 
 function formatDateOnly(val: string): string {
@@ -109,8 +122,15 @@ function getStatusVisual(status: EmployeeRequestStatus): {
       return {
         dot: 'bg-blue-600',
         text: 'text-blue-800',
-        shortLabel: 'In Progress',
+        shortLabel: 'On Process',
         stepIndex: 2,
+      };
+    case 'Revise Requested':
+      return {
+        dot: 'bg-orange-500',
+        text: 'text-orange-700',
+        shortLabel: 'Revise Requested',
+        stepIndex: 1,
       };
     case 'Returned to Department (Done)':
       return {
@@ -134,6 +154,27 @@ function getStatusVisual(status: EmployeeRequestStatus): {
         stepIndex: 0,
       };
   }
+}
+
+function buildStatusCommentsWithEntry(
+  existing: EmployeeRequestRecord,
+  authorName: string,
+  department: string,
+  actionStatus: EmployeeRequestStatus,
+  comment: string
+): EmployeeRequestCommentEntry[] {
+  const cleanComment = comment.trim();
+  const base = existing.statusComments || [];
+  if (!cleanComment) return base;
+  const entry: EmployeeRequestCommentEntry = {
+    id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    authorName: authorName.trim() || 'Team Member',
+    department: department.trim() || 'General',
+    actionStatus,
+    comment: cleanComment.slice(0, 600),
+    createdAt: new Date().toISOString(),
+  };
+  return [...base, entry].slice(-30);
 }
 
 function getFormTypeSummary(req: EmployeeRequestRecord): {
@@ -223,6 +264,9 @@ export function RequestFormModule({
     settings,
   } = useAppData();
 
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const userDept = (profile?.department || '').trim();
+
   const [activeTab, setActiveTab] = useState<ActiveViewTab>('queue');
   const [tableTarget, setTableTarget] = useState<{
     dept?: string;
@@ -234,11 +278,46 @@ export function RequestFormModule({
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
+  useEffect(() => {
+    if (isDepartmentOnlyUser) {
+      setDeptFilter('ALL');
+    }
+  }, [isDepartmentOnlyUser, userDept]);
+
+  // Department users only see forms created/owned by their own department; Recruitment (Owner) sees all
+  const scopedTemplates = useMemo(() => {
+    if (!isDepartmentOnlyUser || !userDept) return requestFormTemplates;
+    return requestFormTemplates.filter((t) =>
+      matchesDepartmentScope(t.ownerDepartment, userDept)
+    );
+  }, [requestFormTemplates, isDepartmentOnlyUser, userDept]);
+
+  // Department users only see requests filed by their department, routed to their department, or submitted via their own forms
+  const scopedRequests = useMemo(() => {
+    if (!isDepartmentOnlyUser || !userDept) return employeeRequests;
+    return employeeRequests.filter((r) => {
+      if (
+        matchesDepartmentScope(r.employeeDepartment, userDept) ||
+        matchesDepartmentScope(r.concernedDepartment, userDept) ||
+        matchesDepartmentScope(r.requestedServiceDepartment, userDept)
+      ) {
+        return true;
+      }
+      return scopedTemplates.some(
+        (tpl) =>
+          (r.formTemplateId && r.formTemplateId === tpl.id) ||
+          (r.formTitle &&
+            r.formTitle.trim().toLowerCase() === tpl.title.trim().toLowerCase())
+      );
+    });
+  }, [employeeRequests, isDepartmentOnlyUser, userDept, scopedTemplates]);
+
   // Selected request modal state
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [rejectMode, setRejectMode] = useState(false);
+  const [reviseMode, setReviseMode] = useState(false);
 
   // Workflow inputs inside detail modal
   const [reviewerName, setReviewerName] = useState('');
@@ -250,7 +329,20 @@ export function RequestFormModule({
   const [ackByName, setAckByName] = useState('');
   const [ackNotes, setAckNotes] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
+  const [revisionNotesInput, setRevisionNotesInput] = useState('');
+  const [revisionResponseInput, setRevisionResponseInput] = useState('');
+  const [newCommentText, setNewCommentText] = useState('');
+  const [commentBusy, setCommentBusy] = useState(false);
   const [followUpMessage, setFollowUpMessage] = useState('');
+  const [followUpDateTime, setFollowUpDateTime] = useState(() => toLocalDateTimeInputValue());
+
+  // Quick Follow-Up modal (triggered from Requests Queue or Form Tables row "Follow Up" button)
+  const [quickFollowUpRequestId, setQuickFollowUpRequestId] = useState<string | null>(null);
+  const [quickFollowUpNote, setQuickFollowUpNote] = useState('');
+  const [quickFollowUpDateTime, setQuickFollowUpDateTime] = useState(() =>
+    toLocalDateTimeInputValue()
+  );
+  const [quickFollowUpBusy, setQuickFollowUpBusy] = useState(false);
 
   // Open request if navigated from Global Search
   useEffect(() => {
@@ -312,8 +404,8 @@ export function RequestFormModule({
   };
 
   const selectedRequest = useMemo(
-    () => employeeRequests.find((r) => r.id === selectedRequestId) ?? null,
-    [employeeRequests, selectedRequestId]
+    () => scopedRequests.find((r) => r.id === selectedRequestId) ?? null,
+    [scopedRequests, selectedRequestId]
   );
 
   // Sync modal fields whenever selectedRequest changes
@@ -343,46 +435,71 @@ export function RequestFormModule({
     );
     setAckNotes(selectedRequest.deptAcknowledgmentNotes || '');
     setRejectionReason(selectedRequest.rejectionReason || '');
+    setRevisionNotesInput(selectedRequest.revisionNotes || '');
+    setRevisionResponseInput('');
+    setNewCommentText('');
     setFollowUpMessage('');
+    setFollowUpDateTime(toLocalDateTimeInputValue());
     setRejectMode(false);
+    setReviseMode(false);
     setConfirmDelete(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRequest?.id, selectedRequest?.status]);
+
+  const quickFollowUpRequest = useMemo(
+    () => scopedRequests.find((r) => r.id === quickFollowUpRequestId) ?? null,
+    [scopedRequests, quickFollowUpRequestId]
+  );
+
+  const openQuickFollowUp = (requestId: string) => {
+    setQuickFollowUpRequestId(requestId);
+    setQuickFollowUpNote('');
+    setQuickFollowUpDateTime(toLocalDateTimeInputValue());
+  };
 
   // Summary metrics
   const metrics = useMemo(() => {
     let pendingDept = 0;
     let sentConcerned = 0;
     let inProgress = 0;
+    let reviseRequested = 0;
     let returnedDone = 0;
     let completed = 0;
     let rejected = 0;
-    for (const r of employeeRequests) {
+    for (const r of scopedRequests) {
       if (r.status === 'Pending Department Review') pendingDept++;
       else if (r.status === 'Sent to Concerned Department') sentConcerned++;
       else if (r.status === 'In Progress') inProgress++;
+      else if (r.status === 'Revise Requested') reviseRequested++;
       else if (r.status === 'Returned to Department (Done)') returnedDone++;
       else if (r.status === 'Completed') completed++;
       else if (r.status === 'Rejected') rejected++;
     }
     return {
-      total: employeeRequests.length,
+      total: scopedRequests.length,
       pendingDept,
       sentConcerned,
       inProgress,
+      reviseRequested,
       returnedDone,
       completed,
       rejected,
     };
-  }, [employeeRequests]);
+  }, [scopedRequests]);
 
   // Filtered queue rows
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return employeeRequests.filter((r) => {
+    return scopedRequests.filter((r) => {
       if (typeFilter !== 'ALL' && r.requestType !== typeFilter) return false;
       if (stageFilter !== 'ALL' && r.status !== stageFilter) return false;
-      if (deptFilter !== 'ALL' && r.employeeDepartment !== deptFilter) return false;
+      if (
+        !isDepartmentOnlyUser &&
+        deptFilter !== 'ALL' &&
+        !matchesDepartmentScope(r.employeeDepartment, deptFilter)
+      ) {
+        return false;
+      }
       if (q) {
         const hay = [
           r.requestCode,
@@ -410,7 +527,7 @@ export function RequestFormModule({
       }
       return true;
     });
-  }, [employeeRequests, typeFilter, stageFilter, deptFilter, searchQuery]);
+  }, [scopedRequests, typeFilter, stageFilter, deptFilter, searchQuery, isDepartmentOnlyUser]);
 
   const handleCopyPortalLink = async () => {
     const url = `${window.location.origin}${window.location.pathname}?portal=request`;
@@ -435,19 +552,29 @@ export function RequestFormModule({
     }
     setActionBusy(true);
     try {
+      const reviewer = reviewerName.trim() || profile.displayName;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        reviewer,
+        selectedRequest.employeeDepartment,
+        'Sent to Concerned Department',
+        deptRemarks.trim()
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
         {
           status: 'Sent to Concerned Department',
-          departmentReviewerName: reviewerName.trim() || profile.displayName,
+          departmentReviewerName: reviewer,
           departmentReviewedAt: new Date().toISOString(),
           departmentRemarks: deptRemarks.trim(),
           concernedDepartment: destinationDept,
           rejectionReason: '',
+          revisionNotes: '',
+          statusComments,
         },
         'Department Approved & Sent to Concerned Dept',
-        `Approved by ${reviewerName.trim() || profile.displayName} (${selectedRequest.employeeDepartment}) → Sent to ${destinationDept}`
+        `Approved by ${reviewer} (${selectedRequest.employeeDepartment}) → Sent to ${destinationDept}`
       );
       notify(
         'success',
@@ -460,29 +587,150 @@ export function RequestFormModule({
     }
   };
 
-  // Stage 3a: Concerned Department starts processing
+  // Stage 3a: Concerned Department sets request to On Process (In Progress)
   const handleConcernedStart = async () => {
     if (!profile || !selectedRequest) return;
     setActionBusy(true);
     try {
+      const actorName = assignedTo.trim() || profile.displayName;
+      const concernedDept =
+        selectedRequest.concernedDepartment ||
+        selectedRequest.requestedServiceDepartment ||
+        profile.department ||
+        'Concerned Department';
+      const commentBody =
+        concernedRemarks.trim() || `Marked On Process by ${actorName} (${concernedDept}).`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        actorName,
+        concernedDept,
+        'In Progress',
+        commentBody
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
         {
           status: 'In Progress',
-          assignedTo: assignedTo.trim() || profile.displayName,
-          concernedDeptStartedAt: new Date().toISOString(),
+          concernedDepartment: concernedDept,
+          assignedTo: actorName,
+          concernedDeptStartedAt: selectedRequest.concernedDeptStartedAt || new Date().toISOString(),
           concernedDeptRemarks: concernedRemarks.trim(),
+          revisionNotes: '',
+          rejectionReason: '',
+          statusComments,
         },
-        'Concerned Department Started Process',
-        `Started by ${assignedTo.trim() || profile.displayName} (${selectedRequest.concernedDepartment})`
+        'Concerned Department Set On Process',
+        `On Process by ${actorName} (${concernedDept})`
       );
+      setRejectMode(false);
+      setReviseMode(false);
       notify(
         'success',
-        `${selectedRequest.requestCode} started by ${selectedRequest.concernedDepartment}.`
+        `${selectedRequest.requestCode} is now On Process with ${concernedDept}.`
       );
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to start process.');
+      notify('error', err instanceof Error ? err.message : 'Failed to set request On Process.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Concerned Department (or Reviewer) requests revision on the request
+  const handleRequestRevision = async () => {
+    if (!profile || !selectedRequest) return;
+    const notes = revisionNotesInput.trim() || concernedRemarks.trim();
+    if (!notes) {
+      notify('error', 'Please enter a comment explaining what needs to be revised.');
+      return;
+    }
+    setActionBusy(true);
+    try {
+      const actorDept =
+        selectedRequest.status === 'Pending Department Review'
+          ? selectedRequest.employeeDepartment
+          : selectedRequest.concernedDepartment ||
+            selectedRequest.requestedServiceDepartment ||
+            profile.department ||
+            'Concerned Department';
+      const actorName =
+        selectedRequest.status === 'Pending Department Review'
+          ? reviewerName.trim() || profile.displayName
+          : assignedTo.trim() || profile.displayName;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        actorName,
+        actorDept,
+        'Revise Requested',
+        notes
+      );
+      await updateEmployeeRequest(
+        profile,
+        selectedRequest,
+        {
+          status: 'Revise Requested',
+          revisionNotes: notes,
+          concernedDeptRemarks:
+            selectedRequest.status === 'Pending Department Review'
+              ? selectedRequest.concernedDeptRemarks
+              : notes,
+          statusComments,
+        },
+        'Revision Requested on Employee Request',
+        `${actorDept} requested revision: ${notes}`
+      );
+      setReviseMode(false);
+      setRejectMode(false);
+      notify(
+        'info',
+        `${selectedRequest.requestCode} returned for revision with your comments.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to request revision.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Submitting Department resubmits revised request back to Concerned Department
+  const handleResubmitRevisedRequest = async () => {
+    if (!profile || !selectedRequest) return;
+    setActionBusy(true);
+    try {
+      const targetDept =
+        selectedRequest.concernedDepartment ||
+        selectedRequest.requestedServiceDepartment ||
+        'Concerned Department';
+      const responseNote =
+        revisionResponseInput.trim() ||
+        `Revised and resubmitted by ${selectedRequest.employeeDepartment} to ${targetDept}.`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        profile.displayName,
+        selectedRequest.employeeDepartment || profile.department || 'Department',
+        'Sent to Concerned Department',
+        responseNote
+      );
+      await updateEmployeeRequest(
+        profile,
+        selectedRequest,
+        {
+          status: 'Sent to Concerned Department',
+          concernedDepartment: targetDept,
+          revisionNotes: '',
+          rejectionReason: '',
+          statusComments,
+        },
+        'Revised Request Resubmitted to Concerned Dept',
+        `${selectedRequest.employeeDepartment} resubmitted revised request to ${targetDept}`
+      );
+      setRevisionResponseInput('');
+      notify(
+        'success',
+        `${selectedRequest.requestCode} revised and resubmitted to ${targetDept}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to resubmit revised request.');
     } finally {
       setActionBusy(false);
     }
@@ -499,23 +747,42 @@ export function RequestFormModule({
     setActionBusy(true);
     try {
       const nowIso = new Date().toISOString();
+      const actorName = assignedTo.trim() || selectedRequest.assignedTo || profile.displayName;
+      const concernedDept =
+        selectedRequest.concernedDepartment ||
+        selectedRequest.requestedServiceDepartment ||
+        profile.department ||
+        'Concerned Department';
       const doneNote =
         concernedRemarks.trim() ||
-        `Done — ${selectedRequest.requestType} request fulfilled and sent back to ${selectedRequest.employeeDepartment}.`;
+        `Done (${fulfillmentRef.trim()}) — sent back to ${selectedRequest.employeeDepartment}.`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        actorName,
+        concernedDept,
+        'Returned to Department (Done)',
+        doneNote
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
         {
           status: 'Returned to Department (Done)',
-          assignedTo: assignedTo.trim() || selectedRequest.assignedTo || profile.displayName,
+          concernedDepartment: concernedDept,
+          assignedTo: actorName,
           concernedDeptStartedAt: selectedRequest.concernedDeptStartedAt || nowIso,
           concernedDeptCompletedAt: nowIso,
           accommodationAssigned: fulfillmentRef.trim(),
           concernedDeptRemarks: doneNote,
+          revisionNotes: '',
+          rejectionReason: '',
+          statusComments,
         },
         'Concerned Dept Marked Done & Sent Back to Department',
         `Done (${fulfillmentRef.trim()}) → Sent back to ${selectedRequest.employeeDepartment}`
       );
+      setRejectMode(false);
+      setReviseMode(false);
       notify(
         'success',
         `${selectedRequest.requestCode} marked Done and sent back to ${selectedRequest.employeeDepartment}.`
@@ -527,23 +794,87 @@ export function RequestFormModule({
     }
   };
 
-  // Stage 4 -> Closed: Employee Department acknowledges Done and closes request
-  const handleDepartmentAcknowledgeClose = async () => {
+  // Concerned Department or Owner marks request Completed directly
+  const handleConcernedMarkComplete = async () => {
     if (!profile || !selectedRequest) return;
     setActionBusy(true);
     try {
+      const nowIso = new Date().toISOString();
+      const actorName = assignedTo.trim() || profile.displayName;
+      const concernedDept =
+        selectedRequest.concernedDepartment ||
+        selectedRequest.requestedServiceDepartment ||
+        profile.department ||
+        'Concerned Department';
+      const finalRef = fulfillmentRef.trim() || selectedRequest.accommodationAssigned || 'Completed';
+      const completionNote =
+        concernedRemarks.trim() ||
+        `Completed by ${concernedDept} (${finalRef}).`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        actorName,
+        concernedDept,
+        'Completed',
+        completionNote
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
         {
           status: 'Completed',
-          deptAcknowledgedBy: ackByName.trim() || profile.displayName,
+          concernedDepartment: concernedDept,
+          assignedTo: actorName,
+          concernedDeptStartedAt: selectedRequest.concernedDeptStartedAt || nowIso,
+          concernedDeptCompletedAt: selectedRequest.concernedDeptCompletedAt || nowIso,
+          accommodationAssigned: finalRef,
+          concernedDeptRemarks: completionNote,
+          deptAcknowledgedBy: actorName,
+          deptAcknowledgedAt: nowIso,
+          deptAcknowledgmentNotes: completionNote,
+          revisionNotes: '',
+          rejectionReason: '',
+          statusComments,
+        },
+        'Request Marked Completed',
+        `Completed by ${actorName} (${concernedDept})`
+      );
+      setRejectMode(false);
+      setReviseMode(false);
+      notify('success', `${selectedRequest.requestCode} marked Completed.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to complete request.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Stage 4 -> Closed: Employee Department acknowledges Done and closes request
+  const handleDepartmentAcknowledgeClose = async () => {
+    if (!profile || !selectedRequest) return;
+    setActionBusy(true);
+    try {
+      const ackBy = ackByName.trim() || profile.displayName;
+      const note =
+        ackNotes.trim() || 'Acknowledged by department and communicated to employee.';
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        ackBy,
+        selectedRequest.employeeDepartment,
+        'Completed',
+        note
+      );
+      await updateEmployeeRequest(
+        profile,
+        selectedRequest,
+        {
+          status: 'Completed',
+          deptAcknowledgedBy: ackBy,
           deptAcknowledgedAt: new Date().toISOString(),
-          deptAcknowledgmentNotes:
-            ackNotes.trim() || 'Acknowledged by department and communicated to employee.',
+          deptAcknowledgmentNotes: note,
+          statusComments,
         },
         'Department Acknowledged & Closed Request',
-        `Acknowledged by ${ackByName.trim() || profile.displayName} (${selectedRequest.employeeDepartment})`
+        `Acknowledged by ${ackBy} (${selectedRequest.employeeDepartment})`
       );
       notify('success', `${selectedRequest.requestCode} acknowledged and completed.`);
     } catch (err) {
@@ -556,13 +887,30 @@ export function RequestFormModule({
   // Reject request
   const handleRejectRequest = async () => {
     if (!profile || !selectedRequest) return;
-    if (!rejectionReason.trim()) {
-      notify('error', 'Please enter a rejection reason.');
+    const reason = rejectionReason.trim() || concernedRemarks.trim();
+    if (!reason) {
+      notify('error', 'Please enter a rejection reason / comment.');
       return;
     }
     setActionBusy(true);
     try {
       const isDeptStage = selectedRequest.status === 'Pending Department Review';
+      const actorDept = isDeptStage
+        ? selectedRequest.employeeDepartment
+        : selectedRequest.concernedDepartment ||
+          selectedRequest.requestedServiceDepartment ||
+          profile.department ||
+          'Concerned Department';
+      const actorName = isDeptStage
+        ? reviewerName.trim() || profile.displayName
+        : assignedTo.trim() || profile.displayName;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        actorName,
+        actorDept,
+        'Rejected',
+        reason
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
@@ -574,12 +922,15 @@ export function RequestFormModule({
           departmentReviewedAt: isDeptStage
             ? new Date().toISOString()
             : selectedRequest.departmentReviewedAt,
-          rejectionReason: rejectionReason.trim(),
+          rejectionReason: reason,
+          revisionNotes: '',
+          statusComments,
         },
         isDeptStage ? 'Rejected by Employee Department' : 'Rejected by Concerned Department',
-        `Rejected: ${rejectionReason.trim()}`
+        `Rejected by ${actorDept}: ${reason}`
       );
       setRejectMode(false);
+      setReviseMode(false);
       notify('info', `${selectedRequest.requestCode} marked Rejected.`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to reject request.');
@@ -588,16 +939,56 @@ export function RequestFormModule({
     }
   };
 
+  // Standalone comment poster (usable at any workflow stage)
+  const handlePostComment = async () => {
+    if (!profile || !selectedRequest) return;
+    const clean = newCommentText.trim();
+    if (!clean) {
+      notify('error', 'Please write a comment before posting.');
+      return;
+    }
+    setCommentBusy(true);
+    try {
+      const deptLabel =
+        profile.department ||
+        selectedRequest.concernedDepartment ||
+        selectedRequest.employeeDepartment ||
+        'Department';
+      await addEmployeeRequestComment(
+        profile,
+        selectedRequest,
+        clean,
+        selectedRequest.status,
+        deptLabel
+      );
+      setNewCommentText('');
+      notify('success', `Comment posted on ${selectedRequest.requestCode}.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to post comment.');
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
   const handleReopenRequest = async () => {
     if (!profile || !selectedRequest) return;
     setActionBusy(true);
     try {
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        profile.displayName,
+        profile.department || selectedRequest.employeeDepartment || 'Department',
+        'Pending Department Review',
+        'Request reopened and returned to Employee Department for review.'
+      );
       await updateEmployeeRequest(
         profile,
         selectedRequest,
         {
           status: 'Pending Department Review',
           rejectionReason: '',
+          revisionNotes: '',
+          statusComments,
         },
         'Request Reopened',
         'Returned to Employee Department for review'
@@ -637,18 +1028,64 @@ export function RequestFormModule({
       `${selectedRequest.employeeDepartment} following up on ${
         selectedRequest.formTitle || selectedRequest.requestType
       } (${selectedRequest.requestCode}) — please advise status.`;
+    const followUpAtIso = followUpDateTime
+      ? new Date(followUpDateTime).toISOString()
+      : new Date().toISOString();
     setActionBusy(true);
     try {
-      await sendEmployeeRequestFollowUp(profile, selectedRequest, note);
+      await sendEmployeeRequestFollowUp(
+        profile,
+        selectedRequest,
+        note,
+        undefined,
+        followUpAtIso
+      );
       setFollowUpMessage('');
+      setFollowUpDateTime(toLocalDateTimeInputValue());
       notify(
         'success',
-        `Follow-up sent from ${selectedRequest.employeeDepartment} to ${targetDept}.`
+        `Follow-up recorded (${selectedRequest.employeeDepartment} → ${targetDept}) at ${formatDateTimeShort(followUpAtIso)}.`
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to send follow-up.');
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleRecordQuickFollowUp = async () => {
+    if (!profile || !quickFollowUpRequest) return;
+    const targetDept =
+      quickFollowUpRequest.concernedDepartment ||
+      quickFollowUpRequest.requestedServiceDepartment ||
+      'Concerned Dept';
+    const note =
+      quickFollowUpNote.trim() ||
+      `${quickFollowUpRequest.employeeDepartment} following up with ${targetDept} on ${
+        quickFollowUpRequest.formTitle || quickFollowUpRequest.requestType
+      } (${quickFollowUpRequest.requestCode}) — please advise status.`;
+    const followUpAtIso = quickFollowUpDateTime
+      ? new Date(quickFollowUpDateTime).toISOString()
+      : new Date().toISOString();
+    setQuickFollowUpBusy(true);
+    try {
+      await sendEmployeeRequestFollowUp(
+        profile,
+        quickFollowUpRequest,
+        note,
+        undefined,
+        followUpAtIso
+      );
+      setQuickFollowUpNote('');
+      setQuickFollowUpDateTime(toLocalDateTimeInputValue());
+      notify(
+        'success',
+        `Follow-up recorded (${quickFollowUpRequest.employeeDepartment} → ${targetDept}) at ${formatDateTimeShort(followUpAtIso)}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to record follow-up.');
+    } finally {
+      setQuickFollowUpBusy(false);
     }
   };
 
@@ -673,16 +1110,18 @@ export function RequestFormModule({
         <div>
           <div className="flex items-center gap-2.5">
             <h2 className="font-display text-xl font-bold text-[#1E1E22] tracking-tight">
-              Request Form
+              {isDepartmentOnlyUser && userDept ? `${userDept} Request Form` : 'Request Form'}
             </h2>
             <span className="text-xs font-medium text-[#746661]">
-              · Department Form Builder · Live Status &amp; Follow-Up
+              {isDepartmentOnlyUser && userDept
+                ? `· ${userDept} Forms & Requests Only`
+                : '· Department Form Builder · Live Status & Follow-Up'}
             </span>
           </div>
           <p className="text-xs text-[#616164] mt-1">
-            Departments build their own forms (HR, Admin, IT, etc.) → Employee selects service form
-            &amp; submits to their Department → Department submits to Concerned Dept &amp; tracks
-            status with follow-up.
+            {isDepartmentOnlyUser && userDept
+              ? `Showing only forms created by ${userDept} and requests belonging to ${userDept}. Create your own forms in Form Builder and track submissions live.`
+              : 'Departments build their own forms (HR, Admin, IT, etc.) → Employee selects service form & submits to their Department → Department submits to Concerned Dept & tracks status with follow-up.'}
           </p>
         </div>
 
@@ -731,7 +1170,7 @@ export function RequestFormModule({
                   : 'text-[#555558] hover:text-[#1E1E22]'
               }`}
             >
-              Form Builder ({requestFormTemplates.length})
+              Form Builder ({scopedTemplates.length})
             </button>
             <button
               type="button"
@@ -823,7 +1262,8 @@ export function RequestFormModule({
               {metrics.sentConcerned + metrics.inProgress}
             </span>
             <span className="text-[11px] text-[#746661] tabular-nums">
-              {metrics.sentConcerned} new · {metrics.inProgress} active
+              {metrics.sentConcerned} new · {metrics.inProgress} on process
+              {metrics.reviseRequested > 0 ? ` · ${metrics.reviseRequested} revise` : ''}
             </span>
           </div>
         </button>
@@ -902,7 +1342,11 @@ export function RequestFormModule({
                       key: 'Sent to Concerned Department',
                       label: `Sent to Concerned (${metrics.sentConcerned})`,
                     },
-                    { key: 'In Progress', label: `In Progress (${metrics.inProgress})` },
+                    { key: 'In Progress', label: `On Process (${metrics.inProgress})` },
+                    {
+                      key: 'Revise Requested',
+                      label: `Revise (${metrics.reviseRequested})`,
+                    },
                     {
                       key: 'Returned to Department (Done)',
                       label: `Done · Back to Dept (${metrics.returnedDone})`,
@@ -955,19 +1399,21 @@ export function RequestFormModule({
                   ))}
                 </select>
 
-                <select
-                  value={deptFilter}
-                  onChange={(e) => setDeptFilter(e.target.value)}
-                  aria-label="Filter by Employee Department"
-                  className="px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900]"
-                >
-                  <option value="ALL">All Departments</option>
-                  {departmentOptions.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+                {!isDepartmentOnlyUser && (
+                  <select
+                    value={deptFilter}
+                    onChange={(e) => setDeptFilter(e.target.value)}
+                    aria-label="Filter by Employee Department"
+                    className="px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900]"
+                  >
+                    <option value="ALL">All Departments</option>
+                    {departmentOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
           </div>
@@ -979,17 +1425,21 @@ export function RequestFormModule({
                 <FileCheck2 className="w-6 h-6" />
               </div>
               <h3 className="font-display text-base font-bold text-[#1E1E22]">
-                {employeeRequests.length === 0
-                  ? 'No employee requests submitted yet'
+                {scopedRequests.length === 0
+                  ? isDepartmentOnlyUser && userDept
+                    ? `No employee requests for ${userDept} yet`
+                    : 'No employee requests submitted yet'
                   : 'No requests match the selected filters'}
               </h3>
               <p className="text-xs text-[#616164] max-w-md mx-auto mt-1.5">
-                {employeeRequests.length === 0
-                  ? 'Employees can verify their department and email in the Online Request Portal, choose Vacation, Accommodation, or Vehicle Form, and submit directly to their department.'
+                {scopedRequests.length === 0
+                  ? isDepartmentOnlyUser && userDept
+                    ? `Create a ${userDept} form in Form Builder or submit requests from the Employee Portal to see them here.`
+                    : 'Employees can verify their department and email in the Online Request Portal, choose Vacation, Accommodation, or Vehicle Form, and submit directly to their department.'
                   : 'Try clearing the search query or switching to another workflow stage or form type.'}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                {employeeRequests.length > 0 && (
+                {scopedRequests.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1024,6 +1474,7 @@ export function RequestFormModule({
                     <th className="py-3 px-4">Request Details</th>
                     <th className="py-3 px-4">Concerned Dept</th>
                     <th className="py-3 px-4">Workflow Stage</th>
+                    <th className="py-3 px-4">Follow-Up (Date &amp; Time)</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -1031,13 +1482,19 @@ export function RequestFormModule({
                   {filteredRequests.map((req) => {
                     const visual = getStatusVisual(req.status);
                     const summary = getFormTypeSummary(req);
+                    const canFollowUp =
+                      permissions.canEditCandidate &&
+                      req.status !== 'Completed' &&
+                      req.status !== 'Rejected';
                     const nextActionLabel =
                       req.status === 'Pending Department Review'
                         ? 'Dept Review'
                         : req.status === 'Sent to Concerned Department'
-                        ? 'Start Process'
+                        ? 'Concerned Action'
                         : req.status === 'In Progress'
-                        ? 'Mark Done'
+                        ? 'On Process'
+                        : req.status === 'Revise Requested'
+                        ? 'Revise / Action'
                         : req.status === 'Returned to Department (Done)'
                         ? 'Dept Confirm'
                         : 'View';
@@ -1059,12 +1516,6 @@ export function RequestFormModule({
                             {formatDateOnly(req.createdAt)}
                             {req.urgency !== 'Normal' ? ` · ${req.urgency}` : ''}
                           </div>
-                          {(req.followUpCount || 0) > 0 && (
-                            <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 mt-1">
-                              <BellRing className="w-3 h-3 text-[#FF6900]" />
-                              Follow-up #{req.followUpCount}
-                            </div>
-                          )}
                         </td>
 
                         <td className="py-3.5 px-4 align-top">
@@ -1126,8 +1577,8 @@ export function RequestFormModule({
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                          <div className={`font-semibold ${visual.text}`}>
+                        <td className="py-3.5 px-4 align-top max-w-[210px]">
+                          <div className={`font-semibold whitespace-nowrap ${visual.text}`}>
                             {visual.shortLabel}
                           </div>
                           {/* 4-Step Closed-Loop Mini Progress Bar */}
@@ -1141,6 +1592,8 @@ export function RequestFormModule({
                               className={`h-1 flex-1 rounded-full ${
                                 visual.stepIndex >= 2
                                   ? 'bg-[#FF6900]'
+                                  : req.status === 'Revise Requested'
+                                  ? 'bg-orange-400'
                                   : req.status === 'Pending Department Review'
                                   ? 'bg-amber-400'
                                   : 'bg-[#E3E3E3]'
@@ -1161,28 +1614,88 @@ export function RequestFormModule({
                               }`}
                             />
                           </div>
+                          {(() => {
+                            const commentsCount = req.statusComments?.length || 0;
+                            const latestComment =
+                              commentsCount > 0 ? req.statusComments[commentsCount - 1] : null;
+                            const preview =
+                              latestComment?.comment ||
+                              (req.status === 'Revise Requested' ? req.revisionNotes : '') ||
+                              '';
+                            if (!preview && commentsCount === 0) return null;
+                            return (
+                              <div
+                                className="mt-1 text-[11px] text-[#616164] truncate"
+                                title={preview}
+                              >
+                                {commentsCount > 0 ? `${commentsCount} comment${commentsCount === 1 ? '' : 's'} · ` : ''}
+                                {preview}
+                              </div>
+                            );
+                          })()}
+                        </td>
+
+                        <td className="py-3.5 px-4 align-top max-w-[200px]">
+                          {(req.followUpCount || 0) > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C24E00] whitespace-nowrap">
+                                <BellRing className="w-3 h-3 text-[#FF6900]" />
+                                Follow-Up #{req.followUpCount}
+                              </div>
+                              <div className="font-mono tabular-nums text-[11px] text-[#1E1E22] whitespace-nowrap">
+                                {formatDateTimeShort(req.lastFollowUpAt)}
+                              </div>
+                              {req.lastFollowUpNote && (
+                                <div
+                                  className="text-[11px] text-[#616164] truncate"
+                                  title={req.lastFollowUpNote}
+                                >
+                                  {req.lastFollowUpNote}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[#746661]">No follow-up yet</span>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedRequestId(req.id);
-                            }}
-                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                              req.status === 'Pending Department Review' ||
-                              req.status === 'Sent to Concerned Department'
-                                ? 'bg-[#1E1E22] hover:bg-[#323233] text-white'
-                                : req.status === 'In Progress'
-                                ? 'bg-[#FF6900] hover:bg-[#E05A00] text-white'
-                                : req.status === 'Returned to Department (Done)'
-                                ? 'bg-teal-700 hover:bg-teal-800 text-white'
-                                : 'border border-[#E3E3E3] text-[#323233] hover:bg-[#F6F6F6]'
-                            }`}
-                          >
-                            {nextActionLabel}
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            {canFollowUp && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickFollowUp(req.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-[#FF6900] text-[#C24E00] hover:bg-[#FFF4EC] rounded-lg transition-colors cursor-pointer"
+                              >
+                                <BellRing className="w-3.5 h-3.5 text-[#FF6900]" />
+                                Follow Up
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedRequestId(req.id);
+                              }}
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                req.status === 'Pending Department Review' ||
+                                req.status === 'Sent to Concerned Department'
+                                  ? 'bg-[#1E1E22] hover:bg-[#323233] text-white'
+                                  : req.status === 'In Progress'
+                                  ? 'bg-[#FF6900] hover:bg-[#E05A00] text-white'
+                                  : req.status === 'Revise Requested'
+                                  ? 'bg-orange-600 hover:bg-orange-700 text-white'
+                                  : req.status === 'Returned to Department (Done)'
+                                  ? 'bg-teal-700 hover:bg-teal-800 text-white'
+                                  : 'border border-[#E3E3E3] text-[#323233] hover:bg-[#F6F6F6]'
+                              }`}
+                            >
+                              {nextActionLabel}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1203,6 +1716,7 @@ export function RequestFormModule({
             initialDepartment={tableTarget?.dept}
             initialTemplateId={tableTarget?.templateId}
             onSelectRequest={(id) => setSelectedRequestId(id)}
+            onFollowUpRequest={(id) => openQuickFollowUp(id)}
             onCreateFormForDepartment={(dept) => {
               setBuilderCreateDept(dept);
               setActiveTab('builder');
@@ -1373,6 +1887,8 @@ export function RequestFormModule({
                       ? 'border-[#FF6900] bg-[#FFF8F2]'
                       : selectedRequest.status === 'In Progress'
                       ? 'border-blue-400 bg-blue-50/50'
+                      : selectedRequest.status === 'Revise Requested'
+                      ? 'border-orange-400 bg-orange-50/60'
                       : selectedRequest.status === 'Returned to Department (Done)' ||
                         selectedRequest.status === 'Completed'
                       ? 'border-emerald-300 bg-emerald-50/40'
@@ -1386,6 +1902,8 @@ export function RequestFormModule({
                     {selectedRequest.status === 'Returned to Department (Done)' ||
                     selectedRequest.status === 'Completed' ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : selectedRequest.status === 'Revise Requested' ? (
+                      <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0" />
                     ) : selectedRequest.status === 'In Progress' ? (
                       <Play className="w-4 h-4 text-blue-600 shrink-0" />
                     ) : selectedRequest.status === 'Sent to Concerned Department' ? (
@@ -1398,10 +1916,12 @@ export function RequestFormModule({
                     {selectedRequest.status === 'Returned to Department (Done)' ||
                     selectedRequest.status === 'Completed'
                       ? 'Done & Sent Back'
+                      : selectedRequest.status === 'Revise Requested'
+                      ? 'Revise Requested'
                       : selectedRequest.status === 'In Progress'
-                      ? 'In Progress'
+                      ? 'On Process'
                       : selectedRequest.status === 'Sent to Concerned Department'
-                      ? 'Ready to Start'
+                      ? 'Awaiting Action'
                       : 'Waiting'}
                   </div>
                   <div className="text-[11px] text-[#616164] mt-0.5 tabular-nums">
@@ -1720,6 +2240,7 @@ export function RequestFormModule({
               {(selectedRequest.departmentRemarks ||
                 selectedRequest.accommodationAssigned ||
                 selectedRequest.deptAcknowledgedAt ||
+                selectedRequest.revisionNotes ||
                 selectedRequest.rejectionReason) && (
                 <div className="space-y-2.5">
                   {selectedRequest.departmentRemarks && (
@@ -1731,6 +2252,21 @@ export function RequestFormModule({
                         )
                       </div>
                       <p className="text-[#555558] mt-0.5">{selectedRequest.departmentRemarks}</p>
+                    </div>
+                  )}
+
+                  {selectedRequest.revisionNotes && (
+                    <div className="p-3.5 bg-orange-50 border border-orange-200 rounded-lg text-xs">
+                      <div className="font-bold text-orange-900 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0" />
+                        Revision Requested by{' '}
+                        {selectedRequest.concernedDepartment ||
+                          selectedRequest.requestedServiceDepartment ||
+                          'Concerned Department'}
+                      </div>
+                      <p className="text-orange-950 mt-1 whitespace-pre-wrap">
+                        {selectedRequest.revisionNotes}
+                      </p>
                     </div>
                   )}
 
@@ -1907,7 +2443,7 @@ export function RequestFormModule({
                       {rejectMode ? (
                         <div className="p-3 bg-white border border-red-200 rounded-lg space-y-2">
                           <label className="block text-[11px] font-semibold text-red-800">
-                            Rejection Reason <span className="text-red-600">*</span>
+                            Rejection Reason / Comment <span className="text-red-600">*</span>
                           </label>
                           <input
                             type="text"
@@ -1934,15 +2470,60 @@ export function RequestFormModule({
                             </button>
                           </div>
                         </div>
+                      ) : reviseMode ? (
+                        <div className="p-3 bg-white border border-orange-200 rounded-lg space-y-2">
+                          <label className="block text-[11px] font-semibold text-orange-800">
+                            Revision Instructions / Comment <span className="text-orange-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={revisionNotesInput}
+                            onChange={(e) => setRevisionNotesInput(e.target.value)}
+                            placeholder="Explain what needs to be revised on this request..."
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-orange-200 rounded-lg focus:outline-none focus:border-orange-500"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleRequestRevision}
+                              className="px-3 py-1.5 text-xs font-semibold bg-orange-600 hover:bg-orange-700 text-white rounded-lg cursor-pointer"
+                            >
+                              Confirm Revise Request
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReviseMode(false)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#555558] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setRejectMode(true)}
-                            className="px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
-                          >
-                            Reject Request
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviseMode(false);
+                                setRejectMode(true);
+                              }}
+                              className="px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectMode(false);
+                                setReviseMode(true);
+                              }}
+                              className="px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-50 border border-orange-200 rounded-lg cursor-pointer"
+                            >
+                              Revise the Request
+                            </button>
+                          </div>
                           <button
                             type="button"
                             disabled={actionBusy || !targetConcernedDept}
@@ -1961,17 +2542,144 @@ export function RequestFormModule({
                     </div>
                   )}
 
-                  {/* STAGE 3A: CONCERNED DEPARTMENT STARTS PROCESS */}
-                  {selectedRequest.status === 'Sent to Concerned Department' && (
-                    <div className="bg-[#FAFAFA] border border-[#E3E3E3] rounded-xl p-4 space-y-3.5">
-                      <div>
-                        <h4 className="font-display text-sm font-bold text-[#1E1E22]">
-                          Step 3 · {selectedRequest.concernedDepartment} — Start Process
-                        </h4>
-                        <p className="text-[11px] text-[#616164]">
-                          Approved by {selectedRequest.employeeDepartment}. Assign a coordinator and
-                          start processing this {selectedRequest.requestType.toLowerCase()} request.
-                        </p>
+                  {/* REVISE REQUESTED PANEL: RESUBMIT REVISED REQUEST OR CONCERNED ACTION */}
+                  {selectedRequest.status === 'Revise Requested' && (
+                    <div className="space-y-4">
+                      <div className="bg-orange-50/70 border border-orange-300 rounded-xl p-4 space-y-3">
+                        <div>
+                          <h4 className="font-display text-sm font-bold text-orange-950 flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 text-orange-600" />
+                            Revision Requested — Resubmit to{' '}
+                            {selectedRequest.concernedDepartment ||
+                              selectedRequest.requestedServiceDepartment ||
+                              'Concerned Department'}
+                          </h4>
+                          <p className="text-[11px] text-orange-900 mt-0.5">
+                            {selectedRequest.employeeDepartment} can add a revision response below
+                            and send the request back to{' '}
+                            <strong>
+                              {selectedRequest.concernedDepartment ||
+                                selectedRequest.requestedServiceDepartment ||
+                                'the concerned department'}
+                            </strong>
+                            .
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                            Revision Update / Response Comment
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={revisionResponseInput}
+                            onChange={(e) => setRevisionResponseInput(e.target.value)}
+                            placeholder="Explain what was updated or corrected..."
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-orange-200 rounded-lg focus:outline-none focus:border-[#FF6900]"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => {
+                                setReviseMode(false);
+                                setRejectMode(true);
+                              }}
+                              className="px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 bg-white border border-red-200 rounded-lg cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleConcernedStart}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              Move to On Process
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={handleResubmitRevisedRequest}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            {actionBusy
+                              ? 'Resubmitting...'
+                              : `Submit Revised Request to ${
+                                  selectedRequest.concernedDepartment ||
+                                  selectedRequest.requestedServiceDepartment ||
+                                  'Concerned Dept'
+                                }`}
+                          </button>
+                        </div>
+
+                        {rejectMode && (
+                          <div className="p-3 bg-white border border-red-200 rounded-lg space-y-2">
+                            <label className="block text-[11px] font-semibold text-red-800">
+                              Rejection Reason / Comment <span className="text-red-600">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={rejectionReason}
+                              onChange={(e) => setRejectionReason(e.target.value)}
+                              placeholder="Explain why this request is rejected..."
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-red-200 rounded-lg focus:outline-none focus:border-red-500"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={handleRejectRequest}
+                                className="px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRejectMode(false)}
+                                className="px-3 py-1.5 text-xs font-semibold text-[#555558] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* STAGE 3: CONCERNED DEPARTMENT FULL STATUS & ACTION CONTROL PANEL */}
+                  {(selectedRequest.status === 'Sent to Concerned Department' ||
+                    selectedRequest.status === 'In Progress') && (
+                    <div
+                      className={`border rounded-xl p-4 space-y-3.5 ${
+                        selectedRequest.status === 'In Progress'
+                          ? 'bg-blue-50/40 border-blue-200'
+                          : 'bg-[#FAFAFA] border-[#E3E3E3]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="font-display text-sm font-bold text-[#1E1E22]">
+                            Step 3 ·{' '}
+                            {selectedRequest.concernedDepartment ||
+                              selectedRequest.requestedServiceDepartment ||
+                              'Concerned Department'}{' '}
+                            — Status &amp; Actions
+                          </h4>
+                          <p className="text-[11px] text-[#616164]">
+                            Update status ({selectedRequest.status === 'In Progress' ? 'currently On Process' : 'awaiting action'}): set{' '}
+                            <strong>On Process</strong>, ask to <strong>Revise the Request</strong>,{' '}
+                            <strong>Reject</strong>, mark <strong>Done</strong>, or{' '}
+                            <strong>Complete</strong> with your comment.
+                          </p>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1989,28 +2697,46 @@ export function RequestFormModule({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                            Initial Action Notes (Optional)
+                            {getFulfillmentFieldLabel(selectedRequest.requestType).label}{' '}
+                            <span className="text-[10px] font-normal text-[#746661]">
+                              (Required for Done)
+                            </span>
                           </label>
                           <input
                             type="text"
-                            value={concernedRemarks}
-                            onChange={(e) => setConcernedRemarks(e.target.value)}
-                            placeholder="Processing notes..."
+                            value={fulfillmentRef}
+                            onChange={(e) => setFulfillmentRef(e.target.value)}
+                            placeholder={
+                              getFulfillmentFieldLabel(selectedRequest.requestType).placeholder
+                            }
                             className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                           />
                         </div>
                       </div>
 
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                          Concerned Department Comment / Action Remarks
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={concernedRemarks}
+                          onChange={(e) => setConcernedRemarks(e.target.value)}
+                          placeholder="Add comment for On Process update, revision request, rejection reason, or completion details..."
+                          className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                        />
+                      </div>
+
                       {rejectMode ? (
                         <div className="p-3 bg-white border border-red-200 rounded-lg space-y-2">
                           <label className="block text-[11px] font-semibold text-red-800">
-                            Return / Rejection Reason <span className="text-red-600">*</span>
+                            Rejection Reason / Comment <span className="text-red-600">*</span>
                           </label>
                           <input
                             type="text"
                             value={rejectionReason}
                             onChange={(e) => setRejectionReason(e.target.value)}
-                            placeholder="Explain why this cannot be fulfilled..."
+                            placeholder="Explain why this request is rejected..."
                             className="w-full px-3 py-1.5 text-xs bg-white border border-red-200 rounded-lg focus:outline-none focus:border-red-500"
                           />
                           <div className="flex items-center gap-2">
@@ -2031,100 +2757,110 @@ export function RequestFormModule({
                             </button>
                           </div>
                         </div>
+                      ) : reviseMode ? (
+                        <div className="p-3 bg-white border border-orange-200 rounded-lg space-y-2">
+                          <label className="block text-[11px] font-semibold text-orange-800">
+                            What Needs to Be Revised? <span className="text-orange-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={revisionNotesInput}
+                            onChange={(e) => setRevisionNotesInput(e.target.value)}
+                            placeholder="Specify missing details, wrong dates, or documents needed..."
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-orange-200 rounded-lg focus:outline-none focus:border-orange-500"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleRequestRevision}
+                              className="px-3 py-1.5 text-xs font-semibold bg-orange-600 hover:bg-orange-700 text-white rounded-lg cursor-pointer"
+                            >
+                              Confirm Revise Request
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReviseMode(false)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#555558] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setRejectMode(true)}
-                            className="px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
-                          >
-                            Reject / Return
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionBusy}
-                            onClick={handleConcernedStart}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] disabled:opacity-50 text-white rounded-lg cursor-pointer"
-                          >
-                            <Play className="w-3.5 h-3.5 text-[#FF6900]" />
-                            {actionBusy ? 'Starting...' : 'Start Process'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => {
+                                setReviseMode(false);
+                                if (!rejectionReason && concernedRemarks.trim()) {
+                                  setRejectionReason(concernedRemarks.trim());
+                                }
+                                setRejectMode(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 bg-white border border-red-200 rounded-lg cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => {
+                                setRejectMode(false);
+                                if (!revisionNotesInput && concernedRemarks.trim()) {
+                                  setRevisionNotesInput(concernedRemarks.trim());
+                                }
+                                setReviseMode(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-50 bg-white border border-orange-200 rounded-lg cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Revise the Request
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleConcernedStart}
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer ${
+                                selectedRequest.status === 'In Progress'
+                                  ? 'bg-blue-700 hover:bg-blue-800 text-white'
+                                  : 'bg-[#1E1E22] hover:bg-[#323233] text-white'
+                              }`}
+                            >
+                              <Play className="w-3.5 h-3.5 text-[#FF6900]" />
+                              {selectedRequest.status === 'In Progress'
+                                ? 'Save On Process Update'
+                                : 'On Process'}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleConcernedSendBackDone}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              Done · Send Back
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleConcernedMarkComplete}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Complete
+                            </button>
+                          </div>
                         </div>
                       )}
-                    </div>
-                  )}
-
-                  {/* STAGE 3B: CONCERNED DEPARTMENT MARKS DONE & SENDS BACK TO EMPLOYEE DEPT */}
-                  {selectedRequest.status === 'In Progress' && (
-                    <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-4 space-y-3.5">
-                      <div>
-                        <h4 className="font-display text-sm font-bold text-[#1E1E22]">
-                          Finish &amp; Send Back to {selectedRequest.employeeDepartment} ·{' '}
-                          {selectedRequest.concernedDepartment}
-                        </h4>
-                        <p className="text-[11px] text-[#616164]">
-                          Once finished, enter the reference/allocation details and send it back to{' '}
-                          <strong>{selectedRequest.employeeDepartment}</strong> marked as{' '}
-                          <strong>Done</strong>.
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                            {getFulfillmentFieldLabel(selectedRequest.requestType).label}{' '}
-                            <span className="text-[#FF6900]">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={fulfillmentRef}
-                            onChange={(e) => setFulfillmentRef(e.target.value)}
-                            placeholder={
-                              getFulfillmentFieldLabel(selectedRequest.requestType).placeholder
-                            }
-                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                            Completed By
-                          </label>
-                          <input
-                            type="text"
-                            value={assignedTo}
-                            onChange={(e) => setAssignedTo(e.target.value)}
-                            placeholder="Coordinator name"
-                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                          Completion Message Back to {selectedRequest.employeeDepartment}
-                        </label>
-                        <input
-                          type="text"
-                          value={concernedRemarks}
-                          onChange={(e) => setConcernedRemarks(e.target.value)}
-                          placeholder={`Done — ${selectedRequest.requestType.toLowerCase()} arranged and ready for employee.`}
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                        />
-                      </div>
-
-                      <div className="flex justify-end pt-1">
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={handleConcernedSendBackDone}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-lg cursor-pointer"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          {actionBusy
-                            ? 'Sending Back...'
-                            : `Mark Done & Send Back to ${selectedRequest.employeeDepartment}`}
-                        </button>
-                      </div>
                     </div>
                   )}
 
@@ -2138,7 +2874,7 @@ export function RequestFormModule({
                         <p className="text-[11px] text-teal-900">
                           {selectedRequest.concernedDepartment} has finished this request and sent
                           it back saying <strong>Done</strong>. Confirm receipt to close the
-                          request.
+                          request, or request a revision if anything still needs correction.
                         </p>
                       </div>
 
@@ -2169,25 +2905,66 @@ export function RequestFormModule({
                         </div>
                       </div>
 
-                      <div className="flex justify-end pt-1">
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={handleDepartmentAcknowledgeClose}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {actionBusy ? 'Closing...' : 'Acknowledge Done & Close Request'}
-                        </button>
-                      </div>
+                      {reviseMode ? (
+                        <div className="p-3 bg-white border border-orange-200 rounded-lg space-y-2">
+                          <label className="block text-[11px] font-semibold text-orange-800">
+                            Revision Comment <span className="text-orange-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={revisionNotesInput}
+                            onChange={(e) => setRevisionNotesInput(e.target.value)}
+                            placeholder="Explain what still needs revision..."
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-orange-200 rounded-lg focus:outline-none focus:border-orange-500"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={handleRequestRevision}
+                              className="px-3 py-1.5 text-xs font-semibold bg-orange-600 hover:bg-orange-700 text-white rounded-lg cursor-pointer"
+                            >
+                              Confirm Revise Request
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReviseMode(false)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#555558] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() => setReviseMode(true)}
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-50 bg-white border border-orange-200 rounded-lg cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Revise the Request
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={handleDepartmentAcknowledgeClose}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {actionBusy ? 'Closing...' : 'Acknowledge Done & Complete'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* DEPARTMENT FOLLOW-UP TO CONCERNED DEPARTMENT PANEL */}
-                  {(selectedRequest.status === 'Sent to Concerned Department' ||
-                    selectedRequest.status === 'In Progress' ||
-                    (selectedRequest.followUpHistory &&
-                      selectedRequest.followUpHistory.length > 0)) && (
+                  {(selectedRequest.status !== 'Completed' &&
+                    selectedRequest.status !== 'Rejected') ||
+                  (selectedRequest.followUpHistory &&
+                    selectedRequest.followUpHistory.length > 0) ? (
                     <div className="mt-4 bg-[#FFFBF7] border border-[#FFE0C7] rounded-xl p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -2200,70 +2977,187 @@ export function RequestFormModule({
                                 'Concerned Department'}
                             </h4>
                             <p className="text-[11px] text-[#616164]">
-                              {selectedRequest.employeeDepartment} can follow up anytime so{' '}
-                              {selectedRequest.concernedDepartment || 'the concerned department'}{' '}
-                              sees the reminder immediately.
+                              Record every follow-up with date and time so{' '}
+                              {selectedRequest.concernedDepartment ||
+                                selectedRequest.requestedServiceDepartment ||
+                                'the concerned department'}{' '}
+                              and {selectedRequest.employeeDepartment} have a complete audit log.
                             </p>
                           </div>
                         </div>
                         {(selectedRequest.followUpCount || 0) > 0 && (
                           <span className="font-mono text-[11px] font-bold text-[#C24E00]">
-                            {selectedRequest.followUpCount} follow-up(s)
+                            {selectedRequest.followUpCount} follow-up
+                            {selectedRequest.followUpCount === 1 ? '' : 's'}
                           </span>
                         )}
                       </div>
 
                       {selectedRequest.followUpHistory &&
                         selectedRequest.followUpHistory.length > 0 && (
-                          <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                            {selectedRequest.followUpHistory.map((fu) => (
+                          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                            {selectedRequest.followUpHistory.map((fu, idx) => (
                               <div
                                 key={fu.id}
                                 className="p-2.5 bg-white border border-[#EFEFEF] rounded-lg text-xs"
                               >
-                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                                   <span className="font-semibold text-[#1E1E22]">
-                                    {fu.fromDepartment} → {fu.toDepartment} ({fu.sentBy})
+                                    <span className="font-mono text-[#FF6900] mr-1.5">
+                                      #{idx + 1}
+                                    </span>
+                                    {fu.fromDepartment} → {fu.toDepartment}{' '}
+                                    <span className="font-normal text-[#616164]">
+                                      ({fu.sentBy})
+                                    </span>
                                   </span>
-                                  <span className="text-[#746661] tabular-nums">
+                                  <span className="font-mono text-[#1E1E22] font-semibold tabular-nums">
                                     {formatDateTimeShort(fu.sentAt)}
                                   </span>
                                 </div>
-                                <p className="text-[#323233] mt-0.5">{fu.message}</p>
+                                <p className="text-[#323233] mt-1">{fu.message}</p>
                               </div>
                             ))}
                           </div>
                         )}
 
-                      {(selectedRequest.status === 'Sent to Concerned Department' ||
-                        selectedRequest.status === 'In Progress') && (
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input
-                            type="text"
-                            value={followUpMessage}
-                            onChange={(e) => setFollowUpMessage(e.target.value)}
-                            placeholder={`Send follow-up reminder to ${
-                              selectedRequest.concernedDepartment || 'Concerned Dept'
-                            }...`}
-                            className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                          />
-                          <button
-                            type="button"
-                            disabled={actionBusy}
-                            onClick={handleSendFollowUpModal}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0"
-                          >
-                            <MessageSquarePlus className="w-3.5 h-3.5 text-[#FF6900]" />
-                            Send Follow-Up
-                          </button>
+                      {selectedRequest.status !== 'Completed' &&
+                        selectedRequest.status !== 'Rejected' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1">
+                            <div className="sm:col-span-4">
+                              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#746661] mb-1">
+                                Follow-Up Date &amp; Time
+                              </label>
+                              <input
+                                type="datetime-local"
+                                value={followUpDateTime}
+                                onChange={(e) => setFollowUpDateTime(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                              />
+                            </div>
+                            <div className="sm:col-span-5">
+                              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#746661] mb-1">
+                                Follow-Up Note
+                              </label>
+                              <input
+                                type="text"
+                                value={followUpMessage}
+                                onChange={(e) => setFollowUpMessage(e.target.value)}
+                                placeholder={`Follow up with ${
+                                  selectedRequest.concernedDepartment ||
+                                  selectedRequest.requestedServiceDepartment ||
+                                  'Concerned Dept'
+                                }...`}
+                                className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={handleSendFollowUpModal}
+                                className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                              >
+                                <MessageSquarePlus className="w-3.5 h-3.5" />
+                                Record Follow-Up
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                  ) : null}
+
+                  {/* COMMENTS & STATUS UPDATES THREAD (ALWAYS AVAILABLE) */}
+                  <div className="mt-4 bg-[#FAFAFA] border border-[#E3E3E3] rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <MessageSquare className="w-4 h-4 text-[#1E1E22]" />
+                        <div>
+                          <h4 className="font-display text-xs font-bold text-[#1E1E22]">
+                            Comments &amp; Status Updates
+                          </h4>
+                          <p className="text-[11px] text-[#616164]">
+                            Concerned department and submitting department comments, revision
+                            requests, and status updates are logged here with timestamps.
+                          </p>
                         </div>
+                      </div>
+                      {(selectedRequest.statusComments?.length || 0) > 0 && (
+                        <span className="font-mono text-[11px] font-bold text-[#1E1E22]">
+                          {selectedRequest.statusComments.length} comment
+                          {selectedRequest.statusComments.length === 1 ? '' : 's'}
+                        </span>
                       )}
                     </div>
-                  )}
+
+                    {selectedRequest.statusComments && selectedRequest.statusComments.length > 0 ? (
+                      <div className="space-y-2 max-h-52 overflow-y-auto pr-0.5">
+                        {selectedRequest.statusComments.map((entry, idx) => (
+                          <div
+                            key={entry.id}
+                            className="p-2.5 bg-white border border-[#EAEAEA] rounded-lg text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[#746661]">#{idx + 1}</span>
+                                <span className="font-semibold text-[#1E1E22]">
+                                  {entry.authorName}
+                                </span>
+                                {entry.department && (
+                                  <span className="text-[#616164]">({entry.department})</span>
+                                )}
+                                {entry.actionStatus && (
+                                  <span className="font-semibold text-[#FF6900]">
+                                    · {getStatusVisual(entry.actionStatus).shortLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-[#616164] tabular-nums">
+                                {formatDateTimeShort(entry.createdAt)}
+                              </span>
+                            </div>
+                            <p className="text-[#222222] mt-1 whitespace-pre-wrap">
+                              {entry.comment}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-3 bg-white border border-dashed border-[#D4D4D8] rounded-lg text-[11px] text-[#746661]">
+                        No comments recorded yet. Add a comment below to update the concerned or
+                        submitting department.
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={newCommentText}
+                        onChange={(e) => setNewCommentText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handlePostComment();
+                          }
+                        }}
+                        placeholder="Write a comment or status note..."
+                        className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                      />
+                      <button
+                        type="button"
+                        disabled={commentBusy || !newCommentText.trim()}
+                        onClick={handlePostComment}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] disabled:opacity-45 text-white rounded-lg cursor-pointer shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5 text-[#FF6900]" />
+                        {commentBusy ? 'Posting...' : 'Post Comment'}
+                      </button>
+                    </div>
+                  </div>
 
                   {/* REJECTED REOPEN OPTION */}
                   {selectedRequest.status === 'Rejected' && (
-                    <div className="flex justify-end">
+                    <div className="mt-4 flex justify-end">
                       <button
                         type="button"
                         disabled={actionBusy}
@@ -2275,6 +3169,54 @@ export function RequestFormModule({
                       </button>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Print-only Comments & Status Updates Log */}
+              {selectedRequest.statusComments && selectedRequest.statusComments.length > 0 && (
+                <div className="hidden print:block pt-4 border-t border-[#E3E3E3] space-y-2 text-xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#746661]">
+                    Comments &amp; Status Updates ({selectedRequest.statusComments.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedRequest.statusComments.map((entry, idx) => (
+                      <div key={entry.id} className="flex items-start justify-between gap-4">
+                        <div>
+                          <strong>#{idx + 1}</strong> {entry.authorName}
+                          {entry.department ? ` (${entry.department})` : ''}
+                          {entry.actionStatus
+                            ? ` · ${getStatusVisual(entry.actionStatus).shortLabel}`
+                            : ''}
+                          : {entry.comment}
+                        </div>
+                        <div className="font-mono whitespace-nowrap">
+                          {formatDateTimeShort(entry.createdAt)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Print-only Recorded Follow-Ups */}
+              {selectedRequest.followUpHistory && selectedRequest.followUpHistory.length > 0 && (
+                <div className="hidden print:block pt-4 border-t border-[#E3E3E3] space-y-2 text-xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#746661]">
+                    Recorded Follow-Up Log ({selectedRequest.followUpHistory.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedRequest.followUpHistory.map((fu, idx) => (
+                      <div key={fu.id} className="flex items-start justify-between gap-4">
+                        <div>
+                          <strong>#{idx + 1}</strong> {fu.fromDepartment} → {fu.toDepartment} (
+                          {fu.sentBy}): {fu.message}
+                        </div>
+                        <div className="font-mono whitespace-nowrap">
+                          {formatDateTimeShort(fu.sentAt)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -2363,6 +3305,214 @@ export function RequestFormModule({
                   Close
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* QUICK FOLLOW-UP MODAL (DATE, TIME & RECORDED LOG)                   */}
+      {/* =================================================================== */}
+      {quickFollowUpRequest && (
+        <div
+          className="sample-print-hide fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setQuickFollowUpRequestId(null)}
+        >
+          <div
+            className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs">
+                  <BellRing className="w-4 h-4 text-[#FF6900] shrink-0" />
+                  <span className="font-mono font-bold text-[#FF6900]">
+                    {quickFollowUpRequest.requestCode}
+                  </span>
+                  <span className="text-zinc-400">·</span>
+                  <span className="text-zinc-300 truncate">
+                    {quickFollowUpRequest.formTitle || `${quickFollowUpRequest.requestType} Form`}
+                  </span>
+                </div>
+                <h3 className="font-display text-base font-bold mt-0.5 truncate">
+                  Follow Up: {quickFollowUpRequest.employeeDepartment} →{' '}
+                  {quickFollowUpRequest.concernedDepartment ||
+                    quickFollowUpRequest.requestedServiceDepartment ||
+                    'Concerned Dept'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickFollowUpRequestId(null)}
+                aria-label="Close follow-up modal"
+                className="p-1.5 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* Request Context Strip */}
+              <div className="p-3 bg-[#FAFAFA] border border-[#E3E3E3] rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-semibold text-[#1E1E22]">
+                    {quickFollowUpRequest.employeeName}{' '}
+                    <span className="font-normal text-[#616164]">
+                      ({quickFollowUpRequest.employeeDepartment})
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#746661] mt-0.5">
+                    Status:{' '}
+                    <strong className="text-[#1E1E22]">{quickFollowUpRequest.status}</strong>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-mono text-[11px] font-bold text-[#C24E00]">
+                    {quickFollowUpRequest.followUpCount || 0} Follow-Up
+                    {(quickFollowUpRequest.followUpCount || 0) === 1 ? '' : 's'} Recorded
+                  </div>
+                  {quickFollowUpRequest.lastFollowUpAt && (
+                    <div className="text-[11px] text-[#746661] font-mono tabular-nums">
+                      Last: {formatDateTimeShort(quickFollowUpRequest.lastFollowUpAt)}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* New Follow-Up Form */}
+              <div className="p-4 bg-[#FFFBF7] border border-[#FFE0C7] rounded-xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#1E1E22]">
+                    Record Follow-Up Date &amp; Time
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setQuickFollowUpDateTime(toLocalDateTimeInputValue())}
+                    className="text-[11px] font-semibold text-[#FF6900] hover:underline cursor-pointer"
+                  >
+                    Set to Current Date &amp; Time
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#555558] mb-1">
+                      Follow-Up Date &amp; Time <span className="text-[#FF6900]">*</span>
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={quickFollowUpDateTime}
+                      onChange={(e) => setQuickFollowUpDateTime(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#555558] mb-1">
+                      Target Department
+                    </label>
+                    <div className="w-full px-3 py-2 text-xs font-semibold text-[#1E1E22] bg-white border border-[#E3E3E3] rounded-lg">
+                      {quickFollowUpRequest.concernedDepartment ||
+                        quickFollowUpRequest.requestedServiceDepartment ||
+                        'Concerned Department'}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#555558] mb-1">
+                    Follow-Up Note / Remarks (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={quickFollowUpNote}
+                    onChange={(e) => setQuickFollowUpNote(e.target.value)}
+                    placeholder={`e.g. ${quickFollowUpRequest.employeeDepartment} followed up with ${
+                      quickFollowUpRequest.concernedDepartment ||
+                      quickFollowUpRequest.requestedServiceDepartment ||
+                      'Admin'
+                    } for status update...`}
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={quickFollowUpBusy}
+                    onClick={handleRecordQuickFollowUp}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {quickFollowUpBusy ? 'Recording...' : 'Record Follow-Up'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Recorded Follow-Up History on this Request */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
+                  Recorded Follow-Ups on This Request (
+                  {quickFollowUpRequest.followUpHistory?.length || 0})
+                </div>
+                {quickFollowUpRequest.followUpHistory &&
+                quickFollowUpRequest.followUpHistory.length > 0 ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {[...quickFollowUpRequest.followUpHistory]
+                      .reverse()
+                      .map((fu, revIdx, arr) => {
+                        const seqNo = arr.length - revIdx;
+                        return (
+                          <div
+                            key={fu.id}
+                            className="p-3 bg-white border border-[#E3E3E3] rounded-lg text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-[#1E1E22]">
+                                <span className="font-mono text-[#FF6900] mr-1.5">#{seqNo}</span>
+                                {fu.fromDepartment} → {fu.toDepartment}{' '}
+                                <span className="font-normal text-[#616164]">({fu.sentBy})</span>
+                              </span>
+                              <span className="font-mono font-semibold text-[#1E1E22] tabular-nums">
+                                {formatDateTimeShort(fu.sentAt)}
+                              </span>
+                            </div>
+                            <p className="text-[#323233] mt-1">{fu.message}</p>
+                          </div>
+                        );
+                      })}
+                  </div>
+                ) : (
+                  <div className="p-4 bg-[#FAFAFA] border border-dashed border-[#D4D4D8] rounded-lg text-center text-xs text-[#746661]">
+                    No follow-ups recorded on this request yet. Click{' '}
+                    <strong className="text-[#1E1E22]">Record Follow-Up</strong> above to log your
+                    first follow-up with date and time.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3 bg-[#FAFAFA] border-t border-[#E3E3E3] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const id = quickFollowUpRequest.id;
+                  setQuickFollowUpRequestId(null);
+                  setSelectedRequestId(id);
+                }}
+                className="text-xs font-semibold text-[#FF6900] hover:underline cursor-pointer"
+              >
+                Open Full Request Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickFollowUpRequestId(null)}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] text-white rounded-lg cursor-pointer"
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>

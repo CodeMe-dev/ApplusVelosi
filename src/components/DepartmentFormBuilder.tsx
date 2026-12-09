@@ -14,12 +14,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   deleteRequestFormTemplate,
   saveRequestFormTemplate,
 } from '../services/firestoreService';
+import { matchesDepartmentScope } from '../utils/textFormat';
 import {
   REQUEST_FORM_FIELD_TYPES,
   type EmployeeRequestType,
@@ -76,6 +78,9 @@ export function DepartmentFormBuilder({
     notify,
   } = useAppData();
 
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const userDept = (profile?.department || '').trim();
+
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -98,6 +103,14 @@ export function DepartmentFormBuilder({
     });
     return list;
   }, [departmentDirectory]);
+
+  // Canonical casing for the logged-in department user
+  const resolvedUserDept = useMemo(() => {
+    if (!userDept) return '';
+    return (
+      referenceDepartments.find((d) => matchesDepartmentScope(d, userDept)) || userDept
+    );
+  }, [referenceDepartments, userDept]);
 
   // Editor state
   const [ownerDepartment, setOwnerDepartment] = useState('');
@@ -123,33 +136,41 @@ export function DepartmentFormBuilder({
     return referenceDepartments;
   }, [referenceDepartments, editingId, ownerDepartment]);
 
+  // Department users only see forms owned/created by their own department; Recruitment (Owner) sees all
+  const scopedTemplates = useMemo(() => {
+    if (!isDepartmentOnlyUser || !userDept) return requestFormTemplates;
+    return requestFormTemplates.filter((t) =>
+      matchesDepartmentScope(t.ownerDepartment, userDept)
+    );
+  }, [requestFormTemplates, isDepartmentOnlyUser, userDept]);
+
   // Distinct departments that currently have templates
   const templateDepartments = useMemo(() => {
     const counts = new Map<string, number>();
-    requestFormTemplates.forEach((t) => {
+    scopedTemplates.forEach((t) => {
       const key = t.ownerDepartment.trim() || 'General';
       counts.set(key, (counts.get(key) || 0) + 1);
     });
     return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [requestFormTemplates]);
+  }, [scopedTemplates]);
 
   const filteredTemplates = useMemo(() => {
     const list =
-      deptFilter === 'ALL'
-        ? requestFormTemplates
-        : requestFormTemplates.filter((t) => t.ownerDepartment === deptFilter);
+      isDepartmentOnlyUser || deptFilter === 'ALL'
+        ? scopedTemplates
+        : scopedTemplates.filter((t) => matchesDepartmentScope(t.ownerDepartment, deptFilter));
     return [...list].sort((a, b) => {
       if (a.ownerDepartment !== b.ownerDepartment) {
         return a.ownerDepartment.localeCompare(b.ownerDepartment);
       }
       return a.title.localeCompare(b.title);
     });
-  }, [requestFormTemplates, deptFilter]);
+  }, [scopedTemplates, deptFilter, isDepartmentOnlyUser]);
 
   // Live response count per template so users see how many rows are in each Form Table
   const submissionCountByTemplate = useMemo(() => {
     const counts = new Map<string, number>();
-    requestFormTemplates.forEach((tpl) => {
+    scopedTemplates.forEach((tpl) => {
       const n = employeeRequests.filter((req) => {
         if (req.formTemplateId && req.formTemplateId === tpl.id) return true;
         if (
@@ -166,7 +187,7 @@ export function DepartmentFormBuilder({
       counts.set(tpl.id, n);
     });
     return counts;
-  }, [requestFormTemplates, employeeRequests]);
+  }, [scopedTemplates, employeeRequests]);
 
   // If navigated from Form Tables "New Department Form", immediately open modal for that department
   useEffect(() => {
@@ -179,7 +200,9 @@ export function DepartmentFormBuilder({
 
   const openCreateModal = (presetDept?: string) => {
     const matchedPreset =
-      presetDept && presetDept !== 'ALL'
+      isDepartmentOnlyUser && resolvedUserDept
+        ? resolvedUserDept
+        : presetDept && presetDept !== 'ALL'
         ? referenceDepartments.find(
             (d) => d.toLowerCase() === presetDept.trim().toLowerCase()
           )
@@ -226,11 +249,19 @@ export function DepartmentFormBuilder({
   };
 
   const openEditModal = (tpl: RequestFormTemplateRecord) => {
+    if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(tpl.ownerDepartment, userDept)) {
+      notify('error', `You can only edit forms created by ${userDept}.`);
+      return;
+    }
     setEditingId(tpl.id);
     const matchedRef = referenceDepartments.find(
       (d) => d.toLowerCase() === tpl.ownerDepartment.trim().toLowerCase()
     );
-    setOwnerDepartment(matchedRef || tpl.ownerDepartment.trim() || referenceDepartments[0] || '');
+    setOwnerDepartment(
+      isDepartmentOnlyUser && resolvedUserDept
+        ? resolvedUserDept
+        : matchedRef || tpl.ownerDepartment.trim() || referenceDepartments[0] || ''
+    );
     setTitle(tpl.title);
     setFormCode(tpl.formCode);
     setDescription(tpl.description);
@@ -290,7 +321,8 @@ export function DepartmentFormBuilder({
     e.preventDefault();
     if (!profile) return;
 
-    const resolvedDept = ownerDepartment.trim();
+    const resolvedDept =
+      isDepartmentOnlyUser && resolvedUserDept ? resolvedUserDept : ownerDepartment.trim();
     if (!resolvedDept) {
       notify('error', 'Please select the Form Owner Department from the Department directory.');
       return;
@@ -414,57 +446,90 @@ export function DepartmentFormBuilder({
       <div className="bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h3 className="font-display text-base font-bold text-[#1E1E22]">
-            Department Request Form Builder
+            {isDepartmentOnlyUser && userDept
+              ? `${userDept} Request Form Builder`
+              : 'Department Request Form Builder'}
           </h3>
           <p className="text-xs text-[#616164] mt-0.5 max-w-2xl">
-            Every department (HR, Admin, IT, Finance, HSE, etc.) can create custom request forms
-            with the exact fields they need. Published forms automatically appear on the Employee
-            Online Request Portal grouped by department.
+            {isDepartmentOnlyUser && userDept
+              ? `Create and manage request forms created by ${userDept}. Only forms owned by ${userDept} appear on your page, and each form automatically generates its own live table.`
+              : 'Every department (HR, Admin, IT, Finance, HSE, etc.) can create custom request forms with the exact fields they need. Published forms automatically appear on the Employee Online Request Portal grouped by department.'}
           </p>
         </div>
         {permissions.canEditCandidate && (
           <button
             type="button"
-            onClick={() => openCreateModal(deptFilter)}
+            onClick={() => openCreateModal(isDepartmentOnlyUser ? resolvedUserDept : deptFilter)}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Create Department Form
+            {isDepartmentOnlyUser && userDept ? `Create ${userDept} Form` : 'Create Department Form'}
           </button>
         )}
       </div>
 
-      {/* Department Filter Strip */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setDeptFilter('ALL')}
-          className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-            deptFilter === 'ALL'
-              ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
-              : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
-          }`}
-        >
-          All Departments ({requestFormTemplates.length})
-        </button>
-        {templateDepartments.map(([dept, count]) => (
+      {/* Department Filter Strip (Recruitment Owner Only) */}
+      {!isDepartmentOnlyUser && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            key={dept}
             type="button"
-            onClick={() => setDeptFilter(dept)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-              deptFilter === dept
-                ? 'bg-[#FF6900] text-white border-[#FF6900]'
+            onClick={() => setDeptFilter('ALL')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+              deptFilter === 'ALL'
+                ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
                 : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
             }`}
           >
-            <Building2 className="w-3.5 h-3.5" />
-            {dept} ({count})
+            All Departments ({scopedTemplates.length})
           </button>
-        ))}
-      </div>
+          {templateDepartments.map(([dept, count]) => (
+            <button
+              key={dept}
+              type="button"
+              onClick={() => setDeptFilter(dept)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                deptFilter === dept
+                  ? 'bg-[#FF6900] text-white border-[#FF6900]'
+                  : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              {dept} ({count})
+            </button>
+          ))}
+        </div>
+      )}
 
-      {/* Forms Grid */}
+      {/* Forms Grid or Empty State */}
+      {filteredTemplates.length === 0 ? (
+        <div className="bg-white border border-[#E3E3E3] rounded-xl px-6 py-12 text-center">
+          <div className="w-11 h-11 rounded-xl bg-[#F6F6F6] border border-[#E3E3E3] flex items-center justify-center mx-auto mb-3 text-[#746661]">
+            <FileText className="w-5 h-5" />
+          </div>
+          <h4 className="font-display text-sm font-bold text-[#1E1E22]">
+            {isDepartmentOnlyUser && userDept
+              ? `No request forms created yet for ${userDept}`
+              : 'No request forms found'}
+          </h4>
+          <p className="text-xs text-[#616164] max-w-md mx-auto mt-1">
+            {isDepartmentOnlyUser && userDept
+              ? `Create your first ${userDept} request form with the exact fields your team needs. Only forms created by ${userDept} will appear here.`
+              : 'Create a new department request form to publish it to the Employee Portal and generate its live table.'}
+          </p>
+          {permissions.canEditCandidate && (
+            <button
+              type="button"
+              onClick={() => openCreateModal(isDepartmentOnlyUser ? resolvedUserDept : deptFilter)}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {isDepartmentOnlyUser && userDept
+                ? `Create First ${userDept} Form`
+                : 'Create Department Form'}
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredTemplates.map((tpl) => (
           <div
@@ -618,6 +683,7 @@ export function DepartmentFormBuilder({
           </div>
         ))}
       </div>
+      )}
 
       {/* ================================================================= */}
       {/* CREATE / EDIT DEPARTMENT REQUEST FORM MODAL                       */}
@@ -749,30 +815,37 @@ export function DepartmentFormBuilder({
                             Form Owner Department <span className="text-[#FF6900]">*</span>
                           </label>
                           <span className="text-[10px] font-medium text-[#746661]">
-                            Ref: Department Nav
+                            {isDepartmentOnlyUser ? 'Your department' : 'Ref: Department Nav'}
                           </span>
                         </div>
-                        <select
-                          required
-                          value={ownerDepartment}
-                          onChange={(e) => {
-                            setOwnerDepartment(e.target.value);
-                            if (!editingId && title.trim()) {
-                              setFormCode(suggestFormCode(e.target.value, title));
-                            }
-                          }}
-                          className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                        >
-                          {ownerDepartmentChoices.length === 0 ? (
-                            <option value="">No departments in Department Nav</option>
-                          ) : (
-                            ownerDepartmentChoices.map((d) => (
-                              <option key={d} value={d}>
-                                {d}
-                              </option>
-                            ))
-                          )}
-                        </select>
+                        {isDepartmentOnlyUser && resolvedUserDept ? (
+                          <div className="w-full px-3 py-2 text-xs font-semibold text-[#1E1E22] bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+                            <span>{resolvedUserDept}</span>
+                          </div>
+                        ) : (
+                          <select
+                            required
+                            value={ownerDepartment}
+                            onChange={(e) => {
+                              setOwnerDepartment(e.target.value);
+                              if (!editingId && title.trim()) {
+                                setFormCode(suggestFormCode(e.target.value, title));
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                          >
+                            {ownerDepartmentChoices.length === 0 ? (
+                              <option value="">No departments in Department Nav</option>
+                            ) : (
+                              ownerDepartmentChoices.map((d) => (
+                                <option key={d} value={d}>
+                                  {d}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        )}
                       </div>
 
                       <div>

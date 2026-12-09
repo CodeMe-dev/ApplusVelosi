@@ -69,6 +69,7 @@ import {
   type AccommodationType,
   type DriverRequirement,
   type EmployeeRequestBaseFields,
+  type EmployeeRequestCommentEntry,
   type EmployeeRequestCustomFieldEntry,
   type EmployeeRequestFollowUpEntry,
   type EmployeeRequestRecord,
@@ -1317,7 +1318,7 @@ export async function saveSystemSettings(
   settings: SystemSettings
 ): Promise<void> {
   try {
-    await setDoc(doc(db, 'system_settings', 'global'), {
+    const payload: Record<string, unknown> = {
       organizationName: clampStr(settings.organizationName || DEFAULT_SYSTEM_SETTINGS.organizationName, 140),
       overdueDaysThreshold: clampNum(settings.overdueDaysThreshold, 1, 365),
       duplicateMatchRule: settings.duplicateMatchRule,
@@ -1325,13 +1326,55 @@ export async function saveSystemSettings(
       allowNegativeBalanceDefault: Boolean(settings.allowNegativeBalanceDefault),
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof settings.navAccessJson === 'string') {
+      payload.navAccessJson = clampStr(settings.navAccessJson, 12000);
+    }
+    await setDoc(doc(db, 'system_settings', 'global'), payload);
     await recordActivityLog(actor, {
       action: 'System Settings Updated',
       module: 'Settings',
       recordId: 'global',
       recordRef: 'Global Settings',
       updatedValue: `Overdue: ${settings.overdueDaysThreshold}d, Duplicate Rule: ${settings.duplicateMatchRule}, Balance: ${settings.balanceFormula}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_settings/global');
+  }
+}
+
+export async function saveNavigationAccessSettings(
+  actor: UserProfile,
+  currentSettings: SystemSettings,
+  navAccessJson: string,
+  summaryText: string
+): Promise<void> {
+  try {
+    const clampedJson = clampStr(navAccessJson, 12000);
+    await setDoc(doc(db, 'system_settings', 'global'), {
+      organizationName: clampStr(
+        currentSettings.organizationName || DEFAULT_SYSTEM_SETTINGS.organizationName,
+        140
+      ),
+      overdueDaysThreshold: clampNum(
+        currentSettings.overdueDaysThreshold || DEFAULT_SYSTEM_SETTINGS.overdueDaysThreshold,
+        1,
+        365
+      ),
+      duplicateMatchRule:
+        currentSettings.duplicateMatchRule || DEFAULT_SYSTEM_SETTINGS.duplicateMatchRule,
+      balanceFormula: currentSettings.balanceFormula || DEFAULT_SYSTEM_SETTINGS.balanceFormula,
+      allowNegativeBalanceDefault: Boolean(currentSettings.allowNegativeBalanceDefault),
+      navAccessJson: clampedJson,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await recordActivityLog(actor, {
+      action: 'Navigation Access Updated',
+      module: 'User Management',
+      recordId: 'global',
+      recordRef: 'Navigation Visibility Control',
+      updatedValue: clampStr(summaryText, 500),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'system_settings/global');
@@ -3034,6 +3077,7 @@ function sanitizeSampleTableBase(
     tableKind,
     parentTableId: tableKind === 'sub' ? clampStr(input.parentTableId ?? '', 128) : '',
     description: clampStr(input.description ?? '', 400),
+    department: clampStr(input.department ?? '', 120),
     columns: sanitizeSampleColumns(input.columns),
   };
 }
@@ -3087,7 +3131,11 @@ export async function createSampleTable(
   input: Partial<SampleTableBaseFields>
 ): Promise<string> {
   const id = generateDocId('stbl');
-  const base = sanitizeSampleTableBase(input);
+  const ownerDept = clampStr(
+    input.department?.trim() || actor.department?.trim() || 'Recruitment',
+    120
+  );
+  const base = sanitizeSampleTableBase({ ...input, department: ownerDept });
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'sample_tables', id), {
@@ -3125,7 +3173,11 @@ export async function updateSampleTable(
   existing: SampleTableRecord,
   updates: Partial<SampleTableBaseFields>
 ): Promise<void> {
-  const base = sanitizeSampleTableBase({ ...existing, ...updates });
+  const preservedDept = clampStr(
+    updates.department?.trim() || existing.department?.trim() || actor.department?.trim() || 'Recruitment',
+    120
+  );
+  const base = sanitizeSampleTableBase({ ...existing, ...updates, department: preservedDept });
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'sample_tables', existing.id), {
@@ -3342,6 +3394,8 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
     { id: 'sub_notes', label: 'Remarks', type: 'text' },
   ];
 
+  const ownerDept = clampStr(actor.department?.trim() || 'Recruitment', 120);
+
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'sample_tables', mainTableId), {
@@ -3349,6 +3403,7 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
       tableKind: 'main',
       parentTableId: '',
       description: 'Master table with Name (Col A), Department (Col B), Number (Col C), and Date.',
+      department: ownerDept,
       columns: mainCols,
       createdBy: actor.uid,
       updatedBy: actor.uid,
@@ -3357,9 +3412,9 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
     });
 
     const mainSampleRows = [
-      { col_name: 'Ahmed Al-Rashid', col_dept: 'NDT', col_number: '1001', col_date: '2026-12-01' },
-      { col_name: 'Carlos Mendoza', col_dept: 'TSS', col_number: '1002', col_date: '2026-12-03' },
-      { col_name: 'Tariq Mahmood', col_dept: 'Rig Services', col_number: '1003', col_date: '2026-12-05' },
+      { col_name: 'Ahmed Al-Rashid', col_dept: ownerDept, col_number: '1001', col_date: '2026-12-01' },
+      { col_name: 'Carlos Mendoza', col_dept: ownerDept, col_number: '1002', col_date: '2026-12-03' },
+      { col_name: 'Tariq Mahmood', col_dept: ownerDept, col_number: '1003', col_date: '2026-12-05' },
     ];
     mainSampleRows.forEach((cells, idx) => {
       batch.set(doc(db, 'sample_rows', generateDocId('srow')), {
@@ -3382,6 +3437,7 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
       tableKind: 'sub',
       parentTableId: mainTableId,
       description: 'Select Name to automatically pull Number and Date from Main Table.',
+      department: ownerDept,
       columns: subCols,
       createdBy: actor.uid,
       updatedBy: actor.uid,
@@ -3415,17 +3471,28 @@ export async function createSampleStarterExample(actor: UserProfile): Promise<{
 
 export async function saveSampleDocumentTemplate(
   actor: UserProfile,
-  payload: { name: string; content: string; docxBase64?: string; fileName?: string },
+  payload: {
+    name: string;
+    content: string;
+    docxBase64?: string;
+    fileName?: string;
+    department?: string;
+  },
   templateId?: string
 ): Promise<string> {
   const id = templateId || generateDocId('tmpl');
   const ref = doc(db, 'sample_document_templates', id);
+  const ownerDept = clampStr(
+    payload.department?.trim() || actor.department?.trim() || 'Recruitment',
+    120
+  );
   try {
     const snap = await getDoc(ref);
     const now = serverTimestamp();
     const docFields: Record<string, unknown> = {
       name: clampStr(payload.name, 160),
       content: clampStr(payload.content, 20000),
+      department: ownerDept,
       updatedBy: actor.uid,
       updatedAt: now,
     };
@@ -3472,6 +3539,7 @@ export function mapSampleDocumentTemplateDoc(id: string, data: Record<string, un
     content: String(data.content ?? ''),
     docxBase64: typeof data.docxBase64 === 'string' ? data.docxBase64 : undefined,
     fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+    department: typeof data.department === 'string' ? data.department : '',
     createdBy: String(data.createdBy ?? ''),
     updatedBy: String(data.updatedBy ?? ''),
     createdAt: tsToIso(data.createdAt),
@@ -3526,9 +3594,31 @@ function sanitizeFollowUpHistory(raw: unknown): EmployeeRequestFollowUpEntry[] {
     .filter((entry) => entry.message.length > 0 || entry.sentAt.length > 0);
 }
 
+function sanitizeStatusComments(raw: unknown): EmployeeRequestCommentEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(-30)
+    .map((item, idx) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const rawSt = String(obj.actionStatus ?? 'Sent to Concerned Department') as EmployeeRequestStatus;
+      return {
+        id: clampStr(obj.id, 60) || `cmt_${idx + 1}`,
+        authorName: clampStr(obj.authorName, 120),
+        department: clampStr(obj.department, 120),
+        actionStatus: VALID_REQUEST_STATUSES.includes(rawSt)
+          ? rawSt
+          : 'Sent to Concerned Department',
+        comment: clampStr(obj.comment, 1000),
+        createdAt: clampStr(obj.createdAt, 60),
+      };
+    })
+    .filter((entry) => entry.comment.length > 0 || entry.createdAt.length > 0);
+}
+
 const VALID_REQUEST_STATUSES: EmployeeRequestStatus[] = [
   'Pending Department Review',
   'Sent to Concerned Department',
+  'Revise Requested',
   'In Progress',
   'Returned to Department (Done)',
   'Completed',
@@ -3642,6 +3732,8 @@ export function mapEmployeeRequestDoc(
     deptAcknowledgedAt: String(data.deptAcknowledgedAt ?? ''),
     deptAcknowledgmentNotes: String(data.deptAcknowledgmentNotes ?? ''),
     rejectionReason: String(data.rejectionReason ?? ''),
+    revisionNotes: String(data.revisionNotes ?? ''),
+    statusComments: sanitizeStatusComments(data.statusComments),
     createdBy: String(data.createdBy ?? ''),
     updatedBy: String(data.updatedBy ?? ''),
     createdAt: tsToIso(data.createdAt),
@@ -3796,6 +3888,8 @@ export async function createEmployeeRequest(
     deptAcknowledgedAt: '',
     deptAcknowledgmentNotes: '',
     rejectionReason: '',
+    revisionNotes: '',
+    statusComments: [],
     createdBy: actor.uid,
     updatedBy: actor.uid,
     createdAt: serverTimestamp(),
@@ -3950,6 +4044,8 @@ export async function updateEmployeeRequest(
       1000
     ),
     rejectionReason: clampStr(patch.rejectionReason ?? existing.rejectionReason, 1000),
+    revisionNotes: clampStr(patch.revisionNotes ?? existing.revisionNotes, 1000),
+    statusComments: sanitizeStatusComments(patch.statusComments ?? existing.statusComments),
     updatedBy: actor.uid,
     updatedAt: serverTimestamp(),
   };
@@ -4008,14 +4104,20 @@ export async function sendEmployeeRequestFollowUp(
   actor: UserProfile,
   existing: EmployeeRequestRecord,
   message: string,
-  senderName?: string
+  senderName?: string,
+  followUpAtIso?: string
 ): Promise<void> {
   const cleanMsg = clampStr(message, 500);
   if (!cleanMsg) {
     throw new Error('Please enter a follow-up note before sending.');
   }
-  const nowIso = new Date().toISOString();
+  const parsedCustom = followUpAtIso ? new Date(followUpAtIso) : null;
+  const recordedIso =
+    parsedCustom && !Number.isNaN(parsedCustom.getTime())
+      ? parsedCustom.toISOString()
+      : new Date().toISOString();
   const sentBy = clampStr(senderName || actor.displayName || existing.employeeDepartment, 120);
+  const fromDept = clampStr(existing.employeeDepartment || actor.department || 'Department', 120);
   const toDept = clampStr(
     existing.concernedDepartment || existing.requestedServiceDepartment || 'Concerned Department',
     120
@@ -4023,10 +4125,10 @@ export async function sendEmployeeRequestFollowUp(
   const nextEntry: EmployeeRequestFollowUpEntry = {
     id: generateDocId('fu'),
     sentBy,
-    fromDepartment: clampStr(existing.employeeDepartment, 120),
+    fromDepartment: fromDept,
     toDepartment: toDept,
     message: cleanMsg,
-    sentAt: nowIso,
+    sentAt: recordedIso,
   };
   const nextHistory = [...(existing.followUpHistory || []), nextEntry].slice(-20);
   const nextCount = Math.min(50, (existing.followUpCount || 0) + 1);
@@ -4036,13 +4138,54 @@ export async function sendEmployeeRequestFollowUp(
     existing,
     {
       followUpCount: nextCount,
-      lastFollowUpAt: nowIso,
+      lastFollowUpAt: recordedIso,
       lastFollowUpBy: sentBy,
       lastFollowUpNote: cleanMsg,
       followUpHistory: nextHistory,
     },
     `Follow-Up #${nextCount} Sent to ${toDept}`,
-    `${existing.employeeDepartment} followed up with ${toDept}: "${cleanMsg}"`
+    `${fromDept} followed up with ${toDept}: "${cleanMsg}"`
+  );
+}
+
+export async function addEmployeeRequestComment(
+  actor: UserProfile,
+  existing: EmployeeRequestRecord,
+  comment: string,
+  actionStatus?: EmployeeRequestStatus,
+  departmentLabel?: string
+): Promise<void> {
+  const cleanComment = clampStr(comment, 1000);
+  if (!cleanComment) {
+    throw new Error('Please enter a comment before posting.');
+  }
+  const resolvedStatus =
+    actionStatus && VALID_REQUEST_STATUSES.includes(actionStatus) ? actionStatus : existing.status;
+  const resolvedDept = clampStr(
+    departmentLabel ||
+      actor.department ||
+      existing.concernedDepartment ||
+      existing.employeeDepartment ||
+      'Department',
+    120
+  );
+  const entry: EmployeeRequestCommentEntry = {
+    id: generateDocId('cmt'),
+    authorName: clampStr(actor.displayName || actor.email || 'Staff', 120),
+    department: resolvedDept,
+    actionStatus: resolvedStatus,
+    comment: cleanComment,
+    createdAt: new Date().toISOString(),
+  };
+  const nextComments = [...(existing.statusComments || []), entry].slice(-30);
+  await updateEmployeeRequest(
+    actor,
+    existing,
+    {
+      statusComments: nextComments,
+    },
+    `Comment Added (${resolvedDept})`,
+    `${entry.authorName} (${resolvedDept}): "${cleanComment}"`
   );
 }
 

@@ -181,6 +181,12 @@ export function DashboardModule({
     { label: 'Overdue Actions', value: metrics.overdueCount, accent: 'text-[#DC2626]', target: 'underprocess' as ModuleKey },
   ];
 
+  const visibleKpiCards = useMemo(
+    () => (dataLoading ? kpiCards : kpiCards.filter((kpi) => kpi.value > 0)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dataLoading, metrics]
+  );
+
   const isEmptyDatabase =
     !dataLoading &&
     activeUnderprocess.length === 0 &&
@@ -225,24 +231,26 @@ export function DashboardModule({
         </div>
       )}
 
-      {/* 11 Real-Time KPI Cards */}
-      <section aria-label="Key recruitment and mobilization metrics">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
-          {kpiCards.map((kpi) => (
-            <button
-              key={kpi.label}
-              type="button"
-              onClick={() => onNavigate(kpi.target)}
-              className="text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer"
-            >
-              <p className="text-[11px] font-medium text-[#64748B] leading-snug">{kpi.label}</p>
-              <p className={`font-display text-2xl font-extrabold mt-2 tabular-nums ${kpi.accent}`}>
-                {dataLoading ? '—' : kpi.value}
-              </p>
-            </button>
-          ))}
-        </div>
-      </section>
+      {/* Real-Time KPI Cards — only displays KPIs that have data */}
+      {visibleKpiCards.length > 0 && (
+        <section aria-label="Key recruitment and mobilization metrics">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+            {visibleKpiCards.map((kpi) => (
+              <button
+                key={kpi.label}
+                type="button"
+                onClick={() => onNavigate(kpi.target)}
+                className="text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer"
+              >
+                <p className="text-[11px] font-medium text-[#64748B] leading-snug">{kpi.label}</p>
+                <p className={`font-display text-2xl font-extrabold mt-2 tabular-nums ${kpi.accent}`}>
+                  {dataLoading ? '—' : kpi.value}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Row 2: Processing Overview Chart + Mobilization Funnel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

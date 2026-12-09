@@ -16,7 +16,7 @@ import { DashboardModule } from './components/DashboardModule';
 import { DepartmentDashboardModule } from './components/DepartmentDashboardModule';
 import { DepartmentDirectoryModule } from './components/DepartmentDirectoryModule';
 import {
-  isDepartmentAssignedModule,
+  getAllowedModulesForProfile,
   isDepartmentOnlyUserProfile,
 } from './config/departmentModules';
 import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
@@ -46,6 +46,7 @@ function AuthenticatedWorkspace() {
     authReady,
     firebaseUser,
     profile,
+    settings,
     connectionError,
     signInWithGoogle,
     signOutUser,
@@ -55,10 +56,11 @@ function AuthenticatedWorkspace() {
   const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
 
   useEffect(() => {
-    if (isDepartmentOnlyUser && !isDepartmentAssignedModule(activeModule)) {
-      setActiveModule('dashboard');
+    const allowed = getAllowedModulesForProfile(profile, settings.navAccessJson);
+    if (allowed.length > 0 && !allowed.includes(activeModule)) {
+      setActiveModule(allowed.includes('dashboard') ? 'dashboard' : allowed[0]);
     }
-  }, [isDepartmentOnlyUser, activeModule]);
+  }, [profile, settings.navAccessJson, activeModule]);
   const [standaloneRequestPortal, setStandaloneRequestPortal] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);

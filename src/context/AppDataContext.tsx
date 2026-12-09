@@ -534,6 +534,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
               duplicateMatchRule: d.duplicateMatchRule || DEFAULT_SYSTEM_SETTINGS.duplicateMatchRule,
               balanceFormula: d.balanceFormula || DEFAULT_SYSTEM_SETTINGS.balanceFormula,
               allowNegativeBalanceDefault: Boolean(d.allowNegativeBalanceDefault),
+              navAccessJson: typeof d.navAccessJson === 'string' ? d.navAccessJson : '',
             });
           } else {
             setSettings(DEFAULT_SYSTEM_SETTINGS);

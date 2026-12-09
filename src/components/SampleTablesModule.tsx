@@ -50,6 +50,8 @@ import type {
   SampleTableRecord,
   SampleTableRowRecord,
 } from '../types/mobilization';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
+import { matchesDepartmentScope } from '../utils/textFormat';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
 const COLUMN_TYPE_LABELS: Record<SampleColumnType, string> = {
@@ -66,6 +68,63 @@ function makeColumnId(index: number): string {
 
 export function SampleTablesModule() {
   const { sampleTables, sampleRows, sampleDocumentTemplates, profile, permissions, notify } = useAppData();
+
+  const userDept = (profile?.department || '').trim() || 'Recruitment';
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const [ownerDeptFilter, setOwnerDeptFilter] = useState<string>('');
+
+  const availableOwnerDepartments = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of sampleTables) {
+      set.add((t.department || '').trim() || 'Recruitment');
+    }
+    for (const tmpl of sampleDocumentTemplates) {
+      set.add((tmpl.department || '').trim() || 'Recruitment');
+    }
+    return Array.from(set).sort((a, b) => {
+      if (a.toLowerCase() === 'recruitment') return -1;
+      if (b.toLowerCase() === 'recruitment') return 1;
+      return a.localeCompare(b);
+    });
+  }, [sampleTables, sampleDocumentTemplates]);
+
+  const visibleTables = useMemo(() => {
+    if (isDepartmentOnlyUser) {
+      return sampleTables.filter((t) =>
+        matchesDepartmentScope(t.department || 'Recruitment', userDept)
+      );
+    }
+    if (ownerDeptFilter) {
+      return sampleTables.filter((t) =>
+        matchesDepartmentScope(t.department || 'Recruitment', ownerDeptFilter)
+      );
+    }
+    return sampleTables;
+  }, [sampleTables, isDepartmentOnlyUser, userDept, ownerDeptFilter]);
+
+  const visibleTableIds = useMemo(
+    () => new Set(visibleTables.map((t) => t.id)),
+    [visibleTables]
+  );
+
+  const visibleRows = useMemo(
+    () => sampleRows.filter((r) => visibleTableIds.has(r.tableId)),
+    [sampleRows, visibleTableIds]
+  );
+
+  const visibleDocumentTemplates = useMemo(() => {
+    if (isDepartmentOnlyUser) {
+      return sampleDocumentTemplates.filter((tmpl) =>
+        matchesDepartmentScope(tmpl.department || 'Recruitment', userDept)
+      );
+    }
+    if (ownerDeptFilter) {
+      return sampleDocumentTemplates.filter((tmpl) =>
+        matchesDepartmentScope(tmpl.department || 'Recruitment', ownerDeptFilter)
+      );
+    }
+    return sampleDocumentTemplates;
+  }, [sampleDocumentTemplates, isDepartmentOnlyUser, userDept, ownerDeptFilter]);
 
   const [selectedTableId, setSelectedTableId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,7 +207,7 @@ export function SampleTablesModule() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt,
-          existingTables: sampleTables.map((t) => ({
+          existingTables: visibleTables.map((t) => ({
             id: t.id,
             name: t.name,
             columns: t.columns.map((c) => ({ id: c.id, label: c.label })),
@@ -466,7 +525,7 @@ export function SampleTablesModule() {
     }
     setSavingTemplate(true);
     try {
-      const existingMatch = sampleDocumentTemplates.find(
+      const existingMatch = visibleDocumentTemplates.find(
         (t) => t.name.trim().toLowerCase() === name.toLowerCase()
       );
       await saveSampleDocumentTemplate(
@@ -474,6 +533,7 @@ export function SampleTablesModule() {
         {
           name,
           content: content || `Word Template: ${docxFileName || name}`,
+          department: existingMatch?.department || userDept,
           ...(docxBase64 ? { docxBase64 } : {}),
           ...(docxFileName ? { fileName: docxFileName } : {}),
         },
@@ -583,21 +643,21 @@ export function SampleTablesModule() {
   const canEdit = permissions.canCreateCandidate || permissions.canEditCandidate;
 
   const mainTables = useMemo(
-    () => sampleTables.filter((t) => t.tableKind === 'main'),
-    [sampleTables]
+    () => visibleTables.filter((t) => t.tableKind === 'main'),
+    [visibleTables]
   );
 
   const tableById = useMemo(() => {
     const map = new Map<string, SampleTableRecord>();
-    for (const t of sampleTables) {
+    for (const t of visibleTables) {
       map.set(t.id, t);
     }
     return map;
-  }, [sampleTables]);
+  }, [visibleTables]);
 
   const rowsByTableId = useMemo(() => {
     const map = new Map<string, SampleTableRowRecord[]>();
-    for (const r of sampleRows) {
+    for (const r of visibleRows) {
       const list = map.get(r.tableId);
       if (list) {
         list.push(r);
@@ -609,7 +669,7 @@ export function SampleTablesModule() {
       list.sort((a, b) => a.rowOrder - b.rowOrder);
     }
     return map;
-  }, [sampleRows]);
+  }, [visibleRows]);
 
   const filteredPrintRows = useMemo(() => {
     const rows = rowsByTableId.get(printTableId) ?? [];
@@ -623,16 +683,24 @@ export function SampleTablesModule() {
     });
   }, [rowsByTableId, printTableId, employeeSearchQuery, tableById]);
 
-  // Keep selectedTableId synced with available tables
+  // Keep selectedTableId and printTableId synced with visible tables for the active department
   useEffect(() => {
-    if (sampleTables.length === 0) {
+    if (visibleTables.length === 0) {
       if (selectedTableId) setSelectedTableId('');
+      if (printTableId) {
+        setPrintTableId('');
+        setPrintRowId('');
+      }
       return;
     }
     if (!selectedTableId || !tableById.has(selectedTableId)) {
-      setSelectedTableId(sampleTables[0].id);
+      setSelectedTableId(visibleTables[0].id);
     }
-  }, [sampleTables, selectedTableId, tableById]);
+    if (printTableId && !tableById.has(printTableId)) {
+      setPrintTableId(visibleTables[0].id);
+      setPrintRowId('');
+    }
+  }, [visibleTables, selectedTableId, printTableId, tableById]);
 
   const activeTable = selectedTableId ? tableById.get(selectedTableId) ?? null : null;
 
@@ -643,20 +711,20 @@ export function SampleTablesModule() {
     for (const main of mainTables) {
       result.push(main);
       placed.add(main.id);
-      for (const sub of sampleTables) {
+      for (const sub of visibleTables) {
         if (sub.tableKind === 'sub' && sub.parentTableId === main.id && !placed.has(sub.id)) {
           result.push(sub);
           placed.add(sub.id);
         }
       }
     }
-    for (const t of sampleTables) {
+    for (const t of visibleTables) {
       if (!placed.has(t.id)) {
         result.push(t);
       }
     }
     return result;
-  }, [mainTables, sampleTables]);
+  }, [mainTables, visibleTables]);
 
   /**
    * Resolves a lookup column value dynamically from its source Main table
@@ -1178,6 +1246,11 @@ export function SampleTablesModule() {
         tableKind,
         parentTableId: tableKind === 'sub' ? parentTableId : '',
         description: tableDescription.trim(),
+        department: editingTable
+          ? editingTable.department || userDept
+          : isDepartmentOnlyUser
+            ? userDept
+            : ownerDeptFilter || userDept,
         columns: validCols.map((c) => ({
           ...c,
           label: c.label.trim(),
@@ -1348,18 +1421,34 @@ export function SampleTablesModule() {
       <div className="sample-print-hide bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-bold text-[#111111]">
-            Customize Table &amp; Form · Custom Tables &amp; Sub-Table Lookups
+            Customize Table &amp; Form · {isDepartmentOnlyUser ? `${userDept} Department` : 'Custom Tables & Sub-Table Lookups'}
           </h2>
           <p className="text-xs text-[#646469] mt-1 max-w-2xl">
-            Create Main tables with custom columns (Name, Date, Number, etc.), then create Sub-tables
-            that match a column and automatically pull values from any Main table. Everything saves
-            and updates live.
+            {isDepartmentOnlyUser
+              ? `Showing only custom tables and form templates created by ${userDept} Department. Tables from other departments remain private.`
+              : 'Create Main tables with custom columns (Name, Date, Number, etc.), then create Sub-tables that match a column and automatically pull values from any Main table.'}
           </p>
         </div>
 
         {canEdit && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {sampleTables.length === 0 && (
+            {!isDepartmentOnlyUser && availableOwnerDepartments.length > 1 && (
+              <select
+                value={ownerDeptFilter}
+                onChange={(e) => setOwnerDeptFilter(e.target.value)}
+                aria-label="Filter tables by department"
+                className="px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+              >
+                <option value="">All Departments ({sampleTables.length})</option>
+                {availableOwnerDepartments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {visibleTables.length === 0 && (
               <button
                 type="button"
                 disabled={loadingExample}
@@ -1374,8 +1463,6 @@ export function SampleTablesModule() {
                 Load Sample Example
               </button>
             )}
-
-
 
             <button
               type="button"
@@ -1413,7 +1500,7 @@ export function SampleTablesModule() {
             <button
               type="button"
               onClick={() => {
-                setPrintTableId(activeTable?.id || mainTables[0]?.id || sampleTables[0]?.id || '');
+                setPrintTableId(activeTable?.id || mainTables[0]?.id || visibleTables[0]?.id || '');
                 setPrintModalOpen(true);
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -1426,13 +1513,15 @@ export function SampleTablesModule() {
       </div>
 
       {/* Empty State when no tables exist yet */}
-      {sampleTables.length === 0 ? (
+      {visibleTables.length === 0 ? (
         <div className="sample-print-hide bg-white border border-[#E3E3E3] rounded-xl p-10 text-center">
           <div className="w-11 h-11 rounded-xl bg-[#F6F6F6] border border-[#E3E3E3] flex items-center justify-center mx-auto text-[#FF6900]">
             <Table2 className="w-5 h-5" />
           </div>
           <h3 className="mt-4 font-display text-base font-bold text-[#111111]">
-            No custom tables created yet
+            {isDepartmentOnlyUser
+              ? `No custom tables created by ${userDept} yet`
+              : 'No custom tables created yet'}
           </h3>
           <p className="mt-1.5 text-xs text-[#646469] max-w-md mx-auto leading-relaxed">
             Start by creating a <strong>Main Table</strong> (for example: Column A = Name, Column B =
@@ -1470,10 +1559,10 @@ export function SampleTablesModule() {
           <div className="lg:col-span-4 xl:col-span-3 bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E3E3E3] flex items-center justify-between">
               <span className="text-xs font-bold text-[#111111]">
-                Saved Tables ({sampleTables.length})
+                {isDepartmentOnlyUser ? `${userDept} Tables` : 'Saved Tables'} ({visibleTables.length})
               </span>
               <span className="text-[11px] font-mono tabular-nums text-[#646469]">
-                {sampleRows.length} rows
+                {visibleRows.length} rows
               </span>
             </div>
 
@@ -1483,6 +1572,7 @@ export function SampleTablesModule() {
                 const rowCount = (rowsByTableId.get(tbl.id) ?? []).length;
                 const parent = tbl.parentTableId ? tableById.get(tbl.parentTableId) : undefined;
                 const lookupCount = tbl.columns.filter((c) => c.type === 'lookup').length;
+                const tblOwnerDept = (tbl.department || '').trim() || 'Recruitment';
 
                 return (
                   <button
@@ -1525,6 +1615,7 @@ export function SampleTablesModule() {
                     </div>
 
                     <p className="mt-1 text-[11px] text-[#646469] truncate">
+                      {!isDepartmentOnlyUser ? `${tblOwnerDept} · ` : ''}
                       {tbl.tableKind === 'main' ? 'Main Table' : 'Sub Table'} ·{' '}
                       {tbl.columns.length} cols
                       {parent ? ` · Linked to ${parent.name}` : ''}
@@ -1546,6 +1637,8 @@ export function SampleTablesModule() {
                     <span className="text-[#C84D00]">
                       {activeTable.tableKind === 'main' ? 'Main Table' : 'Sub Table'}
                     </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{(activeTable.department || '').trim() || 'Recruitment'}</span>
                     {activeTable.parentTableId && tableById.get(activeTable.parentTableId) && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -2494,7 +2587,7 @@ export function SampleTablesModule() {
                     className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                   >
                     <option value="">Choose table...</option>
-                    {sampleTables.map((t) => (
+                    {visibleTables.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} ({t.tableKind === 'main' ? 'Main' : 'Sub'})
                       </option>
@@ -2718,13 +2811,13 @@ export function SampleTablesModule() {
                     </div>
                   )}
 
-                  {sampleDocumentTemplates.length > 0 && (
+                  {visibleDocumentTemplates.length > 0 && (
                     <div className="space-y-1.5 mb-3">
                       <span className="text-[11px] font-semibold text-[#646469]">
                         Saved Templates (Forever Stored):
                       </span>
                       <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                        {sampleDocumentTemplates.map((tmpl) => (
+                        {visibleDocumentTemplates.map((tmpl) => (
                           <div
                             key={tmpl.id}
                             className="flex items-center justify-between gap-2 p-2 bg-white border border-[#E3E3E3] rounded-lg hover:border-[#FF6900] transition-colors"

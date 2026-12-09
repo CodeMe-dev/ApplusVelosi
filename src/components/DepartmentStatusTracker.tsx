@@ -8,10 +8,12 @@ import {
   MessageSquarePlus,
   Send,
 } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import { sendEmployeeRequestFollowUp } from '../services/firestoreService';
 import type { EmployeeRequestRecord, EmployeeRequestStatus } from '../types/mobilization';
+import { matchesDepartmentScope } from '../utils/textFormat';
 
 interface DepartmentStatusTrackerProps {
   onSelectRequest: (requestId: string) => void;
@@ -24,25 +26,39 @@ function formatDateShort(iso: string): string {
   return d.toLocaleString('en-GB', {
     day: '2-digit',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
-function statusMeta(status: EmployeeRequestStatus): { text: string; stepIndex: number } {
+function toLocalDateTimeInputValue(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+function statusMeta(status: EmployeeRequestStatus): {
+  label: string;
+  text: string;
+  stepIndex: number;
+} {
   switch (status) {
     case 'Pending Department Review':
-      return { text: 'text-amber-800', stepIndex: 1 };
+      return { label: 'Pending Dept Review', text: 'text-amber-800', stepIndex: 1 };
     case 'Sent to Concerned Department':
-      return { text: 'text-[#C24E00]', stepIndex: 2 };
+      return { label: 'Sent to Concerned Dept', text: 'text-[#C24E00]', stepIndex: 2 };
     case 'In Progress':
-      return { text: 'text-blue-800', stepIndex: 2 };
+      return { label: 'On Process', text: 'text-blue-800', stepIndex: 2 };
+    case 'Revise Requested':
+      return { label: 'Revise Requested', text: 'text-orange-700', stepIndex: 1 };
     case 'Returned to Department (Done)':
-      return { text: 'text-teal-800', stepIndex: 3 };
+      return { label: 'Returned to Dept (Done)', text: 'text-teal-800', stepIndex: 3 };
     case 'Completed':
-      return { text: 'text-emerald-800', stepIndex: 4 };
+      return { label: 'Completed', text: 'text-emerald-800', stepIndex: 4 };
     case 'Rejected':
-      return { text: 'text-red-700', stepIndex: 0 };
+      return { label: 'Rejected', text: 'text-red-700', stepIndex: 0 };
   }
 }
 
@@ -79,12 +95,18 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
     return list;
   }, [employeeRequests, requestFormTemplates, departmentDirectory]);
 
-  // Default to the first department that actually has filed requests, or 'ALL'
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const userDept = (profile?.department || '').trim();
+
+  // Default to 'ALL' for Recruitment owner; locked to userDept for department users
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'outgoing' | 'incoming'>('outgoing');
   const [followUpRowId, setFollowUpRowId] = useState<string | null>(null);
   const [followUpNote, setFollowUpNote] = useState('');
+  const [followUpDateTime, setFollowUpDateTime] = useState(() => toLocalDateTimeInputValue());
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
+
+  const effectiveDept = isDepartmentOnlyUser && userDept ? userDept : selectedDept;
 
   // Departments that have active requests for quick chips
   const activeDeptCounts = useMemo(() => {
@@ -101,33 +123,35 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
 
   const scopedRequests = useMemo(() => {
     return employeeRequests.filter((r) => {
-      if (selectedDept === 'ALL') return true;
+      if (effectiveDept === 'ALL') return true;
       if (viewMode === 'outgoing') {
-        return r.employeeDepartment.toLowerCase() === selectedDept.toLowerCase();
+        return matchesDepartmentScope(r.employeeDepartment, effectiveDept);
       }
       return (
-        r.concernedDepartment.toLowerCase() === selectedDept.toLowerCase() ||
+        matchesDepartmentScope(r.concernedDepartment, effectiveDept) ||
         (!r.concernedDepartment &&
-          r.requestedServiceDepartment.toLowerCase() === selectedDept.toLowerCase())
+          matchesDepartmentScope(r.requestedServiceDepartment, effectiveDept))
       );
     });
-  }, [employeeRequests, selectedDept, viewMode]);
+  }, [employeeRequests, effectiveDept, viewMode]);
 
   const stats = useMemo(() => {
     let pendingDept = 0;
+    let reviseRequested = 0;
     let withConcerned = 0;
     let returnedDone = 0;
     let completed = 0;
     let followedUp = 0;
     for (const r of scopedRequests) {
       if (r.status === 'Pending Department Review') pendingDept++;
+      else if (r.status === 'Revise Requested') reviseRequested++;
       else if (r.status === 'Sent to Concerned Department' || r.status === 'In Progress') {
         withConcerned++;
       } else if (r.status === 'Returned to Department (Done)') returnedDone++;
       else if (r.status === 'Completed') completed++;
       if ((r.followUpCount || 0) > 0) followedUp++;
     }
-    return { pendingDept, withConcerned, returnedDone, completed, followedUp };
+    return { pendingDept, reviseRequested, withConcerned, returnedDone, completed, followedUp };
   }, [scopedRequests]);
 
   const handleSendFollowUp = async (req: EmployeeRequestRecord) => {
@@ -136,12 +160,19 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
     const note =
       followUpNote.trim() ||
       `${req.employeeDepartment} following up on ${req.formTitle || req.requestType} (${req.requestCode}) — please advise current status.`;
+    const followUpAtIso = followUpDateTime
+      ? new Date(followUpDateTime).toISOString()
+      : new Date().toISOString();
     setSendingFollowUp(true);
     try {
-      await sendEmployeeRequestFollowUp(profile, req, note);
+      await sendEmployeeRequestFollowUp(profile, req, note, undefined, followUpAtIso);
       setFollowUpRowId(null);
       setFollowUpNote('');
-      notify('success', `Follow-up sent from ${req.employeeDepartment} to ${targetDept}.`);
+      setFollowUpDateTime(toLocalDateTimeInputValue());
+      notify(
+        'success',
+        `Follow-up recorded (${req.employeeDepartment} → ${targetDept}) at ${formatDateShort(followUpAtIso)}.`
+      );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to send follow-up.');
     } finally {
@@ -156,11 +187,14 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-bold text-[#1E1E22]">
-              Department Request Status &amp; Follow-Up Board
+              {isDepartmentOnlyUser && userDept
+                ? `${userDept} Request Status & Follow-Up Board`
+                : 'Department Request Status & Follow-Up Board'}
             </h3>
             <p className="text-xs text-[#616164] mt-0.5">
-              Track every request submitted by a department (e.g. TSS), see live progress inside
-              Admin / HR / Concerned Department, and send follow-up reminders directly.
+              {isDepartmentOnlyUser && userDept
+                ? `Track requests filed by ${userDept} or assigned to ${userDept} as the concerned department, and send follow-up reminders directly.`
+                : 'Track every request submitted by a department (e.g. TSS), see live progress inside Admin / HR / Concerned Department, and send follow-up reminders directly.'}
             </p>
           </div>
 
@@ -175,7 +209,7 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                     : 'text-[#555558] hover:text-[#1E1E22]'
                 }`}
               >
-                Filed By Department
+                {isDepartmentOnlyUser && userDept ? `Filed By ${userDept}` : 'Filed By Department'}
               </button>
               <button
                 type="button"
@@ -186,28 +220,32 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                     : 'text-[#555558] hover:text-[#1E1E22]'
                 }`}
               >
-                Assigned To Concerned Dept
+                {isDepartmentOnlyUser && userDept
+                  ? `Assigned To ${userDept}`
+                  : 'Assigned To Concerned Dept'}
               </button>
             </div>
 
-            <select
-              value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
-              aria-label="Select Department"
-              className="px-3 py-1.5 text-xs font-semibold bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-            >
-              <option value="ALL">All Departments ({employeeRequests.length})</option>
-              {allDepartments.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            {!isDepartmentOnlyUser && (
+              <select
+                value={selectedDept}
+                onChange={(e) => setSelectedDept(e.target.value)}
+                aria-label="Select Department"
+                className="px-3 py-1.5 text-xs font-semibold bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+              >
+                <option value="ALL">All Departments ({employeeRequests.length})</option>
+                {allDepartments.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
-        {/* Quick Active Department Chips */}
-        {activeDeptCounts.length > 0 && (
+        {/* Quick Active Department Chips (Recruitment Owner only) */}
+        {!isDepartmentOnlyUser && activeDeptCounts.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EFEFEF]">
             <span className="text-[11px] text-[#746661] mr-1">
               {viewMode === 'outgoing' ? 'Departments with requests:' : 'Concerned departments:'}
@@ -246,10 +284,17 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-[#E3E3E3] rounded-xl px-4 py-3">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[#746661]">
-            Pending Dept Approval
+            Pending / Revise
           </div>
-          <div className="font-mono tabular-nums text-2xl font-bold text-[#1E1E22] mt-1">
-            {stats.pendingDept}
+          <div className="mt-1 flex items-baseline justify-between">
+            <span className="font-mono tabular-nums text-2xl font-bold text-[#1E1E22]">
+              {stats.pendingDept + stats.reviseRequested}
+            </span>
+            {stats.reviseRequested > 0 && (
+              <span className="text-[11px] font-semibold text-orange-700">
+                {stats.reviseRequested} revise
+              </span>
+            )}
           </div>
         </div>
         <div className="bg-white border border-[#E3E3E3] rounded-xl px-4 py-3">
@@ -291,7 +336,7 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
           <div className="px-6 py-12 text-center">
             <FileCheck2 className="w-8 h-8 text-[#BDBDBD] mx-auto mb-2" />
             <div className="font-display text-sm font-bold text-[#1E1E22]">
-              No requests found for {selectedDept === 'ALL' ? 'any department' : selectedDept}
+              No requests found for {effectiveDept === 'ALL' ? 'any department' : effectiveDept}
             </div>
             <p className="text-xs text-[#616164] mt-1">
               Submitted employee requests will appear here with real-time department status and
@@ -315,7 +360,7 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                 {scopedRequests.map((req) => {
                   const meta = statusMeta(req.status);
                   const canFollowUp =
-                    req.status === 'Sent to Concerned Department' || req.status === 'In Progress';
+                    req.status !== 'Completed' && req.status !== 'Rejected';
                   const targetDept =
                     req.concernedDepartment || req.requestedServiceDepartment || 'Concerned Dept';
                   const isComposing = followUpRowId === req.id;
@@ -366,8 +411,10 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                        <div className={`font-semibold ${meta.text}`}>{req.status}</div>
+                      <td className="py-3.5 px-4 align-top max-w-[220px]">
+                        <div className={`font-semibold whitespace-nowrap ${meta.text}`}>
+                          {meta.label}
+                        </div>
                         <div className="mt-1.5 flex items-center gap-1 w-28">
                           <span
                             className={`h-1 flex-1 rounded-full ${
@@ -378,6 +425,8 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                             className={`h-1 flex-1 rounded-full ${
                               meta.stepIndex >= 2
                                 ? 'bg-[#FF6900]'
+                                : req.status === 'Revise Requested'
+                                ? 'bg-orange-400'
                                 : req.status === 'Pending Department Review'
                                 ? 'bg-amber-400'
                                 : 'bg-[#E3E3E3]'
@@ -398,21 +447,50 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                             }`}
                           />
                         </div>
+                        {(() => {
+                          const latest =
+                            req.statusComments && req.statusComments.length > 0
+                              ? req.statusComments[req.statusComments.length - 1]
+                              : null;
+                          const noteText = latest
+                            ? `${latest.authorName}: ${latest.comment}`
+                            : req.status === 'Revise Requested' && req.revisionNotes
+                            ? req.revisionNotes
+                            : '';
+                          if (!noteText) return null;
+                          return (
+                            <div
+                              className="text-[11px] text-[#616164] mt-1 line-clamp-2"
+                              title={noteText}
+                            >
+                              {noteText}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-3.5 px-4 align-top max-w-xs">
                         {(req.followUpCount || 0) > 0 ? (
-                          <div className="space-y-0.5">
+                          <div className="space-y-1">
                             <div className="inline-flex items-center gap-1 font-semibold text-amber-800">
                               <BellRing className="w-3.5 h-3.5 text-[#FF6900]" />
                               Follow-Up #{req.followUpCount}
+                              <span className="text-[10px] font-normal text-[#616164]">
+                                ({req.employeeDepartment} → {targetDept})
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono font-semibold text-[#1E1E22] tabular-nums">
+                              {formatDateShort(req.lastFollowUpAt)}
                             </div>
                             <div className="text-[11px] text-[#323233] line-clamp-2">
                               {req.lastFollowUpNote}
                             </div>
-                            <div className="text-[10px] text-[#746661] tabular-nums">
-                              {formatDateShort(req.lastFollowUpAt)}
-                            </div>
+                            {req.followUpHistory && req.followUpHistory.length > 1 && (
+                              <div className="text-[10px] text-[#746661]">
+                                {req.followUpHistory.length} total recorded follow-ups · click Open
+                                to view full log
+                              </div>
+                            )}
                           </div>
                         ) : req.status === 'Completed' ||
                           req.status === 'Returned to Department (Done)' ? (
@@ -431,15 +509,31 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                         {isComposing && (
                           <div className="mt-2.5 p-2.5 bg-[#FFF8F2] border border-[#FFD8BD] rounded-lg space-y-2">
                             <div className="text-[11px] font-bold text-[#1E1E22]">
-                              Follow Up With {targetDept}
+                              Record Follow-Up · {req.employeeDepartment} → {targetDept}
                             </div>
-                            <input
-                              type="text"
-                              value={followUpNote}
-                              onChange={(e) => setFollowUpNote(e.target.value)}
-                              placeholder={`Ask ${targetDept} for status update...`}
-                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-md focus:outline-none focus:border-[#FF6900]"
-                            />
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#746661] mb-1">
+                                Follow-Up Date &amp; Time
+                              </label>
+                              <input
+                                type="datetime-local"
+                                value={followUpDateTime}
+                                onChange={(e) => setFollowUpDateTime(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E3E3E3] rounded-md focus:outline-none focus:border-[#FF6900]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#746661] mb-1">
+                                Follow-Up Note
+                              </label>
+                              <input
+                                type="text"
+                                value={followUpNote}
+                                onChange={(e) => setFollowUpNote(e.target.value)}
+                                placeholder={`Ask ${targetDept} for status update...`}
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-md focus:outline-none focus:border-[#FF6900]"
+                              />
+                            </div>
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -458,7 +552,7 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-md cursor-pointer"
                               >
                                 <Send className="w-3 h-3" />
-                                {sendingFollowUp ? 'Sending...' : 'Send Follow-Up'}
+                                {sendingFollowUp ? 'Recording...' : 'Record Follow-Up'}
                               </button>
                             </div>
                           </div>
@@ -473,6 +567,7 @@ export function DepartmentStatusTracker({ onSelectRequest }: DepartmentStatusTra
                               onClick={() => {
                                 setFollowUpRowId(req.id);
                                 setFollowUpNote('');
+                                setFollowUpDateTime(toLocalDateTimeInputValue());
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-[#FF6900] text-[#FF6900] hover:bg-[#FFF4EC] rounded-lg cursor-pointer"
                             >

@@ -32,8 +32,8 @@ import {
 } from '../data/masterHrSeed';
 import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
 import {
-  isDepartmentAssignedModule,
   isDepartmentOnlyUserProfile,
+  isModuleVisibleForProfile,
 } from '../config/departmentModules';
 import type { ModuleKey } from '../types/mobilization';
 import {
@@ -115,14 +115,17 @@ export function AppShell({
 
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
+      if (!isModuleVisibleForProfile(item.key, profile, settings.navAccessJson)) {
+        return false;
+      }
       if (isDepartmentOnlyUser) {
-        return isDepartmentAssignedModule(item.key);
+        return true;
       }
       if (item.adminOnly && !permissions.canManageUsers) return false;
       if (item.managerLogsOnly && !permissions.canViewActivityLogs) return false;
       return true;
     });
-  }, [permissions, isDepartmentOnlyUser]);
+  }, [permissions, isDepartmentOnlyUser, profile, settings.navAccessJson]);
 
   const switchableDepartments = useMemo(() => {
     const list: Array<{
@@ -458,12 +461,16 @@ export function AppShell({
         master_hr_record:
           empSource.filter((e) => matchesDepartmentScope(e.department, userDept)).length +
           tmpSource.filter((t) => matchesDepartmentScope(t.department, userDept)).length,
+        sample: sampleTables.filter((t) =>
+          matchesDepartmentScope(t.department || 'Recruitment', userDept)
+        ).length,
         request_forms: employeeRequests.filter(
           (r) =>
             r.status !== 'Completed' &&
             r.status !== 'Rejected' &&
             (matchesDepartmentScope(r.employeeDepartment, userDept) ||
-              matchesDepartmentScope(r.concernedDepartment, userDept))
+              matchesDepartmentScope(r.concernedDepartment, userDept) ||
+              matchesDepartmentScope(r.requestedServiceDepartment, userDept))
         ).length,
       };
     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  BellRing,
   Building2,
   Download,
   ExternalLink,
@@ -10,6 +11,7 @@ import {
   Table2,
   Users,
 } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import type {
@@ -18,11 +20,13 @@ import type {
   RequestFormFieldDef,
   RequestFormTemplateRecord,
 } from '../types/mobilization';
+import { matchesDepartmentScope } from '../utils/textFormat';
 
 interface DepartmentFormTablesProps {
   initialDepartment?: string;
   initialTemplateId?: string;
   onSelectRequest: (requestId: string) => void;
+  onFollowUpRequest?: (requestId: string) => void;
   onCreateFormForDepartment?: (department: string) => void;
   onOpenPortal?: () => void;
 }
@@ -33,6 +37,7 @@ const STATUS_OPTIONS: EmployeeRequestStatus[] = [
   'Pending Department Review',
   'Sent to Concerned Department',
   'In Progress',
+  'Revise Requested',
   'Returned to Department (Done)',
   'Completed',
   'Rejected',
@@ -57,6 +62,19 @@ function formatDateCompact(val: string): string {
   });
 }
 
+function formatDateTimeCompact(val: string): string {
+  if (!val) return '—';
+  const parsed = new Date(val);
+  if (Number.isNaN(parsed.getTime())) return val;
+  return parsed.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function getStatusTextTone(status: EmployeeRequestStatus): {
   label: string;
   className: string;
@@ -67,7 +85,9 @@ function getStatusTextTone(status: EmployeeRequestStatus): {
     case 'Sent to Concerned Department':
       return { label: 'Sent to Concerned', className: 'text-[#C24E00] font-semibold' };
     case 'In Progress':
-      return { label: 'In Progress', className: 'text-blue-700 font-semibold' };
+      return { label: 'On Process', className: 'text-blue-700 font-semibold' };
+    case 'Revise Requested':
+      return { label: 'Revise Requested', className: 'text-orange-700 font-semibold' };
     case 'Returned to Department (Done)':
       return { label: 'Done · Returned', className: 'text-teal-700 font-semibold' };
     case 'Completed':
@@ -221,10 +241,20 @@ export function DepartmentFormTables({
   initialDepartment,
   initialTemplateId,
   onSelectRequest,
+  onFollowUpRequest,
   onCreateFormForDepartment,
   onOpenPortal,
 }: DepartmentFormTablesProps) {
-  const { employeeRequests, requestFormTemplates, departmentDirectory, notify } = useAppData();
+  const {
+    profile,
+    permissions,
+    employeeRequests,
+    requestFormTemplates,
+    departmentDirectory,
+    notify,
+  } = useAppData();
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const userDept = (profile?.department || '').trim();
 
   // Official reference departments strictly from Department Nav first,
   // plus any department that owns a form template or has existing requests
@@ -250,15 +280,27 @@ export function DepartmentFormTables({
     return list;
   }, [departmentDirectory, requestFormTemplates, employeeRequests]);
 
-  const [selectedDept, setSelectedDept] = useState<string>(initialDepartment || 'ALL');
+  const [selectedDept, setSelectedDept] = useState<string>(
+    isDepartmentOnlyUser && userDept ? userDept : initialDepartment || 'ALL'
+  );
   const [scopeMode, setScopeMode] = useState<TableScopeMode>('dept_forms');
   const [selectedFormKey, setSelectedFormKey] = useState<string>(initialTemplateId || 'ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | EmployeeRequestStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
+  const effectiveSelectedDept = isDepartmentOnlyUser && userDept ? userDept : selectedDept;
+
+  // Keep selectedDept locked when switching into or between department views
+  useEffect(() => {
+    if (isDepartmentOnlyUser && userDept) {
+      setSelectedDept(userDept);
+      setSelectedFormKey((prev) => prev);
+    }
+  }, [isDepartmentOnlyUser, userDept]);
+
   // Sync when navigated from Form Builder "View Table" button
   useEffect(() => {
-    if (initialDepartment) {
+    if (initialDepartment && !isDepartmentOnlyUser) {
       setSelectedDept(initialDepartment);
       setScopeMode('dept_forms');
     }
@@ -266,15 +308,15 @@ export function DepartmentFormTables({
       setSelectedFormKey(initialTemplateId);
       setScopeMode('dept_forms');
     }
-  }, [initialDepartment, initialTemplateId]);
+  }, [initialDepartment, initialTemplateId, isDepartmentOnlyUser]);
 
-  // Forms owned by the currently selected department (or all forms when selectedDept === 'ALL')
+  // Forms owned by the currently selected department (or all forms when effectiveSelectedDept === 'ALL')
   const ownedTemplates = useMemo(() => {
     const list =
-      selectedDept === 'ALL'
+      effectiveSelectedDept === 'ALL'
         ? requestFormTemplates
-        : requestFormTemplates.filter(
-            (t) => t.ownerDepartment.trim().toLowerCase() === selectedDept.toLowerCase()
+        : requestFormTemplates.filter((t) =>
+            matchesDepartmentScope(t.ownerDepartment, effectiveSelectedDept)
           );
     return [...list].sort((a, b) => {
       if (a.ownerDepartment !== b.ownerDepartment) {
@@ -282,12 +324,11 @@ export function DepartmentFormTables({
       }
       return a.title.localeCompare(b.title);
     });
-  }, [requestFormTemplates, selectedDept]);
+  }, [requestFormTemplates, effectiveSelectedDept]);
 
   // Requests scoped by current department & mode (BEFORE form filter)
   const baseScopedRequests = useMemo(() => {
-    if (selectedDept === 'ALL') return employeeRequests;
-    const deptLower = selectedDept.toLowerCase();
+    if (effectiveSelectedDept === 'ALL') return employeeRequests;
     if (scopeMode === 'dept_forms') {
       // Requests directed TO this department (via its forms or concernedDepartment routing)
       return employeeRequests.filter((r) => {
@@ -296,16 +337,16 @@ export function DepartmentFormTables({
         );
         return (
           matchesOwnedTemplate ||
-          r.requestedServiceDepartment.trim().toLowerCase() === deptLower ||
-          r.concernedDepartment.trim().toLowerCase() === deptLower
+          matchesDepartmentScope(r.requestedServiceDepartment, effectiveSelectedDept) ||
+          matchesDepartmentScope(r.concernedDepartment, effectiveSelectedDept)
         );
       });
     }
     // Member Requests: requests submitted BY members of this department
-    return employeeRequests.filter(
-      (r) => r.employeeDepartment.trim().toLowerCase() === deptLower
+    return employeeRequests.filter((r) =>
+      matchesDepartmentScope(r.employeeDepartment, effectiveSelectedDept)
     );
-  }, [employeeRequests, selectedDept, scopeMode, ownedTemplates]);
+  }, [employeeRequests, effectiveSelectedDept, scopeMode, ownedTemplates]);
 
   // Available Form Table filters for the current scope
   const formFilterItems = useMemo(() => {
@@ -337,6 +378,15 @@ export function DepartmentFormTables({
     requestFormTemplates.forEach((tpl) => {
       const matching = baseScopedRequests.filter((r) => requestMatchesTemplate(r, tpl));
       matching.forEach((r) => matchedRequestIds.add(r.id));
+      // For department users, only show forms they created or forms their members actually submitted
+      if (
+        isDepartmentOnlyUser &&
+        userDept &&
+        matching.length === 0 &&
+        !matchesDepartmentScope(tpl.ownerDepartment, userDept)
+      ) {
+        return;
+      }
       items.push({
         key: tpl.id,
         label: tpl.title,
@@ -372,7 +422,14 @@ export function DepartmentFormTables({
       if (b.count !== a.count) return b.count - a.count;
       return a.label.localeCompare(b.label);
     });
-  }, [scopeMode, ownedTemplates, requestFormTemplates, baseScopedRequests]);
+  }, [
+    scopeMode,
+    ownedTemplates,
+    requestFormTemplates,
+    baseScopedRequests,
+    isDepartmentOnlyUser,
+    userDept,
+  ]);
 
   // If the selected form key doesn't exist in the current scope's form list, fall back safely
   const activeFormItem = useMemo(() => {
@@ -473,6 +530,18 @@ export function DepartmentFormTables({
 
       baseRow['Concerned Dept'] = req.concernedDepartment || '—';
       baseRow['Fulfillment / Ref'] = req.accommodationAssigned || '—';
+      const latestComment =
+        req.statusComments && req.statusComments.length > 0
+          ? req.statusComments[req.statusComments.length - 1]
+          : null;
+      baseRow['Latest Comment'] = latestComment
+        ? `${latestComment.authorName}: ${latestComment.comment}`
+        : req.revisionNotes || req.concernedDeptRemarks || '—';
+      baseRow['Follow-Up Count'] = req.followUpCount > 0 ? String(req.followUpCount) : '0';
+      baseRow['Last Follow-Up Date & Time'] = req.lastFollowUpAt
+        ? formatDateTimeCompact(req.lastFollowUpAt)
+        : '—';
+      baseRow['Last Follow-Up Note'] = req.lastFollowUpNote || '—';
       baseRow['Submitted Date'] = formatDateCompact(req.createdAt);
       return baseRow;
     });
@@ -485,12 +554,14 @@ export function DepartmentFormTables({
     const ws = XLSX.utils.json_to_sheet(rowsToExport);
     const wb = XLSX.utils.book_new();
     const sheetTitle = (
-      activeFormItem ? activeFormItem.label : `${selectedDept === 'ALL' ? 'All' : selectedDept} Requests`
+      activeFormItem
+        ? activeFormItem.label
+        : `${effectiveSelectedDept === 'ALL' ? 'All' : effectiveSelectedDept} Requests`
     )
       .replace(/[\\/?*[\]:]/g, '')
       .slice(0, 31);
     XLSX.utils.book_append_sheet(wb, ws, sheetTitle || 'Form Table');
-    const fileSlug = `${selectedDept === 'ALL' ? 'All_Depts' : selectedDept}_${
+    const fileSlug = `${effectiveSelectedDept === 'ALL' ? 'All_Depts' : effectiveSelectedDept}_${
       activeFormItem ? activeFormItem.label : scopeMode === 'dept_forms' ? 'Dept_Forms' : 'Member_Requests'
     }`
       .replace(/[^a-zA-Z0-9]+/g, '_')
@@ -503,13 +574,15 @@ export function DepartmentFormTables({
   const tableSummary = useMemo(() => {
     let pending = 0;
     let active = 0;
+    let revise = 0;
     let done = 0;
     filteredRows.forEach((r) => {
       if (r.status === 'Pending Department Review') pending++;
+      else if (r.status === 'Revise Requested') revise++;
       else if (r.status === 'Sent to Concerned Department' || r.status === 'In Progress') active++;
       else if (r.status === 'Returned to Department (Done)' || r.status === 'Completed') done++;
     });
-    return { total: filteredRows.length, pending, active, done };
+    return { total: filteredRows.length, pending, active, revise, done };
   }, [filteredRows]);
 
   const handleSelectDepartment = (dept: string) => {
@@ -530,16 +603,20 @@ export function DepartmentFormTables({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="font-display text-base font-bold text-[#1E1E22]">
-                Department &amp; Form Tables
+                {isDepartmentOnlyUser && userDept
+                  ? `${userDept} Form Tables`
+                  : 'Department & Form Tables'}
               </h3>
               <span className="text-xs text-[#746661]">
-                · Recruitment Full Access · Auto-generated from Form Builder
+                {isDepartmentOnlyUser && userDept
+                  ? `· ${userDept} Department · Auto-generated from Form Builder`
+                  : '· Recruitment Full Access · Auto-generated from Form Builder'}
               </span>
             </div>
             <p className="text-xs text-[#616164] mt-0.5">
-              Every form created by a department automatically gets its own live table with exact
-              form columns. Switch between Department Form Tables and Member Requests to filter
-              your team&apos;s Vacation, Accommodation, Vehicle, or custom requests.
+              {isDepartmentOnlyUser && userDept
+                ? `Only forms created by ${userDept} generate live tables here. Switch to ${userDept} Member Requests to review requests submitted by your team.`
+                : "Every form created by a department automatically gets its own live table with exact form columns. Switch between Department Form Tables and Member Requests to filter your team's Vacation, Accommodation, Vehicle, or custom requests."}
             </p>
           </div>
 
@@ -548,12 +625,14 @@ export function DepartmentFormTables({
               <button
                 type="button"
                 onClick={() =>
-                  onCreateFormForDepartment(selectedDept === 'ALL' ? '' : selectedDept)
+                  onCreateFormForDepartment(
+                    effectiveSelectedDept === 'ALL' ? '' : effectiveSelectedDept
+                  )
                 }
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
-                New Department Form
+                {isDepartmentOnlyUser && userDept ? `New ${userDept} Form` : 'New Department Form'}
               </button>
             )}
             <button
@@ -568,52 +647,63 @@ export function DepartmentFormTables({
           </div>
         </div>
 
-        {/* Department Selector Row (strictly anchored on Department Nav) */}
+        {/* Department Selector Row (Recruitment Owner only) & Scope Toggle */}
         <div className="pt-3 border-t border-[#EFEFEF] flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onClick={() => handleSelectDepartment('ALL')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                selectedDept === 'ALL'
-                  ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
-                  : 'bg-[#F6F6F6] text-[#323233] border-transparent hover:border-[#D4D4D8]'
-              }`}
-            >
-              All Departments ({employeeRequests.length})
-            </button>
+          {!isDepartmentOnlyUser ? (
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => handleSelectDepartment('ALL')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  effectiveSelectedDept === 'ALL'
+                    ? 'bg-[#1E1E22] text-white border-[#1E1E22]'
+                    : 'bg-[#F6F6F6] text-[#323233] border-transparent hover:border-[#D4D4D8]'
+                }`}
+              >
+                All Departments ({employeeRequests.length})
+              </button>
 
-            {allDepartments.map((dept) => {
-              const lower = dept.toLowerCase();
-              const formsN = deptCounts.formCount.get(lower) || 0;
-              const reqsN = deptCounts.reqCount.get(lower) || 0;
-              const isSelected = selectedDept.toLowerCase() === lower;
-              return (
-                <button
-                  key={dept}
-                  type="button"
-                  onClick={() => handleSelectDepartment(dept)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'bg-[#FF6900] text-white border-[#FF6900]'
-                      : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5 opacity-80" />
-                  <span>{dept}</span>
-                  {(formsN > 0 || reqsN > 0) && (
-                    <span
-                      className={`font-mono tabular-nums text-[11px] ${
-                        isSelected ? 'text-white/85' : 'text-[#746661]'
-                      }`}
-                    >
-                      · {formsN}f / {reqsN}r
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+              {allDepartments.map((dept) => {
+                const lower = dept.toLowerCase();
+                const formsN = deptCounts.formCount.get(lower) || 0;
+                const reqsN = deptCounts.reqCount.get(lower) || 0;
+                const isSelected = effectiveSelectedDept.toLowerCase() === lower;
+                return (
+                  <button
+                    key={dept}
+                    type="button"
+                    onClick={() => handleSelectDepartment(dept)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      isSelected
+                        ? 'bg-[#FF6900] text-white border-[#FF6900]'
+                        : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5 opacity-80" />
+                    <span>{dept}</span>
+                    {(formsN > 0 || reqsN > 0) && (
+                      <span
+                        className={`font-mono tabular-nums text-[11px] ${
+                          isSelected ? 'text-white/85' : 'text-[#746661]'
+                        }`}
+                      >
+                        · {formsN}f / {reqsN}r
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 text-xs text-[#616164]">
+              <Building2 className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+              <span>
+                Department workspace:{' '}
+                <strong className="text-[#1E1E22]">{userDept}</strong>
+                <span className="text-[#746661]"> · {ownedTemplates.length} created form{ownedTemplates.length === 1 ? '' : 's'}</span>
+              </span>
+            </div>
+          )}
 
           {/* Scope Toggle: Forms Owned BY Dept vs Member Requests FILED BY Dept */}
           <div className="inline-flex items-center bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg p-0.5 shrink-0 self-start md:self-auto">
@@ -627,7 +717,7 @@ export function DepartmentFormTables({
               }`}
             >
               <Table2 className="w-3.5 h-3.5" />
-              {selectedDept === 'ALL' ? 'Form Tables' : `${selectedDept} Form Tables`}
+              {effectiveSelectedDept === 'ALL' ? 'Form Tables' : `${effectiveSelectedDept} Form Tables`}
             </button>
             <button
               type="button"
@@ -639,7 +729,9 @@ export function DepartmentFormTables({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              {selectedDept === 'ALL' ? 'Member Requests' : `${selectedDept} Member Requests`}
+              {effectiveSelectedDept === 'ALL'
+                ? 'Member Requests'
+                : `${effectiveSelectedDept} Member Requests`}
             </button>
           </div>
         </div>
@@ -660,12 +752,12 @@ export function DepartmentFormTables({
               }`}
             >
               {scopeMode === 'dept_forms'
-                ? selectedDept === 'ALL'
+                ? effectiveSelectedDept === 'ALL'
                   ? `All Form Submissions (${baseScopedRequests.length})`
-                  : `All ${selectedDept} Forms (${baseScopedRequests.length})`
-                : selectedDept === 'ALL'
+                  : `All ${effectiveSelectedDept} Forms (${baseScopedRequests.length})`
+                : effectiveSelectedDept === 'ALL'
                 ? `All Member Requests (${baseScopedRequests.length})`
-                : `All ${selectedDept} Member Requests (${baseScopedRequests.length})`}
+                : `All ${effectiveSelectedDept} Member Requests (${baseScopedRequests.length})`}
             </button>
 
             {formFilterItems.map((item) => {
@@ -702,8 +794,8 @@ export function DepartmentFormTables({
                 {activeFormItem
                   ? `${activeFormItem.label} Table`
                   : scopeMode === 'dept_forms'
-                  ? `${selectedDept === 'ALL' ? 'All Departments' : selectedDept} Form Responses`
-                  : `${selectedDept === 'ALL' ? 'All Departments' : selectedDept} Member Requests`}
+                  ? `${effectiveSelectedDept === 'ALL' ? 'All Departments' : effectiveSelectedDept} Form Responses`
+                  : `${effectiveSelectedDept === 'ALL' ? 'All Departments' : effectiveSelectedDept} Member Requests`}
               </strong>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
@@ -720,7 +812,8 @@ export function DepartmentFormTables({
               )}
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
-                {tableSummary.pending} pending · {tableSummary.active} processing ·{' '}
+                {tableSummary.pending} pending · {tableSummary.active} on process
+                {tableSummary.revise > 0 ? ` · ${tableSummary.revise} revise` : ''} ·{' '}
                 {tableSummary.done} done
               </span>
             </div>
@@ -748,7 +841,7 @@ export function DepartmentFormTables({
                 <option value="ALL">All Statuses</option>
                 {STATUS_OPTIONS.map((st) => (
                   <option key={st} value={st}>
-                    {st}
+                    {st === 'In Progress' ? 'On Process' : st}
                   </option>
                 ))}
               </select>
@@ -757,24 +850,24 @@ export function DepartmentFormTables({
         </div>
 
         {/* Empty State when a selected department has no forms yet */}
-        {scopeMode === 'dept_forms' && selectedDept !== 'ALL' && ownedTemplates.length === 0 ? (
+        {scopeMode === 'dept_forms' && effectiveSelectedDept !== 'ALL' && ownedTemplates.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm font-semibold text-[#1E1E22]">
-              No forms created yet for {selectedDept}
+              No forms created yet for {effectiveSelectedDept}
             </p>
             <p className="text-xs text-[#616164] max-w-md mx-auto">
-              Create a request form owned by {selectedDept} (for example, a Hiring Requirement or
-              Service Request form) and its dedicated live table will be generated here
-              automatically with all your form fields as columns.
+              Create a request form owned by {effectiveSelectedDept} (for example, a Hiring
+              Requirement or Service Request form) and its dedicated live table will be generated
+              here automatically with all your form fields as columns.
             </p>
             {onCreateFormForDepartment && (
               <button
                 type="button"
-                onClick={() => onCreateFormForDepartment(selectedDept)}
+                onClick={() => onCreateFormForDepartment(effectiveSelectedDept)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Create First {selectedDept} Form
+                Create First {effectiveSelectedDept} Form
               </button>
             )}
           </div>
@@ -809,6 +902,7 @@ export function DepartmentFormTables({
                   )}
 
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">Follow-Up (Date &amp; Time)</th>
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Fulfillment / Ref</th>
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Submitted</th>
                   <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Action</th>
@@ -821,7 +915,7 @@ export function DepartmentFormTables({
                     <td
                       colSpan={
                         (dynamicColumns.length > 0 ? dynamicColumns.length : 2) +
-                        (activeFormItem ? 7 : 8)
+                        (activeFormItem ? 8 : 9)
                       }
                       className="py-10 px-6 text-center"
                     >
@@ -852,6 +946,11 @@ export function DepartmentFormTables({
                 ) : (
                   filteredRows.map((req) => {
                     const statusTone = getStatusTextTone(req.status);
+                    const canFollowUp =
+                      Boolean(onFollowUpRequest) &&
+                      permissions.canEditCandidate &&
+                      req.status !== 'Completed' &&
+                      req.status !== 'Rejected';
                     return (
                       <tr
                         key={req.id}
@@ -936,10 +1035,29 @@ export function DepartmentFormTables({
 
                         <td className="py-3 px-3.5 align-top whitespace-nowrap">
                           <div className={statusTone.className}>{statusTone.label}</div>
-                          {req.followUpCount > 0 && (
-                            <div className="text-[10px] font-mono tabular-nums text-[#C24E00] mt-0.5">
-                              {req.followUpCount} follow-up{req.followUpCount > 1 ? 's' : ''}
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top max-w-[200px]">
+                          {(req.followUpCount || 0) > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="inline-flex items-center gap-1 font-semibold text-[#C24E00] whitespace-nowrap">
+                                <BellRing className="w-3 h-3 text-[#FF6900]" />
+                                Follow-Up #{req.followUpCount}
+                              </div>
+                              <div className="font-mono tabular-nums text-[11px] text-[#1E1E22] whitespace-nowrap">
+                                {formatDateTimeCompact(req.lastFollowUpAt)}
+                              </div>
+                              {req.lastFollowUpNote && (
+                                <div
+                                  className="text-[11px] text-[#616164] truncate"
+                                  title={req.lastFollowUpNote}
+                                >
+                                  {req.lastFollowUpNote}
+                                </div>
+                              )}
                             </div>
+                          ) : (
+                            <span className="text-[11px] text-[#746661]">—</span>
                           )}
                         </td>
 
@@ -954,16 +1072,31 @@ export function DepartmentFormTables({
                         </td>
 
                         <td className="py-3 px-3.5 align-top text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectRequest(req.id);
-                            }}
-                            className="px-2.5 py-1 text-xs font-semibold border border-[#E3E3E3] hover:border-[#1E1E22] hover:bg-[#1E1E22] hover:text-white text-[#1E1E22] rounded-lg transition-colors cursor-pointer"
-                          >
-                            Open
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            {canFollowUp && onFollowUpRequest && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onFollowUpRequest(req.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-[#FF6900] text-[#C24E00] hover:bg-[#FFF4EC] rounded-lg transition-colors cursor-pointer"
+                              >
+                                <BellRing className="w-3 h-3 text-[#FF6900]" />
+                                Follow Up
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectRequest(req.id);
+                              }}
+                              className="px-2.5 py-1 text-xs font-semibold border border-[#E3E3E3] hover:border-[#1E1E22] hover:bg-[#1E1E22] hover:text-white text-[#1E1E22] rounded-lg transition-colors cursor-pointer"
+                            >
+                              Open
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

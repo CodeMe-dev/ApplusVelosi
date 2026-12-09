@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import { ArrowRight } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
-import { DEPARTMENT_ASSIGNED_MODULES } from '../config/departmentModules';
+import { getAllowedModulesForDepartment } from '../config/departmentModules';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   MASTER_HR_EMPLOYEES_SEED,
@@ -67,14 +67,19 @@ export function DepartmentDashboardModule({
     departmentDirectory,
     masterHrEmployees,
     masterHrTempIds,
+    sampleTables,
+    sampleDocumentTemplates,
     settings,
     dataLoading,
   } = useAppData();
 
   const userDept = (profile?.department || '').trim();
   const activeFeatureModules = useMemo<ModuleKey[]>(
-    () => DEPARTMENT_ASSIGNED_MODULES.filter((m) => m !== 'dashboard'),
-    []
+    () =>
+      getAllowedModulesForDepartment(userDept, settings.navAccessJson).filter(
+        (m) => m !== 'dashboard'
+      ),
+    [userDept, settings.navAccessJson]
   );
   const hasModule = (mod: ModuleKey) => activeFeatureModules.includes(mod);
 
@@ -195,7 +200,8 @@ export function DepartmentDashboardModule({
       employeeRequests.filter(
         (r) =>
           matchesDepartmentScope(r.employeeDepartment, userDept) ||
-          matchesDepartmentScope(r.concernedDepartment, userDept)
+          matchesDepartmentScope(r.concernedDepartment, userDept) ||
+          matchesDepartmentScope(r.requestedServiceDepartment, userDept)
       ),
     [employeeRequests, userDept]
   );
@@ -215,6 +221,22 @@ export function DepartmentDashboardModule({
     const tmpCount = tmpSrc.filter((t) => matchesDepartmentScope(t.department, userDept)).length;
     return { empCount, tmpCount, total: empCount + tmpCount };
   }, [masterHrEmployees, masterHrTempIds, userDept]);
+
+  const deptSampleTables = useMemo(
+    () =>
+      sampleTables.filter((t) =>
+        matchesDepartmentScope(t.department || 'Recruitment', userDept)
+      ),
+    [sampleTables, userDept]
+  );
+
+  const deptSampleTemplates = useMemo(
+    () =>
+      sampleDocumentTemplates.filter((tmpl) =>
+        matchesDepartmentScope(tmpl.department || 'Recruitment', userDept)
+      ),
+    [sampleDocumentTemplates, userDept]
+  );
 
   // Derived metrics per module
   const cvMetrics = useMemo(() => {
@@ -358,109 +380,142 @@ export function DepartmentDashboardModule({
     return { total: deptClosed.length, topReason, recent };
   }, [deptClosed]);
 
-  // Dynamically assembled top KPI cards driven strictly by DEPARTMENT_ASSIGNED_MODULES
+  // Dynamically assembled top KPI cards — only show modules that actually have data
   const dynamicKpis: DynamicModuleKpi[] = useMemo(() => {
     const cards: DynamicModuleKpi[] = [];
 
     for (const mod of activeFeatureModules) {
       switch (mod) {
         case 'cv_tracker':
-          cards.push({
-            key: mod,
-            label: 'CV Tracker',
-            primaryValue: cvMetrics.total,
-            accentClass: 'text-[#111111]',
-            metaLine: `${cvMetrics.interviewing} active · ${cvMetrics.offers} offers`,
-          });
+          if (cvMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'CV Tracker',
+              primaryValue: cvMetrics.total,
+              accentClass: 'text-[#111111]',
+              metaLine: `${cvMetrics.interviewing} active · ${cvMetrics.offers} offers`,
+            });
+          }
           break;
         case 'recruitment_plan':
-          cards.push({
-            key: mod,
-            label: 'SALT Status',
-            primaryValue: saltMetrics.total,
-            accentClass: 'text-[#C84D00]',
-            metaLine: `${saltMetrics.fillRate}% filled · ${saltMetrics.openSlots} open`,
-          });
+          if (saltMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'SALT Status',
+              primaryValue: saltMetrics.total,
+              accentClass: 'text-[#C84D00]',
+              metaLine: `${saltMetrics.fillRate}% filled · ${saltMetrics.openSlots} open`,
+            });
+          }
           break;
         case 'underprocess':
-          cards.push({
-            key: mod,
-            label: 'Underprocess',
-            primaryValue: underprocessMetrics.total,
-            accentClass: 'text-[#111111]',
-            metaLine:
-              underprocessMetrics.overdue > 0
-                ? `${underprocessMetrics.overdue} overdue · ${underprocessMetrics.withTravelDate} scheduled`
-                : `${underprocessMetrics.withTravelDate} with travel date`,
-          });
+          if (underprocessMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'Underprocess',
+              primaryValue: underprocessMetrics.total,
+              accentClass: 'text-[#111111]',
+              metaLine:
+                underprocessMetrics.overdue > 0
+                  ? `${underprocessMetrics.overdue} overdue · ${underprocessMetrics.withTravelDate} scheduled`
+                  : `${underprocessMetrics.withTravelDate} with travel date`,
+            });
+          }
           break;
         case 'newly_joined':
-          cards.push({
-            key: mod,
-            label: 'Newly Joined',
-            primaryValue: newlyJoinedMetrics.total,
-            accentClass: 'text-[#15803D]',
-            metaLine:
-              newlyJoinedMetrics.docsPending > 0
-                ? `${newlyJoinedMetrics.docsPending} pending docs`
-                : 'Onboarding complete',
-          });
+          if (newlyJoinedMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'Newly Joined',
+              primaryValue: newlyJoinedMetrics.total,
+              accentClass: 'text-[#15803D]',
+              metaLine:
+                newlyJoinedMetrics.docsPending > 0
+                  ? `${newlyJoinedMetrics.docsPending} pending docs`
+                  : 'Onboarding complete',
+            });
+          }
           break;
         case 'closed_applicant':
-          cards.push({
-            key: mod,
-            label: 'Closed Applicants',
-            primaryValue: closedMetrics.total,
-            accentClass: 'text-[#52525B]',
-            metaLine: closedMetrics.topReason
-              ? `Top: ${closedMetrics.topReason}`
-              : 'Archived records',
-          });
+          if (closedMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'Closed Applicants',
+              primaryValue: closedMetrics.total,
+              accentClass: 'text-[#52525B]',
+              metaLine: closedMetrics.topReason
+                ? `Top: ${closedMetrics.topReason}`
+                : 'Archived records',
+            });
+          }
           break;
         case 'critical_position': {
-          const remaining = deptCriticalPositions.reduce(
-            (sum, p) => sum + Math.max(0, p.balance),
-            0
-          );
-          cards.push({
-            key: mod,
-            label: 'Critical Positions',
-            primaryValue: deptCriticalPositions.length,
-            accentClass: 'text-[#C84D00]',
-            metaLine: `${remaining} remaining slots`,
-          });
+          if (deptCriticalPositions.length > 0) {
+            const remaining = deptCriticalPositions.reduce(
+              (sum, p) => sum + Math.max(0, p.balance),
+              0
+            );
+            cards.push({
+              key: mod,
+              label: 'Critical Positions',
+              primaryValue: deptCriticalPositions.length,
+              accentClass: 'text-[#C84D00]',
+              metaLine: `${remaining} remaining slots`,
+            });
+          }
           break;
         }
         case 'request_forms': {
-          const openReq = deptRequests.filter(
-            (r) => r.status !== 'Completed' && r.status !== 'Rejected'
-          ).length;
-          cards.push({
-            key: mod,
-            label: 'Request Forms',
-            primaryValue: deptRequests.length,
-            accentClass: 'text-[#111111]',
-            metaLine: `${openReq} active requests`,
-          });
+          if (deptRequests.length > 0) {
+            const openReq = deptRequests.filter(
+              (r) => r.status !== 'Completed' && r.status !== 'Rejected'
+            ).length;
+            cards.push({
+              key: mod,
+              label: 'Request Forms',
+              primaryValue: deptRequests.length,
+              accentClass: 'text-[#111111]',
+              metaLine: `${openReq} active requests`,
+            });
+          }
           break;
         }
         case 'department_directory':
-          cards.push({
-            key: mod,
-            label: 'Department Team',
-            primaryValue: deptDirectoryRows.length,
-            accentClass: 'text-[#111111]',
-            metaLine: 'Registered contacts',
-          });
+          if (deptDirectoryRows.length > 0) {
+            cards.push({
+              key: mod,
+              label: 'Department Team',
+              primaryValue: deptDirectoryRows.length,
+              accentClass: 'text-[#111111]',
+              metaLine: 'Registered contacts',
+            });
+          }
           break;
         case 'master_hr_record':
-          cards.push({
-            key: mod,
-            label: 'Master HR Record',
-            primaryValue: deptMasterHrCount.total,
-            accentClass: 'text-[#111111]',
-            metaLine: `${deptMasterHrCount.empCount} employees · ${deptMasterHrCount.tmpCount} temp`,
-          });
+          if (deptMasterHrCount.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'Master HR Record',
+              primaryValue: deptMasterHrCount.total,
+              accentClass: 'text-[#111111]',
+              metaLine: `${deptMasterHrCount.empCount} employees · ${deptMasterHrCount.tmpCount} temp`,
+            });
+          }
+          break;
+        case 'sample':
+          if (deptSampleTables.length > 0 || deptSampleTemplates.length > 0) {
+            cards.push({
+              key: mod,
+              label: 'Customize Table & Form',
+              primaryValue: deptSampleTables.length || deptSampleTemplates.length,
+              accentClass: 'text-[#111111]',
+              metaLine: `${deptSampleTables.length} table${
+                deptSampleTables.length === 1 ? '' : 's'
+              } · ${deptSampleTemplates.length} form${
+                deptSampleTemplates.length === 1 ? '' : 's'
+              }`,
+            });
+          }
           break;
         default:
           break;
@@ -479,13 +534,15 @@ export function DepartmentDashboardModule({
     deptRequests,
     deptDirectoryRows.length,
     deptMasterHrCount,
+    deptSampleTables.length,
+    deptSampleTemplates.length,
   ]);
 
-  // Dynamic Pipeline Bar Chart synced with whichever pipeline modules are assigned
+  // Dynamic Pipeline Bar Chart synced with whichever pipeline modules have data
   const pipelineChartData = useMemo(() => {
     const bars: Array<{ name: string; count: number; color: string; target: ModuleKey }> = [];
 
-    if (hasModule('cv_tracker')) {
+    if (hasModule('cv_tracker') && cvMetrics.total > 0) {
       bars.push({
         name: 'CVs Tracked',
         count: cvMetrics.total,
@@ -493,7 +550,7 @@ export function DepartmentDashboardModule({
         target: 'cv_tracker',
       });
     }
-    if (hasModule('recruitment_plan')) {
+    if (hasModule('recruitment_plan') && saltMetrics.openSlots > 0) {
       bars.push({
         name: 'SALT Open',
         count: saltMetrics.openSlots,
@@ -501,7 +558,7 @@ export function DepartmentDashboardModule({
         target: 'recruitment_plan',
       });
     }
-    if (hasModule('underprocess')) {
+    if (hasModule('underprocess') && underprocessMetrics.total > 0) {
       bars.push({
         name: 'Underprocess',
         count: underprocessMetrics.total,
@@ -509,7 +566,7 @@ export function DepartmentDashboardModule({
         target: 'underprocess',
       });
     }
-    if (hasModule('newly_joined')) {
+    if (hasModule('newly_joined') && newlyJoinedMetrics.total > 0) {
       bars.push({
         name: 'Newly Joined',
         count: newlyJoinedMetrics.total,
@@ -517,7 +574,7 @@ export function DepartmentDashboardModule({
         target: 'newly_joined',
       });
     }
-    if (hasModule('closed_applicant')) {
+    if (hasModule('closed_applicant') && closedMetrics.total > 0) {
       bars.push({
         name: 'Closed',
         count: closedMetrics.total,
@@ -525,7 +582,7 @@ export function DepartmentDashboardModule({
         target: 'closed_applicant',
       });
     }
-    if (hasModule('critical_position')) {
+    if (hasModule('critical_position') && deptCriticalPositions.length > 0) {
       bars.push({
         name: 'Critical Open',
         count: deptCriticalPositions.length,
@@ -553,26 +610,89 @@ export function DepartmentDashboardModule({
     [deptCvRows]
   );
 
-  const openSaltSlots = useMemo(
-    () =>
-      deptSaltRows
-        .filter((r) => {
-          const st = r.status.toLowerCase();
-          return st !== 'joined' && !st.includes('removed');
-        })
-        .slice(0, 6),
-    [deptSaltRows]
-  );
+  const openSaltPositions = useMemo(() => {
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        position: string;
+        total: number;
+        underprocess: number;
+        open: number;
+      }
+    >();
 
-  // Adaptive KPI grid class based on number of active modules
+    for (const r of deptSaltRows) {
+      const st = r.status.toLowerCase();
+      if (st === 'joined' || st.includes('removed')) continue;
+
+      const rawPos = (r.position || 'Open Position').trim().replace(/\s+/g, ' ');
+      const normKey = rawPos.toLowerCase();
+      const existing = grouped.get(normKey);
+      const isUnderprocess = st === 'underprocess';
+
+      if (existing) {
+        existing.total += 1;
+        if (isUnderprocess) existing.underprocess += 1;
+        else existing.open += 1;
+      } else {
+        grouped.set(normKey, {
+          key: normKey,
+          position: rawPos,
+          total: 1,
+          underprocess: isUnderprocess ? 1 : 0,
+          open: isUnderprocess ? 0 : 1,
+        });
+      }
+    }
+
+    return Array.from(grouped.values()).sort(
+      (a, b) => b.total - a.total || a.position.localeCompare(b.position)
+    );
+  }, [deptSaltRows]);
+
+  // Adaptive KPI grid class based on number of active modules with data
   const kpiGridColsClass =
-    dynamicKpis.length <= 2
-      ? 'grid-cols-1 sm:grid-cols-2'
-      : dynamicKpis.length === 3
-        ? 'grid-cols-1 sm:grid-cols-3'
-        : dynamicKpis.length === 4
-          ? 'grid-cols-2 lg:grid-cols-4'
-          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+    dynamicKpis.length <= 1
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : dynamicKpis.length === 2
+        ? 'grid-cols-1 sm:grid-cols-2'
+        : dynamicKpis.length === 3
+          ? 'grid-cols-1 sm:grid-cols-3'
+          : dynamicKpis.length === 4
+            ? 'grid-cols-2 lg:grid-cols-4'
+            : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+
+  const showSaltPanel = hasModule('recruitment_plan') && saltMetrics.total > 0;
+  const showCvPanel = hasModule('cv_tracker') && recentCvs.length > 0;
+  const showUnderprocessPanel =
+    hasModule('underprocess') && underprocessMetrics.upcoming.length > 0;
+  const showNewlyJoinedPanel =
+    hasModule('newly_joined') && newlyJoinedMetrics.recent.length > 0;
+  const showClosedPanel =
+    hasModule('closed_applicant') && closedMetrics.recent.length > 0;
+  const showCriticalPanel =
+    hasModule('critical_position') && deptCriticalPositions.length > 0;
+  const showRequestFormsPanel =
+    hasModule('request_forms') && deptRequests.length > 0;
+  const showCustomTablesPanel =
+    hasModule('sample') && deptSampleTables.length > 0;
+
+  const activeHighlightPanelsCount = [
+    showCvPanel,
+    showUnderprocessPanel,
+    showNewlyJoinedPanel,
+    showClosedPanel,
+    showCriticalPanel,
+    showRequestFormsPanel,
+    showCustomTablesPanel,
+  ].filter(Boolean).length;
+
+  const hasAnyDashboardData =
+    dynamicKpis.length > 0 ||
+    pipelineChartData.length > 0 ||
+    showSaltPanel ||
+    activeHighlightPanelsCount > 0;
 
   return (
     <div className="space-y-6">
@@ -583,8 +703,7 @@ export function DepartmentDashboardModule({
             {userDept} Department Dashboard
           </h2>
           <p className="text-xs text-[#646469] mt-0.5">
-            Live core overview synchronized with your {activeFeatureModules.length} assigned
-            workspace module{activeFeatureModules.length === 1 ? '' : 's'}
+            Live core overview showing only active modules with data for {userDept}
             {userDept.toLowerCase() === 'rig services'
               ? ' · Includes Rig Services & Lifting records'
               : ''}
@@ -602,42 +721,57 @@ export function DepartmentDashboardModule({
         )}
       </div>
 
-      {/* Dynamic Module KPI Strip — auto-adjusts to all assigned navigation modules */}
-      <section aria-label="Department module summary metrics">
-        <div className={`grid ${kpiGridColsClass} gap-3.5`}>
-          {dynamicKpis.map((kpi) => (
-            <button
-              key={kpi.key}
-              type="button"
-              onClick={() => onNavigate(kpi.key)}
-              className="group text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#646469] truncate">
-                  {kpi.label}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#A1A1AA] group-hover:text-[#FF6900] transition-colors shrink-0" />
-              </div>
-              <p
-                className={`font-mono text-2xl font-extrabold mt-2.5 tabular-nums ${kpi.accentClass}`}
-              >
-                {dataLoading ? '—' : kpi.primaryValue}
-              </p>
-              <p className="text-[11px] text-[#646469] mt-1.5 truncate tabular-nums">
-                {kpi.metaLine}
-              </p>
-            </button>
-          ))}
+      {/* Compact Empty State when department has zero data across all modules */}
+      {!dataLoading && !hasAnyDashboardData && (
+        <div className="bg-white border border-[#E3E3E3] rounded-xl p-6 text-center">
+          <p className="text-sm font-semibold text-[#111111]">
+            No active dashboard records yet for {userDept}
+          </p>
+          <p className="text-xs text-[#646469] mt-1">
+            KPI cards and highlights will appear automatically as soon as data is recorded in your
+            assigned modules.
+          </p>
         </div>
-      </section>
+      )}
+
+      {/* Dynamic Module KPI Strip — only displays KPIs that have data */}
+      {dynamicKpis.length > 0 && (
+        <section aria-label="Department module summary metrics">
+          <div className={`grid ${kpiGridColsClass} gap-3.5`}>
+            {dynamicKpis.map((kpi) => (
+              <button
+                key={kpi.key}
+                type="button"
+                onClick={() => onNavigate(kpi.key)}
+                className="group text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#646469] truncate">
+                    {kpi.label}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#A1A1AA] group-hover:text-[#FF6900] transition-colors shrink-0" />
+                </div>
+                <p
+                  className={`font-mono text-2xl font-extrabold mt-2.5 tabular-nums ${kpi.accentClass}`}
+                >
+                  {dataLoading ? '—' : kpi.primaryValue}
+                </p>
+                <p className="text-[11px] text-[#646469] mt-1.5 truncate tabular-nums">
+                  {kpi.metaLine}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Dynamic Core Analytics Row: Pipeline Overview + SALT Progress */}
-      {(pipelineChartData.length > 0 || hasModule('recruitment_plan')) && (
+      {(pipelineChartData.length > 0 || showSaltPanel) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {pipelineChartData.length > 0 && (
             <section
               className={`${
-                hasModule('recruitment_plan') ? 'lg:col-span-7' : 'lg:col-span-12'
+                showSaltPanel ? 'lg:col-span-7' : 'lg:col-span-12'
               } bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col`}
             >
               <div className="flex items-center justify-between gap-3 mb-4">
@@ -690,8 +824,12 @@ export function DepartmentDashboardModule({
             </section>
           )}
 
-          {hasModule('recruitment_plan') && (
-            <section className="lg:col-span-5 bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col justify-between">
+          {showSaltPanel && (
+            <section
+              className={`${
+                pipelineChartData.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'
+              } bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col justify-between`}
+            >
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -768,27 +906,52 @@ export function DepartmentDashboardModule({
                 </div>
               </div>
 
-              {openSaltSlots.length > 0 && (
+              {openSaltPositions.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-[#E3E3E3]">
-                  <p className="text-[11px] font-semibold text-[#646469] mb-1.5">
-                    Active / Open SALT Positions
-                  </p>
-                  <div className="space-y-1">
-                    {openSaltSlots.slice(0, 3).map((slot) => (
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-[11px] font-semibold text-[#646469]">
+                      Active / Open SALT Positions ({openSaltPositions.length})
+                    </p>
+                    {openSaltPositions.length > 6 && (
                       <button
-                        key={slot.id}
                         type="button"
                         onClick={() => onNavigate('recruitment_plan')}
-                        className="w-full text-left flex items-center justify-between gap-2 text-xs py-1 hover:text-[#C84D00] transition-colors cursor-pointer"
+                        className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
                       >
-                        <span className="truncate font-medium text-[#111111]">
-                          {slot.position || 'Open Position'}
-                        </span>
-                        <span className="font-mono text-[11px] text-[#646469] shrink-0">
-                          {slot.status || 'Open'}
-                        </span>
+                        +{openSaltPositions.length - 6} more
                       </button>
-                    ))}
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {openSaltPositions.slice(0, 6).map((item) => {
+                      const statusLine =
+                        item.underprocess > 0 && item.open > 0
+                          ? `${item.open} open · ${item.underprocess} proc`
+                          : item.underprocess > 0
+                            ? 'Underprocess'
+                            : 'Open';
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => onNavigate('recruitment_plan')}
+                          title={`${item.position} (${item.total}) — ${statusLine}`}
+                          className="group text-left bg-[#FAFAFA] hover:bg-[#FFF8F3] border border-[#E3E3E3] hover:border-[#FF6900] rounded-lg px-2.5 py-2 transition-colors cursor-pointer flex flex-col justify-between min-w-0"
+                        >
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="font-mono text-base font-extrabold text-[#C84D00] tabular-nums leading-none">
+                              {item.total}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#646469] truncate">
+                              {statusLine}
+                            </span>
+                          </div>
+                          <span className="mt-1.5 text-xs font-semibold text-[#111111] group-hover:text-[#C84D00] leading-snug line-clamp-2">
+                            {item.position}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -797,10 +960,15 @@ export function DepartmentDashboardModule({
         </div>
       )}
 
-      {/* Dynamic Operational Highlights Grid — only renders panels for assigned modules */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* Dynamic Operational Highlights Grid — only renders panels that have data */}
+      {activeHighlightPanelsCount > 0 && (
+      <div
+        className={`grid grid-cols-1 ${
+          activeHighlightPanelsCount > 1 ? 'lg:grid-cols-2' : ''
+        } gap-5`}
+      >
         {/* CV Tracker Highlights */}
-        {hasModule('cv_tracker') && (
+        {showCvPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -865,7 +1033,7 @@ export function DepartmentDashboardModule({
         )}
 
         {/* Underprocess Mobilization Highlights */}
-        {hasModule('underprocess') && (
+        {showUnderprocessPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -935,7 +1103,7 @@ export function DepartmentDashboardModule({
         )}
 
         {/* Newly Joined Highlights */}
-        {hasModule('newly_joined') && (
+        {showNewlyJoinedPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -1000,7 +1168,7 @@ export function DepartmentDashboardModule({
         )}
 
         {/* Closed Applicants Highlights */}
-        {hasModule('closed_applicant') && (
+        {showClosedPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -1055,8 +1223,8 @@ export function DepartmentDashboardModule({
           </section>
         )}
 
-        {/* Auto-Synced Optional Module Panel: Critical Positions (activates automatically if added to DEPARTMENT_ASSIGNED_MODULES) */}
-        {hasModule('critical_position') && (
+        {/* Auto-Synced Optional Module Panel: Critical Positions */}
+        {showCriticalPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -1107,8 +1275,8 @@ export function DepartmentDashboardModule({
           </section>
         )}
 
-        {/* Auto-Synced Optional Module Panel: Request Forms (activates automatically if added to DEPARTMENT_ASSIGNED_MODULES) */}
-        {hasModule('request_forms') && (
+        {/* Auto-Synced Optional Module Panel: Request Forms */}
+        {showRequestFormsPanel && (
           <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
               <div>
@@ -1157,7 +1325,54 @@ export function DepartmentDashboardModule({
             )}
           </section>
         )}
+        {/* Auto-Synced Optional Module Panel: Customize Table & Form */}
+        {showCustomTablesPanel && (
+          <section className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E3E3E3] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111111]">
+                  Customize Table & Form
+                </h3>
+                <p className="text-xs text-[#646469] mt-0.5 tabular-nums">
+                  {deptSampleTables.length} custom table{deptSampleTables.length === 1 ? '' : 's'} ·{' '}
+                  {deptSampleTemplates.length} form template
+                  {deptSampleTemplates.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('sample')}
+                className="text-xs font-semibold text-[#C84D00] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open module
+              </button>
+            </div>
+            <div className="divide-y divide-[#EFEFEF]">
+              {deptSampleTables.slice(0, 6).map((tbl) => (
+                <button
+                  key={tbl.id}
+                  type="button"
+                  onClick={() => onNavigate('sample')}
+                  className="w-full text-left px-5 py-3 hover:bg-[#FAFAFA] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#111111] truncate">
+                      {tbl.name}
+                    </p>
+                    <p className="text-[11px] text-[#646469] truncate mt-0.5">
+                      {tbl.description || `${tbl.columns.length} columns`}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#646469] uppercase shrink-0">
+                    {tbl.tableKind === 'main' ? 'Main' : 'Sub'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
+      )}
     </div>
   );
 }
