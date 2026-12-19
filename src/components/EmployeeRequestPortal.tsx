@@ -125,6 +125,7 @@ export function EmployeeRequestPortal({
     email: string;
     employeeDepartment: string;
     serviceDepartment: string;
+    isInternal: boolean;
   } | null>(null);
 
   // Status check lookup (standalone portal)
@@ -437,13 +438,18 @@ export function EmployeeRequestPortal({
       reason: employeeInfo.reason.trim(),
       departmentHODName: deptApprover?.name || '',
       departmentHODEmail: deptApprover?.email || '',
-      // Employee's department approves first and submits to Concerned Dept
+      // Employee's department handles directly for internal forms, or approves & forwards for cross-dept forms
       concernedDepartment: '',
       formTemplateId: selectedTemplate.id,
       formTitle: selectedTemplate.title,
-      requestedServiceDepartment: selectedTemplate.ownerDepartment,
+      requestedServiceDepartment:
+        selectedTemplate.routingFlow === 'internal'
+          ? selectedDept.trim()
+          : selectedTemplate.ownerDepartment,
       customFields,
     };
+
+    const isInternalForm = selectedTemplate.routingFlow === 'internal';
 
     setSubmitting(true);
     try {
@@ -460,7 +466,10 @@ export function EmployeeRequestPortal({
         employeeName: employeeInfo.employeeName.trim(),
         email: employeeEmail.trim(),
         employeeDepartment: selectedDept.trim(),
-        serviceDepartment: selectedTemplate.ownerDepartment,
+        serviceDepartment: isInternalForm
+          ? selectedDept.trim()
+          : selectedTemplate.ownerDepartment,
+        isInternal: isInternalForm,
       });
 
       // Reset dynamic fields while keeping verified identity active
@@ -478,7 +487,9 @@ export function EmployeeRequestPortal({
 
       notify(
         'success',
-        `${selectedTemplate.title} (${requestCode}) submitted to ${selectedDept.trim()}.`
+        isInternalForm
+          ? `${selectedTemplate.title} (${requestCode}) submitted directly to ${selectedDept.trim()} (Internal).`
+          : `${selectedTemplate.title} (${requestCode}) submitted to ${selectedDept.trim()}.`
       );
     } catch (err) {
       notify(
@@ -807,11 +818,21 @@ export function EmployeeRequestPortal({
                   <span className="font-mono">{receipt.requestCode}</span>
                 </h4>
                 <p className="text-xs text-emerald-800 mt-1">
-                  Submitted for <strong>{receipt.employeeName}</strong> ({receipt.email}) and
-                  received by <strong>{receipt.employeeDepartment}</strong>. Once{' '}
-                  <strong>{receipt.employeeDepartment}</strong> approves, they will submit it to{' '}
-                  <strong>{receipt.serviceDepartment}</strong> for processing and can track status
-                  or follow up directly from their Department Status board.
+                  {receipt.isInternal ? (
+                    <>
+                      Submitted for <strong>{receipt.employeeName}</strong> ({receipt.email}) and
+                      routed <strong>directly to {receipt.employeeDepartment}</strong> (Internal) for
+                      review and completion inside your department.
+                    </>
+                  ) : (
+                    <>
+                      Submitted for <strong>{receipt.employeeName}</strong> ({receipt.email}) and
+                      received by <strong>{receipt.employeeDepartment}</strong>. Once{' '}
+                      <strong>{receipt.employeeDepartment}</strong> approves, they will submit it to{' '}
+                      <strong>{receipt.serviceDepartment}</strong> for processing and can track status
+                      or follow up directly from their Department Status board.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -926,7 +947,7 @@ export function EmployeeRequestPortal({
               {visibleForms.length === 0 ? (
                 <p className="text-xs text-[#746661] py-4">
                   {isScopedEmbeddedDept
-                    ? `No published forms created yet for ${userDept}. Create and publish a form in Form Builder first.`
+                    ? `No published forms created yet for ${userDept}. Create and publish a form in Forms & Tables first.`
                     : `No published forms found under ${selectedServiceDept}.`}
                 </p>
               ) : (
@@ -934,6 +955,7 @@ export function EmployeeRequestPortal({
                   {visibleForms.map((tpl) => {
                     const Icon = getTemplateIcon(tpl);
                     const isSelected = selectedTemplateId === tpl.id;
+                    const isInternal = tpl.routingFlow === 'internal';
                     return (
                       <button
                         key={tpl.id}
@@ -971,8 +993,17 @@ export function EmployeeRequestPortal({
                         </div>
                         <div className="mt-3 pt-2 border-t border-[#F2F2F2] flex items-center justify-between text-[11px] text-[#746661]">
                           <span>
-                            Service Dept:{' '}
-                            <strong className="text-[#1E1E22]">{tpl.ownerDepartment}</strong>
+                            {isInternal ? (
+                              <>
+                                Routing:{' '}
+                                <strong className="text-[#C24E00]">Internal (Your Dept)</strong>
+                              </>
+                            ) : (
+                              <>
+                                Service Dept:{' '}
+                                <strong className="text-[#1E1E22]">{tpl.ownerDepartment}</strong>
+                              </>
+                            )}
                           </span>
                           <span>{tpl.fields.length} fields</span>
                         </div>
@@ -1264,10 +1295,20 @@ export function EmployeeRequestPortal({
                     Department Routing Flow
                   </label>
                   <div className="px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#555558]">
-                    Received by <strong className="text-[#1E1E22]">{selectedDept}</strong> first →
-                    Approved &amp; forwarded to{' '}
-                    <strong className="text-[#1E1E22]">{selectedTemplate.ownerDepartment}</strong>{' '}
-                    → Status visible in {selectedDept}.
+                    {selectedTemplate.routingFlow === 'internal' ? (
+                      <>
+                        <strong className="text-[#C24E00]">Internal Routing</strong> — Goes directly
+                        to <strong className="text-[#1E1E22]">{selectedDept}</strong> for direct
+                        review, approval, and completion inside your department.
+                      </>
+                    ) : (
+                      <>
+                        Received by <strong className="text-[#1E1E22]">{selectedDept}</strong> first →
+                        Approved &amp; forwarded to{' '}
+                        <strong className="text-[#1E1E22]">{selectedTemplate.ownerDepartment}</strong>{' '}
+                        → Status visible in {selectedDept}.
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1292,9 +1333,18 @@ export function EmployeeRequestPortal({
           {/* Submit Footer */}
           <div className="px-6 py-4 bg-[#FAFAFA] border-t border-[#E3E3E3] flex flex-wrap items-center justify-between gap-3">
             <div className="text-[11px] text-[#616164]">
-              Submitting <strong className="text-[#1E1E22]">{selectedTemplate.title}</strong> to{' '}
-              <strong className="text-[#1E1E22]">{selectedDept}</strong> (for{' '}
-              {selectedTemplate.ownerDepartment})
+              {selectedTemplate.routingFlow === 'internal' ? (
+                <>
+                  Submitting <strong className="text-[#1E1E22]">{selectedTemplate.title}</strong>{' '}
+                  directly to <strong className="text-[#1E1E22]">{selectedDept}</strong> (Internal)
+                </>
+              ) : (
+                <>
+                  Submitting <strong className="text-[#1E1E22]">{selectedTemplate.title}</strong> to{' '}
+                  <strong className="text-[#1E1E22]">{selectedDept}</strong> (for{' '}
+                  {selectedTemplate.ownerDepartment})
+                </>
+              )}
             </div>
             <button
               type="submit"
@@ -1304,6 +1354,8 @@ export function EmployeeRequestPortal({
               <Send className="w-3.5 h-3.5" />
               {submitting
                 ? 'Submitting Request...'
+                : selectedTemplate.routingFlow === 'internal'
+                ? `Submit Directly to ${selectedDept}`
                 : `Submit to ${selectedDept}`}
             </button>
           </div>

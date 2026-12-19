@@ -17,13 +17,18 @@ import { useAppData } from '../context/AppDataContext';
 import { exportCandidatesToExcel } from '../services/excelService';
 import { recordActivityLog } from '../services/firestoreService';
 import {
+  buildPositionAppliedLookup,
   computeDaysPassed,
+  computeHiringProgress,
+  computeRemainingSuggestedEta,
+  getCandidateHiringMode,
   getCandidateOverdueAlerts,
+  getEtaHealthStatus,
   getMissingTransferMandatoryFields,
   getPrimaryOverdueAction,
   getTransferMandatoryChecklist,
   isLocalTransferCandidate,
-  TRANSFER_MANDATORY_FIELDS,
+  resolveCandidatePositionApplied,
   type CandidateBaseFields,
   type CandidateModalTabKey,
   type CandidateRecord,
@@ -91,6 +96,7 @@ type ColumnKey =
   | 'oecClearance'
   | 'immigrationClearance'
   | 'passportDispatchDate'
+  | 'ticketStatus'
   | 'tentativeTravelDate'
   | 'finalRemarks'
   | 'eLearningSentDate'
@@ -100,6 +106,7 @@ type ColumnKey =
   | 'projectProposed'
   | 'finalStatus'
   | 'currentStage'
+  | 'hiringProgress'
   | 'transferReady'
   | 'candidateFolder'
   | 'alerts';
@@ -164,14 +171,14 @@ const SECTION_GROUPS: Array<{
 const ALL_COLUMNS: ColumnDef[] = [
   // 1. Candidate Details (12)
   { key: 'srNo', label: 'Sr. No', group: 'candidate_details' },
-  { key: 'name', label: 'Name', group: 'candidate_details' },
-  { key: 'nationality', label: 'Nationality', group: 'candidate_details' },
+  { key: 'name', label: 'Name', group: 'candidate_details', mandatoryForTransfer: true },
+  { key: 'nationality', label: 'Nationality', group: 'candidate_details', mandatoryForTransfer: true },
   { key: 'discipline', label: 'Discipline', group: 'candidate_details' },
-  { key: 'department', label: 'Department', group: 'candidate_details' },
-  { key: 'positionDisc', label: 'Position Disc', group: 'candidate_details' },
-  { key: 'salt', label: 'SALT', group: 'candidate_details', mandatoryForTransfer: true },
+  { key: 'department', label: 'Department', group: 'candidate_details', mandatoryForTransfer: true },
+  { key: 'positionDisc', label: 'Position Applied', group: 'candidate_details', mandatoryForTransfer: true },
+  { key: 'salt', label: 'SALT', group: 'candidate_details' },
   { key: 'source', label: 'Source', group: 'candidate_details' },
-  { key: 'processMethod', label: 'Process Method', group: 'candidate_details' },
+  { key: 'processMethod', label: 'Mode of Hiring', group: 'candidate_details', mandatoryForTransfer: true },
   { key: 'processingAgent', label: 'Processing Agent', group: 'candidate_details' },
   {
     key: 'interviewResultSentDate',
@@ -203,7 +210,6 @@ const ALL_COLUMNS: ColumnDef[] = [
     key: 'biometric',
     label: 'Biometric',
     group: 'biometric_other',
-    mandatoryForTransfer: true,
   },
   { key: 'biometricDate', label: 'Biometric Date', group: 'biometric_other' },
   { key: 'biometricDone', label: 'Biometric Done', group: 'biometric_other' },
@@ -225,11 +231,18 @@ const ALL_COLUMNS: ColumnDef[] = [
     group: 'visa_passport',
   },
 
-  // 5. E-learning and Tentative Date (4)
+  // 5. E-learning and Tentative Date (5)
+  {
+    key: 'ticketStatus',
+    label: 'Ticket Status',
+    group: 'elearning_tentative',
+    mandatoryForTransfer: true,
+  },
   {
     key: 'tentativeTravelDate',
-    label: 'Tentative date of travel',
+    label: 'ETA (Tentative Travel Date)',
     group: 'elearning_tentative',
+    mandatoryForTransfer: true,
   },
   { key: 'finalRemarks', label: 'Final Remarks', group: 'elearning_tentative' },
   { key: 'eLearningSentDate', label: 'E-Learning Sent Date', group: 'elearning_tentative' },
@@ -242,15 +255,27 @@ const ALL_COLUMNS: ColumnDef[] = [
 
   // 6. Final Status (4)
   { key: 'joinedDate', label: 'Joined Date', group: 'final_status' },
-  { key: 'drivingLicense', label: 'Driving License.', group: 'final_status' },
-  { key: 'projectProposed', label: 'Project Proposed', group: 'final_status' },
+  { key: 'drivingLicense', label: 'Driver License', group: 'final_status', mandatoryForTransfer: true },
+  { key: 'projectProposed', label: 'Project', group: 'final_status', mandatoryForTransfer: true },
   { key: 'finalStatus', label: 'Final Status', group: 'final_status' },
 
-  // 7. Tracking & Transfer (4)
+  // 7. Tracking & Transfer (5)
+  { key: 'hiringProgress', label: 'Hiring Status', group: 'tracking' },
   { key: 'currentStage', label: 'Stage', group: 'tracking' },
   { key: 'transferReady', label: 'Joined Gate', group: 'tracking' },
   { key: 'candidateFolder', label: 'Folder', group: 'tracking' },
   { key: 'alerts', label: 'Alerts', group: 'tracking' },
+];
+
+const DEPARTMENT_UNDERPROCESS_COLUMNS: ColumnDef[] = [
+  { key: 'name', label: 'Name', group: 'candidate_details' },
+  { key: 'positionDisc', label: 'Position Applied', group: 'candidate_details' },
+  { key: 'nationality', label: 'Nationality', group: 'candidate_details' },
+  { key: 'projectProposed', label: 'Project', group: 'final_status' },
+  { key: 'drivingLicense', label: 'Driver License', group: 'final_status' },
+  { key: 'processMethod', label: 'Mode of Hiring', group: 'candidate_details' },
+  { key: 'tentativeTravelDate', label: 'ETA', group: 'elearning_tentative' },
+  { key: 'hiringProgress', label: 'Hiring Status', group: 'tracking' },
 ];
 
 const ALL_COLUMN_KEYS = ALL_COLUMNS.map((c) => c.key);
@@ -275,8 +300,20 @@ export function UnderprocessModule({
   initialHighlightFields,
   onClearInitialSelection,
 }: UnderprocessModuleProps) {
-  const { activeUnderprocess, profile, permissions, settings, getDropdownOptions, notify } =
-    useAppData();
+  const {
+    activeUnderprocess,
+    cvTracker,
+    profile,
+    permissions,
+    settings,
+    getDropdownOptions,
+    notify,
+  } = useAppData();
+
+  const positionAppliedLookup = useMemo(
+    () => buildPositionAppliedLookup(cvTracker),
+    [cvTracker]
+  );
 
   const userDept = (profile?.department || '').trim();
   const isDepartmentOnlyUser =
@@ -288,6 +325,7 @@ export function UnderprocessModule({
   const [deptFilter, setDeptFilter] = useState(() => (isDepartmentOnlyUser ? userDept : ''));
   const [agentFilter, setAgentFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
+  const [progressFilter, setProgressFilter] = useState<'' | 'completed' | 'in_progress' | 'not_started'>('');
   const [statusFilter, setStatusFilter] = useState('');
   const [transferFilter, setTransferFilter] = useState<'' | 'ready' | 'missing'>('');
   const [dateFrom, setDateFrom] = useState('');
@@ -295,30 +333,7 @@ export function UnderprocessModule({
   const [overdueOnly, setOverdueOnly] = useState(false);
 
   const [sectionFilter, setSectionFilter] = useState<SectionFilterKey>('all');
-  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(() => {
-    if (isDepartmentOnlyUser) {
-      const excludedKeys = new Set<ColumnKey>([
-        'interviewResultSentDate',
-        'daysPassed',
-        'biDatePaid',
-        'medicalTestDate',
-        'medicalResult',
-        'jobOfferAttestation',
-        'degreeAttestation',
-        'biometricDate',
-        'biometricDone',
-        'visaStampedDate',
-        'oecClearance',
-        'immigrationClearance',
-        'eLearningSentDate',
-        'joinedDate',
-        'drivingLicense',
-        'projectProposed',
-      ]);
-      return new Set(ALL_COLUMN_KEYS.filter((k) => !excludedKeys.has(k)));
-    }
-    return getColumnsForSection('all');
-  });
+  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(() => getColumnsForSection('all'));
   const [colMenuOpen, setColMenuOpen] = useState(false);
 
   const [sortField, setSortField] = useState<
@@ -331,6 +346,7 @@ export function UnderprocessModule({
   const [modalCandidate, setModalCandidate] = useState<CandidateRecord | null | undefined>(
     undefined
   );
+  const [deptPreviewCandidate, setDeptPreviewCandidate] = useState<CandidateRecord | null>(null);
   const [modalInitialTab, setModalInitialTab] = useState<CandidateModalTabKey | undefined>(
     undefined
   );
@@ -340,6 +356,17 @@ export function UnderprocessModule({
   const [showFolderSetup, setShowFolderSetup] = useState(false);
   const [copiedFolderSetup, setCopiedFolderSetup] = useState(false);
   const [connectedRootName, setConnectedRootName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isDepartmentOnlyUser) {
+      setDeptFilter(userDept);
+      setColMenuOpen(false);
+      setModalCandidate(undefined);
+    } else {
+      setDeptFilter('');
+      setDeptPreviewCandidate(null);
+    }
+  }, [isDepartmentOnlyUser, userDept]);
 
   useEffect(() => {
     void loadRecruitmentOOKRootDirHandle().then((h) => {
@@ -393,9 +420,13 @@ export function UnderprocessModule({
     if (initialSelectedId) {
       const found = activeUnderprocess.find((c) => c.id === initialSelectedId);
       if (found) {
-        setModalCandidate(found);
-        setModalInitialTab(initialTab);
-        setModalHighlightFields(initialHighlightFields);
+        if (isDepartmentOnlyUser) {
+          setDeptPreviewCandidate(found);
+        } else {
+          setModalCandidate(found);
+          setModalInitialTab(initialTab);
+          setModalHighlightFields(initialHighlightFields);
+        }
       }
       onClearInitialSelection?.();
     }
@@ -404,6 +435,7 @@ export function UnderprocessModule({
     initialTab,
     initialHighlightFields,
     activeUnderprocess,
+    isDepartmentOnlyUser,
     onClearInitialSelection,
   ]);
 
@@ -440,48 +472,79 @@ export function UnderprocessModule({
         } else if (deptFilter && c.department !== deptFilter) {
           return false;
         }
-        if (agentFilter && c.processingAgent !== agentFilter) return false;
-        if (methodFilter && c.processMethod !== methodFilter) return false;
-        if (statusFilter && c.finalStatus !== statusFilter) return false;
-        if (transferFilter) {
+        if (!isDepartmentOnlyUser && agentFilter && c.processingAgent !== agentFilter) return false;
+        if (methodFilter) {
+          if (methodFilter === 'Overseas' || methodFilter === 'Local Transfer') {
+            if (getCandidateHiringMode(c) !== methodFilter) return false;
+          } else if (c.processMethod !== methodFilter) {
+            return false;
+          }
+        }
+        if (progressFilter) {
+          const prog = computeHiringProgress(c);
+          if (progressFilter === 'completed' && !prog.isCompleted) return false;
+          if (progressFilter === 'in_progress' && (prog.percent === 0 || prog.isCompleted)) return false;
+          if (progressFilter === 'not_started' && prog.percent > 0) return false;
+        }
+        if (!isDepartmentOnlyUser && statusFilter && c.finalStatus !== statusFilter) return false;
+        if (!isDepartmentOnlyUser && transferFilter) {
           const missingCount = getMissingTransferMandatoryFields(c).length;
           if (transferFilter === 'ready' && missingCount > 0) return false;
           if (transferFilter === 'missing' && missingCount === 0) return false;
         }
-        if (dateFrom && c.interviewResultSentDate && c.interviewResultSentDate < dateFrom) {
+        if (!isDepartmentOnlyUser && dateFrom && c.interviewResultSentDate && c.interviewResultSentDate < dateFrom) {
           return false;
         }
-        if (dateTo && c.interviewResultSentDate && c.interviewResultSentDate > dateTo) {
+        if (!isDepartmentOnlyUser && dateTo && c.interviewResultSentDate && c.interviewResultSentDate > dateTo) {
           return false;
         }
         if (
+          !isDepartmentOnlyUser &&
           overdueOnly &&
           getCandidateOverdueAlerts(c, settings.overdueDaysThreshold).length === 0
         ) {
           return false;
         }
         if (q) {
-          const hay = [
-            c.name,
-            c.nationality,
-            c.discipline,
-            c.department,
-            c.positionDisc,
-            c.salt,
-            c.source,
-            c.processingAgent,
-            c.processMethod,
-            c.biStatus,
-            c.medicalStatus,
-            c.medicalResult,
-            c.biometric,
-            c.visaStatus,
-            c.oecClearance,
-            c.eLearningDone,
-            c.finalStatus,
-            c.projectProposed,
-            c.finalRemarks,
-          ]
+          const resolvedPosition = resolveCandidatePositionApplied(c, positionAppliedLookup);
+          const hay = (
+            isDepartmentOnlyUser
+              ? [
+                  c.name,
+                  resolvedPosition,
+                  c.nationality,
+                  c.projectProposed,
+                  c.drivingLicense,
+                  getCandidateHiringMode(c),
+                  c.processMethod,
+                  c.tentativeTravelDate,
+                ]
+              : [
+                  c.name,
+                  c.nationality,
+                  c.discipline,
+                  c.department,
+                  resolvedPosition,
+                  c.positionDisc,
+                  c.salt,
+                  c.source,
+                  c.processingAgent,
+                  c.processMethod,
+                  c.biStatus,
+                  c.medicalStatus,
+                  c.medicalResult,
+                  c.biometric,
+                  c.visaStatus,
+                  c.oecClearance,
+                  c.ticketStatus,
+                  c.eLearningDone,
+                  c.finalStatus,
+                  c.projectProposed,
+                  c.drivingLicense,
+                  c.tentativeTravelDate,
+                  c.finalRemarks,
+                ]
+          )
             .join(' ')
             .toLowerCase();
           if (!hay.includes(q)) return false;
@@ -503,6 +566,7 @@ export function UnderprocessModule({
     deptFilter,
     agentFilter,
     methodFilter,
+    progressFilter,
     statusFilter,
     transferFilter,
     dateFrom,
@@ -520,8 +584,11 @@ export function UnderprocessModule({
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const activeColumns = useMemo(
-    () => ALL_COLUMNS.filter((col) => visibleCols.has(col.key)),
-    [visibleCols]
+    () =>
+      isDepartmentOnlyUser
+        ? DEPARTMENT_UNDERPROCESS_COLUMNS
+        : ALL_COLUMNS.filter((col) => visibleCols.has(col.key)),
+    [isDepartmentOnlyUser, visibleCols]
   );
 
   const visibleGroupSpans = useMemo(() => {
@@ -550,40 +617,53 @@ export function UnderprocessModule({
     if (search.trim()) {
       chips.push({ key: 'search', label: `Search: "${search.trim()}"`, clear: () => setSearch('') });
     }
-    if (deptFilter) {
+    if (!isDepartmentOnlyUser && deptFilter) {
       chips.push({ key: 'dept', label: `Department: ${deptFilter}`, clear: () => setDeptFilter('') });
     }
-    if (agentFilter) {
+    if (!isDepartmentOnlyUser && agentFilter) {
       chips.push({ key: 'agent', label: `Agent: ${agentFilter}`, clear: () => setAgentFilter('') });
     }
     if (methodFilter) {
       chips.push({
         key: 'method',
-        label: `Process Method: ${methodFilter}`,
+        label: `Mode of Hiring: ${methodFilter}`,
         clear: () => setMethodFilter(''),
       });
     }
-    if (statusFilter) {
+    if (progressFilter) {
+      const progressLabel =
+        progressFilter === 'completed'
+          ? 'Completed (100%)'
+          : progressFilter === 'in_progress'
+            ? 'In Progress (1%–99%)'
+            : 'Not Started (0%)';
+      chips.push({
+        key: 'progress',
+        label: `Hiring Status: ${progressLabel}`,
+        clear: () => setProgressFilter(''),
+      });
+    }
+    if (!isDepartmentOnlyUser && statusFilter) {
       chips.push({
         key: 'status',
         label: `Final Status: ${statusFilter}`,
         clear: () => setStatusFilter(''),
       });
     }
-    if (transferFilter === 'ready') {
+    if (!isDepartmentOnlyUser && transferFilter === 'ready') {
       chips.push({
         key: 'transfer',
         label: 'Joined Gate: Ready',
         clear: () => setTransferFilter(''),
       });
-    } else if (transferFilter === 'missing') {
+    } else if (!isDepartmentOnlyUser && transferFilter === 'missing') {
       chips.push({
         key: 'transfer',
         label: 'Joined Gate: Missing Mandatory',
         clear: () => setTransferFilter(''),
       });
     }
-    if (dateFrom || dateTo) {
+    if (!isDepartmentOnlyUser && (dateFrom || dateTo)) {
       chips.push({
         key: 'dates',
         label: `Interview Sent: ${dateFrom || '...'} to ${dateTo || '...'}`,
@@ -593,14 +673,14 @@ export function UnderprocessModule({
         },
       });
     }
-    if (overdueOnly) {
+    if (!isDepartmentOnlyUser && overdueOnly) {
       chips.push({
         key: 'overdue',
         label: 'Overdue / Alerts Only',
         clear: () => setOverdueOnly(false),
       });
     }
-    if (sectionFilter !== 'all') {
+    if (!isDepartmentOnlyUser && sectionFilter !== 'all') {
       const groupName =
         SECTION_GROUPS.find((g) => g.key === sectionFilter)?.label || 'Custom Columns';
       chips.push({
@@ -611,10 +691,12 @@ export function UnderprocessModule({
     }
     return chips;
   }, [
+    isDepartmentOnlyUser,
     search,
     deptFilter,
     agentFilter,
     methodFilter,
+    progressFilter,
     statusFilter,
     transferFilter,
     dateFrom,
@@ -630,15 +712,16 @@ export function UnderprocessModule({
 
   function resetAllFilters() {
     setSearch('');
-    setDeptFilter('');
+    if (!isDepartmentOnlyUser) setDeptFilter('');
     setAgentFilter('');
     setMethodFilter('');
+    setProgressFilter('');
     setStatusFilter('');
     setTransferFilter('');
     setDateFrom('');
     setDateTo('');
     setOverdueOnly(false);
-    handleSelectSection('all');
+    if (!isDepartmentOnlyUser) handleSelectSection('all');
     setPage(1);
   }
 
@@ -685,6 +768,10 @@ export function UnderprocessModule({
   }
 
   function openCandidateForActiveSection(candidate: CandidateRecord) {
+    if (isDepartmentOnlyUser) {
+      setDeptPreviewCandidate(candidate);
+      return;
+    }
     const groupMeta = SECTION_GROUPS.find((g) => g.key === sectionFilter);
     setModalCandidate(candidate);
     setModalInitialTab(groupMeta ? groupMeta.modalTab : 'basic');
@@ -709,23 +796,69 @@ export function UnderprocessModule({
       case 'name':
         return <span className="font-semibold text-[#0F172A]">{c.name}</span>;
       case 'nationality':
-        return c.nationality || '—';
+        return c.nationality ? (
+          c.nationality
+        ) : !isDepartmentOnlyUser ? (
+          <span className="text-[#DC2626]">Missing</span>
+        ) : (
+          '—'
+        );
       case 'discipline':
         return c.discipline || '—';
       case 'department':
         return c.department || '—';
-      case 'positionDisc':
-        return <span className="block max-w-[200px] truncate">{c.positionDisc || '—'}</span>;
+      case 'positionDisc': {
+        const resolvedPosition = resolveCandidatePositionApplied(c, positionAppliedLookup);
+        const showDiscNote =
+          !isDepartmentOnlyUser &&
+          c.positionDisc &&
+          resolvedPosition &&
+          c.positionDisc.trim().toLowerCase() !== resolvedPosition.trim().toLowerCase();
+        return (
+          <div className="max-w-[220px]">
+            <span className="block truncate" title={resolvedPosition || undefined}>
+              {resolvedPosition ? (
+                resolvedPosition
+              ) : !isDepartmentOnlyUser ? (
+                <span className="text-[#DC2626]">Missing</span>
+              ) : (
+                '—'
+              )}
+            </span>
+            {showDiscNote && (
+              <span className="block text-[10px] text-[#64748B] truncate" title={`Position Disc: ${c.positionDisc}`}>
+                Disc: {c.positionDisc}
+              </span>
+            )}
+          </div>
+        );
+      }
       case 'salt':
         return (
-          <span className={`font-mono ${c.salt ? 'text-[#475569]' : 'text-[#DC2626]'}`}>
-            {c.salt || 'Missing'}
+          <span className={`font-mono ${c.salt ? 'text-[#475569]' : 'text-[#94A3B8]'}`}>
+            {c.salt || '—'}
           </span>
         );
       case 'source':
         return c.source || '—';
-      case 'processMethod':
-        return c.processMethod || '—';
+      case 'processMethod': {
+        if (!c.processMethod && !isDepartmentOnlyUser) {
+          return <span className="text-[#DC2626] font-medium">Missing</span>;
+        }
+        const mode = getCandidateHiringMode(c);
+        const isLocal = mode === 'Local Transfer';
+        return (
+          <span
+            className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded border ${
+              isLocal
+                ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3]'
+                : 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+            }`}
+          >
+            {mode}
+          </span>
+        );
+      }
       case 'processingAgent':
         return c.processingAgent || '—';
       case 'interviewResultSentDate':
@@ -763,11 +896,7 @@ export function UnderprocessModule({
       case 'degreeAttestation':
         return c.degreeAttestation || '—';
       case 'biometric':
-        return (
-          <span className={c.biometric ? 'text-[#334155]' : 'text-[#DC2626]'}>
-            {c.biometric || 'Missing'}
-          </span>
-        );
+        return <span className="text-[#334155]">{c.biometric || '—'}</span>;
       case 'biometricDate':
         return <span className="font-mono tabular-nums">{c.biometricDate || '—'}</span>;
       case 'biometricDone':
@@ -776,12 +905,14 @@ export function UnderprocessModule({
         return c.skillTest || '—';
       case 'passportSubmittedConsulate':
         return c.passportSubmittedConsulate || '—';
-      case 'visaStatus':
+      case 'visaStatus': {
+        const isLocal = isLocalTransferCandidate(c);
         return (
-          <span className={c.visaStatus ? 'text-[#334155]' : 'text-[#DC2626]'}>
-            {c.visaStatus || 'Missing'}
+          <span className={c.visaStatus || isLocal ? 'text-[#334155]' : 'text-[#DC2626]'}>
+            {c.visaStatus || (isLocal ? 'N/A (Local)' : 'Missing')}
           </span>
         );
+      }
       case 'visaStampedDate':
         return <span className="font-mono tabular-nums">{c.visaStampedDate || '—'}</span>;
       case 'oecClearance':
@@ -790,8 +921,95 @@ export function UnderprocessModule({
         return c.immigrationClearance || '—';
       case 'passportDispatchDate':
         return <span className="font-mono tabular-nums">{c.passportDispatchDate || '—'}</span>;
-      case 'tentativeTravelDate':
-        return <span className="font-mono tabular-nums">{c.tentativeTravelDate || '—'}</span>;
+      case 'ticketStatus': {
+        const isLocal = isLocalTransferCandidate(c);
+        if (isLocal && !c.ticketStatus) {
+          return <span className="text-[#94A3B8]">N/A (Local)</span>;
+        }
+        return (
+          <span className={c.ticketStatus ? 'text-[#334155]' : 'text-[#DC2626]'}>
+            {c.ticketStatus || 'Missing'}
+          </span>
+        );
+      }
+      case 'tentativeTravelDate': {
+        const rem = computeRemainingSuggestedEta(c);
+        if (rem.isCompleted) {
+          return (
+            <div className="leading-tight">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] rounded">
+                <CheckCircle2 className="w-3 h-3" />
+                Completed
+              </span>
+              {c.joinedDate && (
+                <span className="text-[10px] font-mono text-[#64748B] block mt-0.5">
+                  {c.joinedDate}
+                </span>
+              )}
+            </div>
+          );
+        }
+
+        if (!c.tentativeTravelDate) {
+          if (!isDepartmentOnlyUser) {
+            return (
+              <div className="leading-tight">
+                <span className="text-[#DC2626] font-medium block">Missing</span>
+                {c.processMethod && (
+                  <span className="text-[10px] font-mono text-[#64748B] block">
+                    Est ({rem.remainingWeeks}w): {rem.suggestedDate}
+                  </span>
+                )}
+              </div>
+            );
+          }
+          if (c.processMethod) {
+            return (
+              <div className="leading-tight">
+                <span className="font-mono tabular-nums text-[#64748B] block">
+                  {rem.suggestedDate}
+                </span>
+                <span className="text-[10px] text-[#94A3B8] block">
+                  {rem.isReportInOfficeReady
+                    ? 'Report in Office'
+                    : `Est. ${rem.remainingWeeks} wk${rem.remainingWeeks === 1 ? '' : 's'}`}
+                </span>
+              </div>
+            );
+          }
+          return <span className="text-[#94A3B8]">—</span>;
+        }
+
+        const health = getEtaHealthStatus(c);
+        return (
+          <div className="leading-tight">
+            <span
+              className={`font-mono tabular-nums block ${
+                health.state === 'overdue' ? 'text-[#B91C1C] font-semibold' : 'text-[#0F172A]'
+              }`}
+            >
+              {c.tentativeTravelDate}
+            </span>
+            {rem.isReportInOfficeReady ? (
+              <span className="inline-flex items-center px-1.5 py-0.5 mt-0.5 text-[10px] font-semibold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded">
+                Report in Office
+              </span>
+            ) : health.state === 'overdue' ? (
+              <span className="text-[10px] font-semibold text-[#DC2626] block">
+                {!isDepartmentOnlyUser ? `Revise · ${health.label}` : health.label}
+              </span>
+            ) : (
+              <span
+                className={`text-[10px] block ${
+                  health.state === 'due_soon' ? 'font-semibold text-[#D97706]' : 'text-[#64748B]'
+                }`}
+              >
+                {rem.remainingWeeks} wk{rem.remainingWeeks === 1 ? '' : 's'} est. · {health.label}
+              </span>
+            )}
+          </div>
+        );
+      }
       case 'finalRemarks':
         return (
           <span title={c.finalRemarks || undefined} className="block max-w-[220px] truncate">
@@ -800,22 +1018,89 @@ export function UnderprocessModule({
         );
       case 'eLearningSentDate':
         return <span className="font-mono tabular-nums">{c.eLearningSentDate || '—'}</span>;
-      case 'eLearningDone':
+      case 'eLearningDone': {
+        const isLocal = isLocalTransferCandidate(c);
         return (
-          <span className={c.eLearningDone ? 'text-[#334155]' : 'text-[#DC2626]'}>
-            {c.eLearningDone || 'Missing'}
+          <span className={c.eLearningDone || !isLocal ? 'text-[#334155]' : 'text-[#DC2626]'}>
+            {c.eLearningDone || (isLocal ? 'Missing' : '—')}
           </span>
         );
+      }
       case 'joinedDate':
         return <span className="font-mono tabular-nums">{c.joinedDate || '—'}</span>;
       case 'drivingLicense':
-        return c.drivingLicense || '—';
+        return c.drivingLicense ? (
+          c.drivingLicense
+        ) : !isDepartmentOnlyUser ? (
+          <span className="text-[#DC2626]">Missing</span>
+        ) : (
+          '—'
+        );
       case 'projectProposed':
-        return c.projectProposed || '—';
+        return c.projectProposed ? (
+          <span className="block max-w-[180px] truncate" title={c.projectProposed}>
+            {c.projectProposed}
+          </span>
+        ) : !isDepartmentOnlyUser ? (
+          <span className="text-[#DC2626]">Missing</span>
+        ) : (
+          '—'
+        );
       case 'finalStatus':
         return <span className="font-medium text-[#111111]">{c.finalStatus || 'Underprocess'}</span>;
       case 'currentStage':
         return <span className="font-medium text-[#C84D00]">{c.currentStage}</span>;
+      case 'hiringProgress': {
+        const progress = computeHiringProgress(c);
+        return (
+          <div className="min-w-[215px] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex-1 h-2 bg-[#E2E8F0] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    progress.isCompleted
+                      ? 'bg-[#16A34A]'
+                      : progress.percent > 0
+                        ? 'bg-[#FF6900]'
+                        : 'bg-[#CBD5E1]'
+                  }`}
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
+              {progress.isCompleted ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] rounded shrink-0">
+                  <CheckCircle2 className="w-3 h-3" />
+                  100% Completed
+                </span>
+              ) : (
+                <span className="text-[11px] font-mono font-bold tabular-nums text-[#0F172A] shrink-0">
+                  {progress.percent}%
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {progress.steps.map((step) => (
+                <span
+                  key={step.key}
+                  title={
+                    isDepartmentOnlyUser
+                      ? `${step.label}: ${step.currentValue}`
+                      : `${step.label}: ${step.currentValue} (Required: ${step.requirementText})`
+                  }
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-semibold rounded border ${
+                    step.satisfied
+                      ? 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]'
+                      : 'bg-[#F8FAFC] text-[#64748B] border-[#E2E8F0]'
+                  }`}
+                >
+                  {step.satisfied && <Check className="w-2.5 h-2.5" />}
+                  {step.shortLabel}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      }
       case 'transferReady': {
         const checklist = getTransferMandatoryChecklist(c);
         const totalMandatory = checklist.length;
@@ -896,113 +1181,120 @@ export function UnderprocessModule({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-[#111111]">
-              Underprocess Candidates
+              {isDepartmentOnlyUser
+                ? `${userDept} — Underprocess Candidates`
+                : 'Underprocess Candidates'}
             </h2>
-            <p className="text-xs text-[#64748B] tabular-nums">
-              {filtered.length} matching of {activeUnderprocess.length} active candidate(s) ·{' '}
-              <span className="font-medium text-[#334155]">
-                Mandatory before Newly Joined:
-              </span>{' '}
-              {TRANSFER_MANDATORY_FIELDS.map((m) => m.label).join(', ')}{' '}
-              <span className="text-[#475569]">
-                (Local Transfer: BI Status finished, Medical Status = Medically Fit, E-Learning Done = Completed)
-              </span>
-            </p>
+            {isDepartmentOnlyUser ? (
+              <p className="text-xs text-[#64748B] tabular-nums">
+                {filtered.length} active candidate(s) ·{' '}
+                <span className="font-medium text-[#334155]">Overseas:</span> BI, Medical (Fit to Work), Visa (Stamped), Ticket Issued &amp; Joining ·{' '}
+                <span className="font-medium text-[#334155]">Local Transfer:</span> BI, Medical (Fit to Work), E-Learning &amp; Joining
+              </p>
+            ) : (
+              <p className="text-xs text-[#64748B] tabular-nums">
+                {filtered.length} matching of {activeUnderprocess.length} active candidate(s) ·{' '}
+                <span className="font-medium text-[#334155]">Mandatory for Department &amp; Joining:</span>{' '}
+                Overseas (BI, Medical Fit to Work, Visa Stamped, Ticket Issued) · Local Transfer (BI, Medical Fit to Work, E-Learning Completed)
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowFolderSetup((s) => !s)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              1-Click Folder Setup
-            </button>
-            <div className="relative">
+          {!isDepartmentOnlyUser && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setColMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] border border-[#E3E3E3] rounded-lg cursor-pointer"
+                onClick={() => setShowFolderSetup((s) => !s)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
               >
-                <Columns className="w-3.5 h-3.5" />
-                Columns ({activeColumns.length})
+                <FolderOpen className="w-3.5 h-3.5" />
+                1-Click Folder Setup
               </button>
-              {colMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-72 bg-white border border-[#E3E3E3] rounded-xl shadow-lg p-3 z-40 max-h-96 overflow-y-auto space-y-3">
-                  <div className="flex items-center justify-between border-b border-[#E3E3E3] pb-2">
-                    <p className="text-[11px] font-bold text-[#111111]">
-                      Visible Columns by Group
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSection('all')}
-                      className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
-                    >
-                      Show All
-                    </button>
-                  </div>
-                  {SECTION_GROUPS.map((group) => (
-                    <div key={group.key} className="space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                        {group.label}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setColMenuOpen((o) => !o)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] border border-[#E3E3E3] rounded-lg cursor-pointer"
+                >
+                  <Columns className="w-3.5 h-3.5" />
+                  Columns ({activeColumns.length})
+                </button>
+                {colMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-72 bg-white border border-[#E3E3E3] rounded-xl shadow-lg p-3 z-40 max-h-96 overflow-y-auto space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#E3E3E3] pb-2">
+                      <p className="text-[11px] font-bold text-[#111111]">
+                        Visible Columns by Group
                       </p>
-                      {ALL_COLUMNS.filter((c) => c.group === group.key).map((col) => (
-                        <label
-                          key={col.key}
-                          className="flex items-center justify-between gap-2 text-xs text-[#323233] cursor-pointer py-0.5"
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={visibleCols.has(col.key)}
-                              onChange={() => toggleCol(col.key)}
-                              className="accent-[#FF6900]"
-                            />
-                            <span className="truncate">{col.label}</span>
-                          </span>
-                          {col.mandatoryForTransfer && (
-                            <span className="text-[9px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1 rounded shrink-0">
-                              Mandatory
-                            </span>
-                          )}
-                        </label>
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSection('all')}
+                        className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
+                      >
+                        Show All
+                      </button>
                     </div>
-                  ))}
-                </div>
+                    {SECTION_GROUPS.map((group) => (
+                      <div key={group.key} className="space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                          {group.label}
+                        </p>
+                        {ALL_COLUMNS.filter((c) => c.group === group.key).map((col) => (
+                          <label
+                            key={col.key}
+                            className="flex items-center justify-between gap-2 text-xs text-[#323233] cursor-pointer py-0.5"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={visibleCols.has(col.key)}
+                                onChange={() => toggleCol(col.key)}
+                                className="accent-[#FF6900]"
+                              />
+                              <span className="truncate">{col.label}</span>
+                            </span>
+                            {col.mandatoryForTransfer && (
+                              <span className="text-[9px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1 rounded shrink-0">
+                                Mandatory
+                              </span>
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {permissions.canExportExcel && (
+                <button
+                  type="button"
+                  disabled={filtered.length === 0}
+                  onClick={() => handleExport(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export Excel
+                </button>
+              )}
+
+              {permissions.canCreateCandidate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalCandidate(null);
+                    setModalInitialTab('basic');
+                    setModalHighlightFields(undefined);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Candidate
+                </button>
               )}
             </div>
-
-            {permissions.canExportExcel && (
-              <button
-                type="button"
-                disabled={filtered.length === 0}
-                onClick={() => handleExport(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#EFEFEF] disabled:opacity-50 border border-[#E3E3E3] rounded-lg cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
-            )}
-
-            {permissions.canCreateCandidate && (
-              <button
-                type="button"
-                onClick={() => {
-                  setModalCandidate(null);
-                  setModalInitialTab('basic');
-                  setModalHighlightFields(undefined);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Add Candidate
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
-        {showFolderSetup && (
+        {!isDepartmentOnlyUser && showFolderSetup && (
           <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold">
@@ -1049,57 +1341,102 @@ export function UnderprocessModule({
           </div>
         )}
 
-        {/* Section / Column Group Filter Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#F1F5F9]">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] mr-1">
-            <Filter className="w-3 h-3" />
-            Section View:
-          </span>
-          {(
-            [
-              { key: 'all', label: 'All Columns' },
-              { key: 'candidate_details', label: 'Candidate Details' },
-              { key: 'bi_medical', label: 'BI and Medical' },
-              { key: 'biometric_other', label: 'Biometric and Other' },
-              { key: 'visa_passport', label: 'VISA and Passport' },
-              { key: 'elearning_tentative', label: 'E-learning and Tentative Date' },
-              { key: 'final_status', label: 'Final Status' },
-            ] as Array<{ key: Exclude<SectionFilterKey, 'custom'>; label: string }>
-          ).map((sec) => {
-            const active = sectionFilter === sec.key;
-            return (
-              <button
-                key={sec.key}
-                type="button"
-                onClick={() => handleSelectSection(sec.key)}
-                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
-                    : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0] hover:border-[#FF6900]'
-                }`}
-              >
-                {sec.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Section / Column Group Filter Strip (Recruitment / Admin only) */}
+        {!isDepartmentOnlyUser && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#F1F5F9]">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] mr-1">
+              <Filter className="w-3 h-3" />
+              Section View:
+            </span>
+            {(
+              [
+                { key: 'all', label: 'All Columns' },
+                { key: 'candidate_details', label: 'Candidate Details' },
+                { key: 'bi_medical', label: 'BI and Medical' },
+                { key: 'biometric_other', label: 'Biometric and Other' },
+                { key: 'visa_passport', label: 'VISA and Passport' },
+                { key: 'elearning_tentative', label: 'E-learning and Tentative Date' },
+                { key: 'final_status', label: 'Final Status' },
+              ] as Array<{ key: Exclude<SectionFilterKey, 'custom'>; label: string }>
+            ).map((sec) => {
+              const active = sectionFilter === sec.key;
+              return (
+                <button
+                  key={sec.key}
+                  type="button"
+                  onClick={() => handleSelectSection(sec.key)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
+                      : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0] hover:border-[#FF6900]'
+                  }`}
+                >
+                  {sec.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Search & Multi-Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
-          <div className="lg:col-span-2 relative">
-            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={search}
+        {isDepartmentOnlyUser ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="lg:col-span-2 relative">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search name, position, nationality, project..."
+                className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+              />
+            </div>
+            <select
+              aria-label="Filter by mode of hiring"
+              value={methodFilter}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setMethodFilter(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search name, SALT, nationality, position, agent..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
-            />
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Modes of Hiring</option>
+              <option value="Overseas">Overseas</option>
+              <option value="Local Transfer">Local Transfer</option>
+            </select>
+            <select
+              aria-label="Filter by hiring progress"
+              value={progressFilter}
+              onChange={(e) => {
+                setProgressFilter(e.target.value as '' | 'completed' | 'in_progress' | 'not_started');
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Hiring Status</option>
+              <option value="completed">Completed (100%)</option>
+              <option value="in_progress">In Progress (1%–99%)</option>
+              <option value="not_started">Not Started (0%)</option>
+            </select>
           </div>
-          {!isDepartmentOnlyUser && (
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
+            <div className="lg:col-span-2 relative">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search name, SALT, nationality, position, agent..."
+                className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+              />
+            </div>
             <select
               aria-label="Filter by department"
               value={deptFilter}
@@ -1116,141 +1453,160 @@ export function UnderprocessModule({
                 </option>
               ))}
             </select>
-          )}
-          <select
-            aria-label="Filter by processing agent"
-            value={agentFilter}
-            onChange={(e) => {
-              setAgentFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
-          >
-            <option value="">All Processing Agents</option>
-            {agents.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by process method"
-            value={methodFilter}
-            onChange={(e) => {
-              setMethodFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
-          >
-            <option value="">All Process Methods</option>
-            {methods.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by final status"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
-          >
-            <option value="">All Final Statuses</option>
-            {statuses.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by Newly Joined mandatory readiness"
-            value={transferFilter}
-            onChange={(e) => {
-              setTransferFilter(e.target.value as '' | 'ready' | 'missing');
-              setPage(1);
-            }}
-            className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
-          >
-            <option value="">Joined Gate: All</option>
-            <option value="ready">Ready for Joined (All Mandatory Met)</option>
-            <option value="missing">Missing Mandatory Fields</option>
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#475569]">
-            <label className="flex items-center gap-1.5">
-              <span>Interview Sent From:</span>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="px-2 py-1 text-xs border border-[#CBD5E1] rounded bg-white"
-              />
-            </label>
-            <label className="flex items-center gap-1.5">
-              <span>To:</span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="px-2 py-1 text-xs border border-[#CBD5E1] rounded bg-white"
-              />
-            </label>
-            <label className="inline-flex items-center gap-1.5 font-medium text-[#DC2626] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={overdueOnly}
-                onChange={(e) => {
-                  setOverdueOnly(e.target.checked);
-                  setPage(1);
-                }}
-                className="accent-[#DC2626]"
-              />
-              Overdue / Alerts Only
-            </label>
+            <select
+              aria-label="Filter by processing agent"
+              value={agentFilter}
+              onChange={(e) => {
+                setAgentFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Processing Agents</option>
+              {agents.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by mode of hiring"
+              value={methodFilter}
+              onChange={(e) => {
+                setMethodFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Modes of Hiring</option>
+              <option value="Overseas">Overseas</option>
+              <option value="Local Transfer">Local Transfer</option>
+              {methods
+                .filter((m) => m !== 'Overseas' && m !== 'Local Transfer')
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+            </select>
+            <select
+              aria-label="Filter by final status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">All Final Statuses</option>
+              {statuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by Newly Joined mandatory readiness"
+              value={transferFilter}
+              onChange={(e) => {
+                setTransferFilter(e.target.value as '' | 'ready' | 'missing');
+                setPage(1);
+              }}
+              className="px-2.5 py-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg"
+            >
+              <option value="">Joined Gate: All</option>
+              <option value="ready">Ready for Joined (All Mandatory Met)</option>
+              <option value="missing">Missing Mandatory Fields</option>
+            </select>
           </div>
-          {activeFilterChips.length > 0 && (
+        )}
+
+        {!isDepartmentOnlyUser && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#475569]">
+              <label className="flex items-center gap-1.5">
+                <span>Interview Sent From:</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="px-2 py-1 text-xs border border-[#CBD5E1] rounded bg-white"
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span>To:</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="px-2 py-1 text-xs border border-[#CBD5E1] rounded bg-white"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 font-medium text-[#DC2626] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={overdueOnly}
+                  onChange={(e) => {
+                    setOverdueOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="accent-[#DC2626]"
+                />
+                Overdue / Alerts Only
+              </label>
+            </div>
+            {activeFilterChips.length > 0 && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
+              >
+                Reset All Filters
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Current Active Filters Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F1F5F9] text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-[#64748B]">Current Filters:</span>
+            {activeFilterChips.length === 0 ? (
+              <span className="text-[#94A3B8]">
+                {isDepartmentOnlyUser
+                  ? `Showing all active Underprocess candidates for ${userDept}`
+                  : 'None (Showing all active Underprocess candidates across all groups)'}
+              </span>
+            ) : (
+              activeFilterChips.map((chip) => (
+                <span
+                  key={chip.key}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FFF4ED] text-[#9A3412] border border-[#FED7AA] rounded font-medium"
+                >
+                  <span>{chip.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      chip.clear();
+                      setPage(1);
+                    }}
+                    aria-label={`Remove ${chip.label}`}
+                    className="hover:text-[#111111] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+          {isDepartmentOnlyUser && activeFilterChips.length > 0 && (
             <button
               type="button"
               onClick={resetAllFilters}
               className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
             >
-              Reset All Filters
+              Reset Filters
             </button>
-          )}
-        </div>
-
-        {/* Current Active Filters Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#F1F5F9] text-[11px]">
-          <span className="font-semibold text-[#64748B]">Current Filters:</span>
-          {activeFilterChips.length === 0 ? (
-            <span className="text-[#94A3B8]">
-              None (Showing all active Underprocess candidates across all 6 groups)
-            </span>
-          ) : (
-            activeFilterChips.map((chip) => (
-              <span
-                key={chip.key}
-                className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FFF4ED] text-[#9A3412] border border-[#FED7AA] rounded font-medium"
-              >
-                <span>{chip.label}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    chip.clear();
-                    setPage(1);
-                  }}
-                  aria-label={`Remove ${chip.label}`}
-                  className="hover:text-[#111111] cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))
           )}
         </div>
       </div>
@@ -1258,7 +1614,7 @@ export function UnderprocessModule({
       {/* Data Table */}
       <div className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
         <ScrollableTableWrapper
-          watchKey={`${sectionFilter}-${activeColumns.length}-${page}-${pageRows.length}`}
+          watchKey={`${isDepartmentOnlyUser ? 'dept' : sectionFilter}-${activeColumns.length}-${page}-${pageRows.length}`}
           ariaLabel="Underprocess table horizontal scrollbar"
         >
           {(() => {
@@ -1267,18 +1623,20 @@ export function UnderprocessModule({
             return (
               <table className="w-full text-xs border-collapse">
                 <thead className="sticky top-0 z-20">
-                  {/* Group Section Header Row */}
-                  <tr>
-                    {visibleGroupSpans.map((span) => (
-                      <th
-                        key={span.key}
-                        colSpan={span.count}
-                        className={`px-3 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider border-r border-white/15 whitespace-nowrap ${span.headerBg}`}
-                      >
-                        {span.label}
-                      </th>
-                    ))}
-                  </tr>
+                  {/* Group Section Header Row (Recruitment / Admin only) */}
+                  {!isDepartmentOnlyUser && (
+                    <tr>
+                      {visibleGroupSpans.map((span) => (
+                        <th
+                          key={span.key}
+                          colSpan={span.count}
+                          className={`px-3 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider border-r border-white/15 whitespace-nowrap ${span.headerBg}`}
+                        >
+                          {span.label}
+                        </th>
+                      ))}
+                    </tr>
+                  )}
                   {/* Column Header Row */}
                   <tr className="bg-[#F6F6F6] border-b border-[#E3E3E3] text-[#64748B]">
                     {activeColumns.map((col) => {
@@ -1339,7 +1697,9 @@ export function UnderprocessModule({
                         className="px-6 py-12 text-center text-[#64748B]"
                       >
                         {activeUnderprocess.length === 0
-                          ? 'No candidates in Underprocess yet. Click Add Candidate or Import Excel to get started.'
+                          ? isDepartmentOnlyUser
+                            ? 'No candidates are currently under process for your department.'
+                            : 'No candidates in Underprocess yet. Click Add Candidate or Import Excel to get started.'
                           : 'No candidates match the selected search and filters.'}
                       </td>
                     </tr>
@@ -1409,7 +1769,7 @@ export function UnderprocessModule({
         )}
       </div>
 
-      {modalCandidate !== undefined && (
+      {!isDepartmentOnlyUser && modalCandidate !== undefined && (
         <CandidateProfileModal
           candidate={modalCandidate}
           initialTab={modalInitialTab}
@@ -1421,6 +1781,237 @@ export function UnderprocessModule({
           }}
         />
       )}
+
+      {/* Read-Only Department Hiring Progress Modal */}
+      {isDepartmentOnlyUser && deptPreviewCandidate && (() => {
+        const progress = computeHiringProgress(deptPreviewCandidate);
+        const mode = progress.mode;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-[#1E1E22]/65 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dept-underprocess-modal-title"
+            onClick={() => setDeptPreviewCandidate(null)}
+          >
+            <div
+              className="w-full max-w-xl bg-white border border-[#E3E3E3] rounded-2xl shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3
+                      id="dept-underprocess-modal-title"
+                      className="font-display text-base font-bold truncate"
+                    >
+                      {deptPreviewCandidate.name}
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                        mode === 'Local Transfer'
+                          ? 'bg-[#FF6900]/20 text-[#FFD2B3] border-[#FF6900]/40'
+                          : 'bg-blue-500/20 text-blue-200 border-blue-400/40'
+                      }`}
+                    >
+                      {mode}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#D4D4D8] mt-0.5 truncate">
+                    {resolveCandidatePositionApplied(deptPreviewCandidate, positionAppliedLookup) ||
+                      'Position Not Specified'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeptPreviewCandidate(null)}
+                  aria-label="Close hiring progress overview"
+                  className="p-1.5 text-[#A1A1AA] hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5 bg-[#F8FAFC]">
+                {/* Limited Department Candidate Fields */}
+                <div className="grid grid-cols-2 gap-3.5 bg-white border border-[#E2E8F0] rounded-xl p-4">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Position Applied
+                    </p>
+                    <p className="text-xs font-semibold text-[#0F172A] mt-0.5">
+                      {resolveCandidatePositionApplied(deptPreviewCandidate, positionAppliedLookup) ||
+                        '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Nationality
+                    </p>
+                    <p className="text-xs font-semibold text-[#0F172A] mt-0.5">
+                      {deptPreviewCandidate.nationality || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Project
+                    </p>
+                    <p className="text-xs font-semibold text-[#0F172A] mt-0.5">
+                      {deptPreviewCandidate.projectProposed || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Driver License
+                    </p>
+                    <p className="text-xs font-semibold text-[#0F172A] mt-0.5">
+                      {deptPreviewCandidate.drivingLicense || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Mode of Hiring
+                    </p>
+                    <p className="text-xs font-semibold text-[#0F172A] mt-0.5">{mode}</p>
+                  </div>
+                  <div>
+                    {(() => {
+                      const etaHealth = getEtaHealthStatus(deptPreviewCandidate);
+                      const rem = computeRemainingSuggestedEta(deptPreviewCandidate);
+                      const displayDate = rem.isCompleted
+                        ? deptPreviewCandidate.joinedDate || deptPreviewCandidate.tentativeTravelDate
+                        : deptPreviewCandidate.tentativeTravelDate ||
+                          (deptPreviewCandidate.processMethod ? rem.suggestedDate : '');
+                      return (
+                        <>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                            {rem.isReportInOfficeReady ? 'Report in Office (ETA)' : 'ETA'}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {rem.isCompleted ? (
+                              <>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-bold rounded bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Completed
+                                </span>
+                                {displayDate && (
+                                  <span className="text-xs font-mono text-[#475569]">
+                                    ({displayDate})
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <p className="text-xs font-mono font-semibold text-[#0F172A]">
+                                  {displayDate || '—'}
+                                </p>
+                                {rem.isReportInOfficeReady ? (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                                    Report in Office
+                                  </span>
+                                ) : !deptPreviewCandidate.tentativeTravelDate && displayDate ? (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569]">
+                                    Est. {rem.remainingWeeks} wk{rem.remainingWeeks === 1 ? '' : 's'}
+                                  </span>
+                                ) : etaHealth.state === 'overdue' ? (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]">
+                                    {etaHealth.label}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]">
+                                    {rem.remainingWeeks} wk{rem.remainingWeeks === 1 ? '' : 's'} est.
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Hiring Status Percentage & Step Checklist */}
+                <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      Hiring Progress ({mode})
+                    </p>
+                    {progress.isCompleted ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] rounded">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        100% Completed
+                      </span>
+                    ) : (
+                      <span className="text-sm font-mono font-bold text-[#C84D00]">
+                        {progress.percent}% ({progress.completedCount}/{progress.totalCount})
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="w-full h-2.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        progress.isCompleted
+                          ? 'bg-[#16A34A]'
+                          : progress.percent > 0
+                            ? 'bg-[#FF6900]'
+                            : 'bg-[#CBD5E1]'
+                      }`}
+                      style={{ width: `${progress.percent}%` }}
+                    />
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {progress.steps.map((step, i) => (
+                      <div
+                        key={step.key}
+                        className={`px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${
+                          step.satisfied
+                            ? 'bg-[#F0FDF4] border-[#BBF7D0]'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                              step.satisfied
+                                ? 'bg-[#16A34A] text-white'
+                                : 'bg-[#E2E8F0] text-[#475569]'
+                            }`}
+                          >
+                            {step.satisfied ? <Check className="w-3 h-3" /> : i + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#0F172A]">{step.label}</p>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold shrink-0 ${
+                            step.satisfied ? 'text-[#15803D]' : 'text-[#64748B]'
+                          }`}
+                        >
+                          {step.currentValue}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-6 py-3.5 bg-white border-t border-[#E3E3E3] flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDeptPreviewCandidate(null)}
+                  className="px-4 py-2 text-xs font-semibold text-[#334155] bg-[#F6F6F6] hover:bg-[#EAEAEA] border border-[#E3E3E3] rounded-lg cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

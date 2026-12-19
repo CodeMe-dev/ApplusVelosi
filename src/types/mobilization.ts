@@ -20,7 +20,9 @@ export const USER_ROLES: UserRole[] = [
 export type ModuleKey =
   | 'dashboard'
   | 'cv_tracker'
+  | 'candidate_interview'
   | 'recruitment_plan'
+  | 'manpower_request'
   | 'underprocess'
   | 'newly_joined'
   | 'closed_applicant'
@@ -223,6 +225,7 @@ export interface CandidateBaseFields {
   oecClearance: string;
   immigrationClearance: string;
   passportDispatchDate: string;
+  ticketStatus: string;
   tentativeTravelDate: string;
   finalRemarks: string;
   eLearningSentDate: string;
@@ -323,6 +326,7 @@ export type MasterDataCategory =
   | 'visa_status'
   | 'oec_clearance'
   | 'immigration_clearance'
+  | 'ticket_status'
   | 'elearning_status'
   | 'driving_license'
   | 'final_status'
@@ -336,7 +340,7 @@ export const MASTER_DATA_CATEGORIES: Array<{ key: MasterDataCategory; label: str
   { key: 'nationalities', label: 'Nationalities' },
   { key: 'projects', label: 'Project Names' },
   { key: 'sources', label: 'Recruitment Sources' },
-  { key: 'process_methods', label: 'Process Methods' },
+  { key: 'process_methods', label: 'Mode of Hiring / Process Methods' },
   { key: 'processing_agents', label: 'Processing Agents' },
   { key: 'bi_status', label: 'BI Status' },
   { key: 'medical_status', label: 'Medical Status' },
@@ -348,6 +352,7 @@ export const MASTER_DATA_CATEGORIES: Array<{ key: MasterDataCategory; label: str
   { key: 'visa_status', label: 'Visa Status' },
   { key: 'oec_clearance', label: 'OEC Clearance' },
   { key: 'immigration_clearance', label: 'Immigration Clearance' },
+  { key: 'ticket_status', label: 'Ticket Status' },
   { key: 'elearning_status', label: 'E-Learning Status' },
   { key: 'driving_license', label: 'Driving License' },
   { key: 'final_status', label: 'Final Status' },
@@ -457,6 +462,7 @@ export const EMPTY_CANDIDATE_FIELDS: CandidateBaseFields = {
   oecClearance: '',
   immigrationClearance: '',
   passportDispatchDate: '',
+  ticketStatus: '',
   tentativeTravelDate: '',
   finalRemarks: '',
   eLearningSentDate: '',
@@ -568,11 +574,20 @@ export interface CandidateOverdueAction {
 }
 
 export type TransferMandatoryFieldKey =
+  | 'name'
+  | 'department'
+  | 'positionDisc'
+  | 'nationality'
+  | 'projectProposed'
+  | 'drivingLicense'
+  | 'processMethod'
+  | 'tentativeTravelDate'
   | 'salt'
   | 'biStatus'
   | 'medicalStatus'
   | 'biometric'
   | 'visaStatus'
+  | 'ticketStatus'
   | 'eLearningDone';
 
 export interface TransferMandatoryField {
@@ -586,13 +601,42 @@ export interface TransferChecklistItem extends TransferMandatoryField {
   satisfied: boolean;
 }
 
+export const RECRUITMENT_REQUIRED_PROFILE_FIELDS: TransferMandatoryField[] = [
+  { field: 'name', label: 'Name', tab: 'basic' },
+  { field: 'department', label: 'Department', tab: 'basic' },
+  { field: 'positionDisc', label: 'Position Applied', tab: 'basic' },
+  { field: 'nationality', label: 'Nationality', tab: 'basic' },
+  { field: 'projectProposed', label: 'Project', tab: 'basic' },
+  { field: 'drivingLicense', label: 'Driver License', tab: 'basic' },
+  {
+    field: 'processMethod',
+    label: 'Mode of Hiring',
+    tab: 'basic',
+    requirementText: 'Overseas or Local Transfer',
+  },
+  { field: 'tentativeTravelDate', label: 'ETA', tab: 'basic' },
+];
+
 export const TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
-  { field: 'salt', label: 'SALT', tab: 'basic' },
-  { field: 'biStatus', label: 'BI Status', tab: 'bi_medical' },
-  { field: 'medicalStatus', label: 'Medical Status', tab: 'bi_medical' },
-  { field: 'biometric', label: 'Biometric', tab: 'biometric_other' },
-  { field: 'visaStatus', label: 'Visa Status', tab: 'visa_passport' },
-  { field: 'eLearningDone', label: 'E-Learning Done', tab: 'elearning_tentative' },
+  { field: 'biStatus', label: 'BI Status', tab: 'bi_medical', requirementText: 'Not Empty' },
+  {
+    field: 'medicalStatus',
+    label: 'Medical Status',
+    tab: 'bi_medical',
+    requirementText: 'Fit to Work',
+  },
+  {
+    field: 'visaStatus',
+    label: 'Visa Status',
+    tab: 'visa_passport',
+    requirementText: 'Visa Stamped',
+  },
+  {
+    field: 'ticketStatus',
+    label: 'Ticket Status',
+    tab: 'elearning_tentative',
+    requirementText: 'Ticket Issued',
+  },
 ];
 
 export const LOCAL_TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
@@ -600,13 +644,13 @@ export const LOCAL_TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
     field: 'biStatus',
     label: 'BI Status',
     tab: 'bi_medical',
-    requirementText: 'Finished (Cleared / Completed)',
+    requirementText: 'Not Empty',
   },
   {
     field: 'medicalStatus',
     label: 'Medical Status',
     tab: 'bi_medical',
-    requirementText: 'Medically Fit',
+    requirementText: 'Fit to Work',
   },
   {
     field: 'eLearningDone',
@@ -616,10 +660,22 @@ export const LOCAL_TRANSFER_MANDATORY_FIELDS: TransferMandatoryField[] = [
   },
 ];
 
+export type HiringMode = 'Overseas' | 'Local Transfer';
+
 export function isLocalTransferCandidate(
   c: Pick<CandidateBaseFields, 'processMethod'>
 ): boolean {
-  return (c.processMethod || '').trim().toLowerCase().includes('local transfer');
+  return (c.processMethod || '').trim().toLowerCase().includes('local');
+}
+
+export function getCandidateHiringMode(
+  c: Pick<CandidateBaseFields, 'processMethod'>
+): HiringMode {
+  return isLocalTransferCandidate(c) ? 'Local Transfer' : 'Overseas';
+}
+
+export function isBiStatusProvided(biStatus: string): boolean {
+  return Boolean((biStatus || '').trim());
 }
 
 export function isBiStatusFinished(biStatus: string): boolean {
@@ -643,31 +699,787 @@ export function isBiStatusFinished(biStatus: string): boolean {
   return !unfinished.has(v);
 }
 
-export function getTransferMandatoryChecklist(
-  c: Pick<CandidateBaseFields, TransferMandatoryFieldKey | 'processMethod'>
-): TransferChecklistItem[] {
-  if (isLocalTransferCandidate(c)) {
-    return LOCAL_TRANSFER_MANDATORY_FIELDS.map((item) => {
-      let satisfied = false;
-      if (item.field === 'biStatus') {
-        satisfied = isBiStatusFinished(c.biStatus);
-      } else if (item.field === 'medicalStatus') {
-        satisfied = (c.medicalStatus || '').trim().toLowerCase() === 'medically fit';
-      } else if (item.field === 'eLearningDone') {
-        satisfied = (c.eLearningDone || '').trim().toLowerCase() === 'completed';
-      }
-      return { ...item, satisfied };
-    });
+export function isMedicalFitToWork(
+  c: Pick<CandidateBaseFields, 'medicalStatus' | 'medicalResult'>
+): boolean {
+  const status = (c.medicalStatus || '').trim().toLowerCase();
+  const result = (c.medicalResult || '').trim().toLowerCase();
+  const statusFit = Boolean(status) && !status.includes('unfit') && status.includes('fit');
+  const resultFit = Boolean(result) && !result.includes('unfit') && result.includes('fit');
+  return statusFit || resultFit;
+}
+
+export function isVisaStamped(
+  c: Pick<CandidateBaseFields, 'visaStatus' | 'visaStampedDate'>
+): boolean {
+  const status = (c.visaStatus || '').trim().toLowerCase();
+  return Boolean((c.visaStampedDate || '').trim()) || status.includes('stamp');
+}
+
+export function isTicketIssued(
+  c: Pick<CandidateBaseFields, 'ticketStatus'>
+): boolean {
+  const v = (c.ticketStatus || '').trim().toLowerCase();
+  if (!v) return false;
+  if (v.includes('not issued') || v.includes('pending') || v.includes('cancel') || v === 'no') {
+    return false;
+  }
+  return (
+    v.includes('issued') ||
+    v.includes('booked') ||
+    v.includes('confirmed') ||
+    v.includes('done') ||
+    v.includes('complete') ||
+    v === 'yes'
+  );
+}
+
+export function isELearningCompleted(
+  c: Pick<CandidateBaseFields, 'eLearningDone'>
+): boolean {
+  const v = (c.eLearningDone || '').trim().toLowerCase();
+  if (!v) return false;
+  if (v.includes('not') || v.includes('pending') || v.includes('in progress') || v === 'sent') {
+    return false;
+  }
+  return v.includes('complete') || v.includes('done') || v === 'yes';
+}
+
+export function isCandidateJoined(
+  c: Pick<CandidateBaseFields, 'joinedDate' | 'finalStatus'> & {
+    recordStatus?: CandidateRecord['recordStatus'];
+  }
+): boolean {
+  if (c.recordStatus === 'Transferred') return true;
+  if ((c.joinedDate || '').trim()) return true;
+  const fs = (c.finalStatus || '').trim().toLowerCase();
+  return fs === 'joined' || fs === 'hired' || fs === 'completed';
+}
+
+export interface HiringProgressStep {
+  key: 'bi' | 'medical' | 'visa' | 'ticket' | 'elearning' | 'joining';
+  label: string;
+  shortLabel: string;
+  requirementText: string;
+  satisfied: boolean;
+  field: keyof CandidateBaseFields;
+  tab: CandidateModalTabKey;
+  currentValue: string;
+}
+
+export interface HiringProgressSummary {
+  mode: HiringMode;
+  steps: HiringProgressStep[];
+  completedCount: number;
+  totalCount: number;
+  percent: number;
+  isCompleted: boolean;
+}
+
+export function computeHiringProgress(
+  c: Pick<
+    CandidateBaseFields,
+    | 'processMethod'
+    | 'biStatus'
+    | 'medicalStatus'
+    | 'medicalResult'
+    | 'visaStatus'
+    | 'visaStampedDate'
+    | 'ticketStatus'
+    | 'eLearningDone'
+    | 'joinedDate'
+    | 'finalStatus'
+  > & { recordStatus?: CandidateRecord['recordStatus'] }
+): HiringProgressSummary {
+  const mode = getCandidateHiringMode(c);
+  const biDone = isBiStatusProvided(c.biStatus);
+  const medicalDone = isMedicalFitToWork(c);
+  const joinedDone = isCandidateJoined(c);
+
+  const steps: HiringProgressStep[] =
+    mode === 'Local Transfer'
+      ? [
+          {
+            key: 'bi',
+            label: 'Background Check (BI)',
+            shortLabel: 'BI',
+            requirementText: 'Not empty',
+            satisfied: biDone,
+            field: 'biStatus',
+            tab: 'bi_medical',
+            currentValue: c.biStatus || 'Pending',
+          },
+          {
+            key: 'medical',
+            label: 'Medical',
+            shortLabel: 'Medical',
+            requirementText: 'Fit to Work',
+            satisfied: medicalDone,
+            field: 'medicalStatus',
+            tab: 'bi_medical',
+            currentValue: c.medicalStatus || c.medicalResult || 'Pending',
+          },
+          {
+            key: 'elearning',
+            label: 'E-Learning',
+            shortLabel: 'E-Learning',
+            requirementText: 'Completed',
+            satisfied: isELearningCompleted(c),
+            field: 'eLearningDone',
+            tab: 'elearning_tentative',
+            currentValue: c.eLearningDone || 'Pending',
+          },
+          {
+            key: 'joining',
+            label: 'Joining',
+            shortLabel: 'Joining',
+            requirementText: 'Joined',
+            satisfied: joinedDone,
+            field: 'joinedDate',
+            tab: 'final_status',
+            currentValue: c.joinedDate || (joinedDone ? 'Joined' : 'Pending'),
+          },
+        ]
+      : [
+          {
+            key: 'bi',
+            label: 'Background Check (BI)',
+            shortLabel: 'BI',
+            requirementText: 'Not empty',
+            satisfied: biDone,
+            field: 'biStatus',
+            tab: 'bi_medical',
+            currentValue: c.biStatus || 'Pending',
+          },
+          {
+            key: 'medical',
+            label: 'Medical',
+            shortLabel: 'Medical',
+            requirementText: 'Fit to Work',
+            satisfied: medicalDone,
+            field: 'medicalStatus',
+            tab: 'bi_medical',
+            currentValue: c.medicalStatus || c.medicalResult || 'Pending',
+          },
+          {
+            key: 'visa',
+            label: 'Visa Status',
+            shortLabel: 'Visa',
+            requirementText: 'Stamped',
+            satisfied: isVisaStamped(c),
+            field: 'visaStatus',
+            tab: 'visa_passport',
+            currentValue: c.visaStatus || (c.visaStampedDate ? `Stamped (${c.visaStampedDate})` : 'Pending'),
+          },
+          {
+            key: 'ticket',
+            label: 'Ticket Issued',
+            shortLabel: 'Ticket',
+            requirementText: 'Issued',
+            satisfied: isTicketIssued(c),
+            field: 'ticketStatus',
+            tab: 'elearning_tentative',
+            currentValue: c.ticketStatus || 'Pending',
+          },
+          {
+            key: 'joining',
+            label: 'Joining',
+            shortLabel: 'Joining',
+            requirementText: 'Joined',
+            satisfied: joinedDone,
+            field: 'joinedDate',
+            tab: 'final_status',
+            currentValue: c.joinedDate || (joinedDone ? 'Joined' : 'Pending'),
+          },
+        ];
+
+  const completedCount = steps.filter((s) => s.satisfied).length;
+  const totalCount = steps.length;
+  const percent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  return {
+    mode,
+    steps,
+    completedCount,
+    totalCount,
+    percent,
+    isCompleted: completedCount === totalCount,
+  };
+}
+
+/**
+ * Mobilization ETA timeline baselines:
+ * - Local Transfer: 4 weeks (28 days) = 1w BI + 1w Medical + 1w E-Learning + 1w Joining Formalities
+ * - Overseas: ~2 months (60 days) = 1w BI + 1w Medical + ~4w Attestation/Biometrics/Visa + 1w Ticket + 1w Joining
+ */
+export const LOCAL_TRANSFER_ETA_DAYS = 28; // 4 weeks (1w BI + 1w Medical + 1w E-Learning + 1w Joining)
+export const OVERSEAS_ETA_DAYS = 56; // 8 weeks / ~2 months (1w BI + 1w Medical + 4w Visa/Other + 1w Ticket + 1w Joining)
+
+export const ETA_REVISION_REASON_PRESETS = [
+  'Notice Period',
+  'Medical Re-test / Follow-up',
+  'Visa / Embassy Delay',
+  'Iqama Transfer Delay',
+  'BI Verification Delay',
+  'Ticket / Flight Rescheduled',
+  'Early Mobilization',
+] as const;
+
+function parseYmdDate(input: string): Date | null {
+  const s = (input || '').trim();
+  if (!s) return null;
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]) - 1;
+    const d = Number(isoMatch[3]);
+    const dt = new Date(Date.UTC(y, m, d));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()));
+}
+
+function formatUtcYmd(dt: Date): string {
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const base = parseYmdDate(isoDate) ?? parseYmdDate(getTodayIsoDate())!;
+  const next = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+  return formatUtcYmd(next);
+}
+
+export interface BaselineEtaInfo {
+  mode: HiringMode;
+  anchorDate: string;
+  durationDays: number;
+  durationLabel: string;
+  etaDate: string;
+}
+
+export function computeBaselineEta(
+  c: Pick<CandidateBaseFields, 'processMethod' | 'interviewResultSentDate'>,
+  fallbackAnchorIso?: string
+): BaselineEtaInfo {
+  const mode = getCandidateHiringMode(c);
+  const parsedInterview = parseYmdDate(c.interviewResultSentDate);
+  const anchorDate = parsedInterview
+    ? formatUtcYmd(parsedInterview)
+    : fallbackAnchorIso && parseYmdDate(fallbackAnchorIso)
+      ? formatUtcYmd(parseYmdDate(fallbackAnchorIso)!)
+      : getTodayIsoDate();
+  const durationDays = mode === 'Local Transfer' ? LOCAL_TRANSFER_ETA_DAYS : OVERSEAS_ETA_DAYS;
+  const durationLabel =
+    mode === 'Local Transfer' ? '4 wks (1m)' : '8 wks (~2m)';
+  return {
+    mode,
+    anchorDate,
+    durationDays,
+    durationLabel,
+    etaDate: addDaysToIsoDate(anchorDate, durationDays),
+  };
+}
+
+export interface RemainingEtaStepItem {
+  label: string;
+  weeks: number;
+}
+
+export interface RemainingEtaSuggestion {
+  mode: HiringMode;
+  remainingDays: number;
+  remainingWeeks: number;
+  suggestedDate: string;
+  pendingLabels: string[];
+  remainingSteps: RemainingEtaStepItem[];
+  isReportInOfficeReady: boolean;
+  isCompleted: boolean;
+}
+
+export function computeRemainingSuggestedEta(
+  c: Pick<
+    CandidateBaseFields,
+    | 'processMethod'
+    | 'biStatus'
+    | 'medicalStatus'
+    | 'medicalResult'
+    | 'visaStatus'
+    | 'visaStampedDate'
+    | 'ticketStatus'
+    | 'eLearningDone'
+    | 'joinedDate'
+    | 'finalStatus'
+  > & { recordStatus?: CandidateRecord['recordStatus'] },
+  todayIso = getTodayIsoDate()
+): RemainingEtaSuggestion {
+  const progress = computeHiringProgress(c);
+  const joinedDone = isCandidateJoined(c);
+  if (joinedDone || progress.isCompleted) {
+    return {
+      mode: progress.mode,
+      remainingDays: 0,
+      remainingWeeks: 0,
+      suggestedDate: c.joinedDate || todayIso,
+      pendingLabels: [],
+      remainingSteps: [],
+      isReportInOfficeReady: false,
+      isCompleted: true,
+    };
   }
 
-  return TRANSFER_MANDATORY_FIELDS.map((item) => ({
+  let remainingWeeks = 0;
+  const pendingLabels: string[] = [];
+  const remainingSteps: RemainingEtaStepItem[] = [];
+  for (const step of progress.steps) {
+    if (step.satisfied) continue;
+    const weeks =
+      progress.mode === 'Overseas' && step.key === 'visa'
+        ? 4 // Attestation, biometrics & embassy visa stamping (~4 weeks)
+        : 1; // 1w per remaining milestone (BI, Medical, E-Learning, Ticket, Joining)
+    remainingWeeks += weeks;
+    pendingLabels.push(step.shortLabel);
+    remainingSteps.push({ label: step.shortLabel, weeks });
+  }
+
+  const preJoiningSteps = progress.steps.filter((s) => s.key !== 'joining');
+  const allPreJoiningDone = preJoiningSteps.every((s) => s.satisfied);
+  const isReportInOfficeReady =
+    progress.mode === 'Overseas'
+      ? isTicketIssued(c) || allPreJoiningDone
+      : allPreJoiningDone;
+
+  // Once Ticket is Issued (Overseas) or BI+Medical+E-Learning are done (Local), only Report in Office / Joining remains (1w default)
+  const effectiveWeeks = isReportInOfficeReady ? 1 : Math.max(1, remainingWeeks);
+  const remainingDays = effectiveWeeks * 7;
+
+  return {
+    mode: progress.mode,
+    remainingDays,
+    remainingWeeks: effectiveWeeks,
+    suggestedDate: addDaysToIsoDate(todayIso, remainingDays),
+    pendingLabels,
+    remainingSteps,
+    isReportInOfficeReady,
+    isCompleted: false,
+  };
+}
+
+export interface EtaHealthStatus {
+  state: 'completed' | 'missing' | 'overdue' | 'due_soon' | 'on_track';
+  daysRemaining: number | null;
+  label: string;
+}
+
+export function getEtaHealthStatus(
+  c: Pick<CandidateBaseFields, 'tentativeTravelDate' | 'joinedDate' | 'finalStatus'> & {
+    recordStatus?: CandidateRecord['recordStatus'];
+  },
+  todayIso = getTodayIsoDate()
+): EtaHealthStatus {
+  if (isCandidateJoined(c)) {
+    return { state: 'completed', daysRemaining: 0, label: 'Completed' };
+  }
+  const etaDt = parseYmdDate(c.tentativeTravelDate);
+  if (!etaDt) {
+    return { state: 'missing', daysRemaining: null, label: 'No ETA' };
+  }
+  const todayDt = parseYmdDate(todayIso)!;
+  const diffDays = Math.round((etaDt.getTime() - todayDt.getTime()) / (24 * 60 * 60 * 1000));
+  if (diffDays < 0) {
+    return {
+      state: 'overdue',
+      daysRemaining: diffDays,
+      label: `Overdue ${Math.abs(diffDays)}d`,
+    };
+  }
+  if (diffDays === 0) {
+    return { state: 'due_soon', daysRemaining: 0, label: 'Due Today' };
+  }
+  if (diffDays <= 7) {
+    return { state: 'due_soon', daysRemaining: diffDays, label: `In ${diffDays}d` };
+  }
+  return { state: 'on_track', daysRemaining: diffDays, label: `In ${diffDays}d` };
+}
+
+export interface PositionAppliedLookup {
+  byMobilizedId: Map<string, string>;
+  byNameAndDept: Map<string, string>;
+  byName: Map<string, string>;
+}
+
+function normPositionMatchKey(val: string): string {
+  return (val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function buildPositionAppliedLookup(
+  cvRows: Array<
+    Pick<CVTrackerRecord, 'mobilizedCandidateId' | 'candidateName' | 'departments' | 'positionApplied'>
+  >
+): PositionAppliedLookup {
+  const byMobilizedId = new Map<string, string>();
+  const byNameAndDept = new Map<string, string>();
+  const byName = new Map<string, string>();
+
+  for (const row of cvRows) {
+    const pos = (row.positionApplied || '').trim();
+    if (!pos) continue;
+    if (row.mobilizedCandidateId) {
+      byMobilizedId.set(row.mobilizedCandidateId, pos);
+    }
+    const nameKey = normPositionMatchKey(row.candidateName);
+    if (!nameKey) continue;
+    if (!byName.has(nameKey)) {
+      byName.set(nameKey, pos);
+    }
+    const deptTokens = (row.departments || '')
+      .split(/[,;/|]+/)
+      .map((d) => normPositionMatchKey(d))
+      .filter(Boolean);
+    for (const d of deptTokens) {
+      const key = `${nameKey}::${d}`;
+      if (!byNameAndDept.has(key)) {
+        byNameAndDept.set(key, pos);
+      }
+    }
+  }
+
+  return { byMobilizedId, byNameAndDept, byName };
+}
+
+export function resolveCandidatePositionApplied(
+  candidate: { id?: string; name: string; department?: string; positionDisc?: string },
+  lookup: PositionAppliedLookup
+): string {
+  if (candidate.id) {
+    const linked = lookup.byMobilizedId.get(candidate.id);
+    if (linked) return linked;
+  }
+  const nameKey = normPositionMatchKey(candidate.name);
+  if (nameKey) {
+    const deptKey = normPositionMatchKey(candidate.department || '');
+    if (deptKey) {
+      const exactDept = lookup.byNameAndDept.get(`${nameKey}::${deptKey}`);
+      if (exactDept) return exactDept;
+    }
+    const matchedByName = lookup.byName.get(nameKey);
+    if (matchedByName) return matchedByName;
+  }
+  return (candidate.positionDisc || '').trim();
+}
+
+export interface DepartmentPipelineExclusionSets {
+  unavailableCandidateIds: Set<string>;
+  unavailableCandidateNames: Set<string>;
+}
+
+export function buildDepartmentPipelineExclusionSets(sources: {
+  candidates: Array<Pick<CandidateRecord, 'id' | 'name'>>;
+  newlyJoined: Array<Pick<NewlyJoinedRecord, 'id' | 'name'>>;
+  closedApplicants: Array<Pick<ClosedApplicantRecord, 'id' | 'name'>>;
+}): DepartmentPipelineExclusionSets {
+  const unavailableCandidateIds = new Set<string>();
+  const unavailableCandidateNames = new Set<string>();
+
+  for (const c of sources.candidates) {
+    if (c.id) unavailableCandidateIds.add(c.id);
+    const n = normPositionMatchKey(c.name);
+    if (n) unavailableCandidateNames.add(n);
+  }
+  for (const nj of sources.newlyJoined) {
+    if (nj.id) unavailableCandidateIds.add(nj.id);
+    const n = normPositionMatchKey(nj.name);
+    if (n) unavailableCandidateNames.add(n);
+  }
+  for (const cl of sources.closedApplicants) {
+    if (cl.id) unavailableCandidateIds.add(cl.id);
+    const n = normPositionMatchKey(cl.name);
+    if (n) unavailableCandidateNames.add(n);
+  }
+
+  return { unavailableCandidateIds, unavailableCandidateNames };
+}
+
+export type InterviewQueueStatus =
+  | ''
+  | 'Pending Arrangement'
+  | 'Confirmed'
+  | 'Completed';
+
+export type InterviewStageType = '' | 'Internal Interview' | 'Client Interview';
+
+export type InterviewDeliveryMode = '' | 'Online' | 'Face-to-Face';
+
+export function isCandidateInInterviewQueue(r: CVTrackerRecord): boolean {
+  if (r.mobilizedCandidateId) return false;
+  const qStatus = (r.interviewQueueStatus || '').trim();
+  if (
+    qStatus === 'Pending Arrangement' ||
+    qStatus === 'Confirmed' ||
+    qStatus === 'Completed'
+  ) {
+    return true;
+  }
+  // Backward compatibility for records lined up before interviewQueueStatus existed
+  const deptStatus = (r.interviewStatusDept || '').trim().toLowerCase();
+  if (
+    deptStatus.startsWith('interview requested by dept') ||
+    deptStatus.startsWith('scheduled (')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveCandidateInterviewQueueStatus(
+  r: CVTrackerRecord
+): Exclude<InterviewQueueStatus, ''> {
+  const qStatus = (r.interviewQueueStatus || '').trim();
+  if (
+    qStatus === 'Pending Arrangement' ||
+    qStatus === 'Confirmed' ||
+    qStatus === 'Completed'
+  ) {
+    return qStatus;
+  }
+  const deptStatus = (r.interviewStatusDept || '').trim().toLowerCase();
+  if (deptStatus.startsWith('scheduled (')) {
+    return 'Confirmed';
+  }
+  return 'Pending Arrangement';
+}
+
+export function resolveCandidateInterviewType(
+  r: CVTrackerRecord
+): Exclude<InterviewStageType, ''> {
+  const explicit = (r.interviewType || '').trim();
+  if (explicit === 'Internal Interview' || explicit === 'Client Interview') {
+    return explicit;
+  }
+  const clientStatus = (r.interviewStatusClient || '').trim().toLowerCase();
+  if (clientStatus && !clientStatus.includes('reject') && !clientStatus.includes('fail')) {
+    return 'Client Interview';
+  }
+  return 'Internal Interview';
+}
+
+export function resolveCandidateInterviewMode(
+  r: CVTrackerRecord
+): Exclude<InterviewDeliveryMode, ''> {
+  const explicit = (r.interviewMode || '').trim();
+  if (explicit === 'Online' || explicit === 'Face-to-Face') {
+    return explicit;
+  }
+  const combined = `${r.interviewStatusDept || ''} ${r.interviewStatusClient || ''}`.toLowerCase();
+  return combined.includes('face') ? 'Face-to-Face' : 'Online';
+}
+
+export function isCVTrackerAvailableForDepartmentPipeline(
+  r: CVTrackerRecord,
+  exclusionSets: DepartmentPipelineExclusionSets,
+  deptLineups?: Array<Pick<CVLineupHistoryEntry, 'outcome'>>
+): boolean {
+  // 0. Exclude anyone actively queued in Candidate for Interview
+  if (isCandidateInInterviewQueue(r)) return false;
+
+  // 1. Exclude anyone mobilized to Underprocess or present in Underprocess / Newly Joined / Closed Applicants
+  if (r.mobilizedCandidateId) return false;
+  const normName = normPositionMatchKey(r.candidateName);
+  if (normName && exclusionSets.unavailableCandidateNames.has(normName)) return false;
+
+  // 2. Exclude anyone marked as proceeding to mobilization / already added to Underprocess
+  const proceed = (r.proceedToMobilization || '').trim().toLowerCase();
+  if (
+    proceed === 'yes' ||
+    proceed.includes('proceed') ||
+    proceed.includes('mobiliz') ||
+    proceed.includes('underprocess') ||
+    proceed.includes('under process')
+  ) {
+    return false;
+  }
+
+  const processDate = (r.processDate || '').trim().toLowerCase();
+  if (
+    processDate.includes('underprocess') ||
+    processDate.includes('under process') ||
+    processDate.includes('mobiliz')
+  ) {
+    return false;
+  }
+
+  // 3. Exclude anyone rejected, not suitable, declined, backed out, failed, or withdrawn across any review/interview/offer field
+  const rejectionFields = [
+    r.recruitmentCvReviewResult,
+    r.recruitmentInterviewResult,
+    r.departmentEvaluationResult,
+    r.interviewStatusDept,
+    r.interviewStatusClient,
+    r.statusOfHiringProcess,
+    r.offerStatus,
+    r.offerAcceptance,
+    r.candidateFinalStatus,
+  ]
+    .map((v) => (v || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const val of rejectionFields) {
+    if (
+      val.includes('reject') ||
+      val.includes('not suitable') ||
+      val.includes('unsuitable') ||
+      val.includes('not selected') ||
+      val.includes('failed') ||
+      val.includes('no show') ||
+      val.includes('noshow') ||
+      val.includes('disqualif') ||
+      val.includes('blacklist') ||
+      val.includes('declin') ||
+      val.includes('backed out') ||
+      val.includes('backout') ||
+      val.includes('back out') ||
+      val.includes('withdr') ||
+      val.includes('cancel') ||
+      val.includes('unfit')
+    ) {
+      return false;
+    }
+  }
+
+  // 4. Exclude anyone whose hiring/offer/final status is Underprocess, Mobilized, Joined, Hired, Onboarded, or Closed
+  const finalAndHiringFields = [
+    r.statusOfHiringProcess,
+    r.candidateFinalStatus,
+    r.offerStatus,
+    r.offerAcceptance,
+  ]
+    .map((v) => (v || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const val of finalAndHiringFields) {
+    if (
+      val.includes('underprocess') ||
+      val.includes('under process') ||
+      val.includes('in process') ||
+      val.includes('in-process') ||
+      val.includes('mobiliz') ||
+      val.includes('joined') ||
+      val.includes('hired') ||
+      val.includes('onboard') ||
+      val.includes('completed') ||
+      val.includes('closed')
+    ) {
+      return false;
+    }
+  }
+
+  // 5. Exclude if any lineup entry for this department resulted in Rejected
+  if (deptLineups && deptLineups.some((e) => e.outcome === 'Rejected')) {
+    return false;
+  }
+
+  return true;
+}
+
+export function getMissingRecruitmentProfileFields(
+  c: Pick<
+    CandidateBaseFields,
+    | 'name'
+    | 'department'
+    | 'positionDisc'
+    | 'nationality'
+    | 'projectProposed'
+    | 'drivingLicense'
+    | 'processMethod'
+    | 'tentativeTravelDate'
+  >
+): TransferMandatoryField[] {
+  return RECRUITMENT_REQUIRED_PROFILE_FIELDS.filter(
+    (item) => !String(c[item.field as keyof typeof c] ?? '').trim()
+  );
+}
+
+export function getTransferMandatoryChecklist(
+  c: Pick<
+    CandidateBaseFields,
+    | 'name'
+    | 'department'
+    | 'positionDisc'
+    | 'nationality'
+    | 'projectProposed'
+    | 'drivingLicense'
+    | 'processMethod'
+    | 'tentativeTravelDate'
+    | 'biStatus'
+    | 'medicalStatus'
+    | 'medicalResult'
+    | 'visaStatus'
+    | 'visaStampedDate'
+    | 'ticketStatus'
+    | 'eLearningDone'
+  >
+): TransferChecklistItem[] {
+  const milestoneFields = isLocalTransferCandidate(c)
+    ? LOCAL_TRANSFER_MANDATORY_FIELDS
+    : TRANSFER_MANDATORY_FIELDS;
+
+  const milestoneItems: TransferChecklistItem[] = milestoneFields.map((item) => {
+    let satisfied = false;
+    if (item.field === 'biStatus') {
+      satisfied = isBiStatusProvided(c.biStatus);
+    } else if (item.field === 'medicalStatus') {
+      satisfied = isMedicalFitToWork(c);
+    } else if (item.field === 'visaStatus') {
+      satisfied = isVisaStamped(c);
+    } else if (item.field === 'ticketStatus') {
+      satisfied = isTicketIssued(c);
+    } else if (item.field === 'eLearningDone') {
+      satisfied = isELearningCompleted(c);
+    }
+    return { ...item, satisfied };
+  });
+
+  const profileItems: TransferChecklistItem[] = RECRUITMENT_REQUIRED_PROFILE_FIELDS.filter(
+    (item) => item.field !== 'name' && item.field !== 'department'
+  ).map((item) => ({
     ...item,
-    satisfied: Boolean(String(c[item.field] ?? '').trim()),
+    satisfied: Boolean(String(c[item.field as keyof typeof c] ?? '').trim()),
   }));
+
+  return [...milestoneItems, ...profileItems];
 }
 
 export function getMissingTransferMandatoryFields(
-  c: Pick<CandidateBaseFields, TransferMandatoryFieldKey | 'processMethod'>
+  c: Pick<
+    CandidateBaseFields,
+    | 'name'
+    | 'department'
+    | 'positionDisc'
+    | 'nationality'
+    | 'projectProposed'
+    | 'drivingLicense'
+    | 'processMethod'
+    | 'tentativeTravelDate'
+    | 'biStatus'
+    | 'medicalStatus'
+    | 'medicalResult'
+    | 'visaStatus'
+    | 'visaStampedDate'
+    | 'ticketStatus'
+    | 'eLearningDone'
+  >
 ): TransferMandatoryField[] {
   return getTransferMandatoryChecklist(c).filter((item) => !item.satisfied);
 }
@@ -836,6 +1648,15 @@ export interface CVTrackerBaseFields {
   food: string;
   otherAllowance: string;
   mobilizedCandidateId: string;
+  interviewQueueStatus: InterviewQueueStatus;
+  interviewType: InterviewStageType;
+  interviewMode: InterviewDeliveryMode;
+  interviewLinkOrVenue: string;
+  interviewClientName: string;
+  interviewArrangedBy: string;
+  interviewArrangedAt: string;
+  interviewRequestedBy: string;
+  interviewNotes: string;
 }
 
 export interface CVTrackerRecord extends CVTrackerBaseFields {
@@ -898,6 +1719,15 @@ export const EMPTY_CV_TRACKER_FIELDS: CVTrackerBaseFields = {
   food: '',
   otherAllowance: '',
   mobilizedCandidateId: '',
+  interviewQueueStatus: '',
+  interviewType: '',
+  interviewMode: '',
+  interviewLinkOrVenue: '',
+  interviewClientName: '',
+  interviewArrangedBy: '',
+  interviewArrangedAt: '',
+  interviewRequestedBy: '',
+  interviewNotes: '',
 };
 
 export type CVTrackerEditSection =
@@ -1449,12 +2279,15 @@ export interface RequestFormFieldDef {
   options: string[];
 }
 
+export type RequestFormRoutingFlow = 'standard' | 'internal';
+
 export interface RequestFormTemplateBaseFields {
   formCode: string;
   title: string;
   description: string;
   ownerDepartment: string;
   category: EmployeeRequestType;
+  routingFlow?: RequestFormRoutingFlow;
   active: boolean;
   fields: RequestFormFieldDef[];
 }
@@ -1983,5 +2816,72 @@ export const EMPTY_EMPLOYEE_REQUEST_FIELDS: EmployeeRequestBaseFields = {
 };
 
 export const EMPTY_ACCOMMODATION_REQUEST_FIELDS = EMPTY_EMPLOYEE_REQUEST_FIELDS;
+
+// =========================================================================
+// MANPOWER REQUEST MODULE
+// =========================================================================
+
+export type ManpowerRequestApprovalStatus = 'Pending Review' | 'Approved' | 'Rejected';
+
+export type ManpowerRequestRecruitmentStatus =
+  | 'Pending Approval'
+  | 'Ongoing'
+  | 'Completed'
+  | 'Rejected';
+
+export interface ManpowerRequestBaseFields {
+  requestCode: string;
+  department: string;
+  position: string;
+  nationality: string;
+  project: string;
+  numberOfOpenings: number;
+  saltNumber: string;
+  saltFileName: string;
+  saltFileMimeType: string;
+  saltFileSize: number;
+  saltFileBase64: string;
+  remarks: string;
+  requestedByName: string;
+  approvalStatus: ManpowerRequestApprovalStatus;
+  recruitmentStatus: ManpowerRequestRecruitmentStatus;
+  reviewedByName: string;
+  reviewedAt: string;
+  reviewNotes: string;
+  rejectionReason: string;
+  linkedCriticalPositionId: string;
+}
+
+export interface ManpowerRequestRecord extends ManpowerRequestBaseFields {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const EMPTY_MANPOWER_REQUEST_FIELDS: ManpowerRequestBaseFields = {
+  requestCode: '',
+  department: '',
+  position: '',
+  nationality: '',
+  project: '',
+  numberOfOpenings: 1,
+  saltNumber: '',
+  saltFileName: '',
+  saltFileMimeType: '',
+  saltFileSize: 0,
+  saltFileBase64: '',
+  remarks: '',
+  requestedByName: '',
+  approvalStatus: 'Pending Review',
+  recruitmentStatus: 'Pending Approval',
+  reviewedByName: '',
+  reviewedAt: '',
+  reviewNotes: '',
+  rejectionReason: '',
+  linkedCriticalPositionId: '',
+};
+
 
 

@@ -109,7 +109,7 @@ export function NewlyJoinedModule({
     return deptScopedRecords.filter((n) => {
       if (!isDepartmentOnlyUser && deptFilter && n.department !== deptFilter) return false;
       if (agentFilter && n.processingAgent !== agentFilter) return false;
-      if (docsPendingOnly && !n.outstandingDocs.trim()) return false;
+      if (!isDepartmentOnlyUser && docsPendingOnly && !n.outstandingDocs.trim()) return false;
       if (q) {
         const hay = [n.name, n.nationality, n.department, n.positionDisc, n.salt, n.processingAgent, n.joinedDate]
           .join(' ')
@@ -166,6 +166,7 @@ export function NewlyJoinedModule({
 
   function handleExport() {
     exportCandidatesToExcel(filtered, 'Newly Joined', 'newly-joined-employees', (r) => {
+      if (isDepartmentOnlyUser) return {};
       const nj = r as NewlyJoinedRecord;
       return {
         'Outstanding Docs': nj.outstandingDocs || '',
@@ -212,7 +213,7 @@ export function NewlyJoinedModule({
 
         <div
           className={`grid grid-cols-1 sm:grid-cols-2 ${
-            isDepartmentOnlyUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+            isDepartmentOnlyUser ? 'lg:grid-cols-2' : 'lg:grid-cols-4'
           } gap-2.5`}
         >
           <div className="relative">
@@ -251,15 +252,17 @@ export function NewlyJoinedModule({
               </option>
             ))}
           </select>
-          <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#7C2D12] bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg cursor-pointer">
-            <input
-              type="checkbox"
-              checked={docsPendingOnly}
-              onChange={(e) => setDocsPendingOnly(e.target.checked)}
-              className="accent-[#FF6900]"
-            />
-            Outstanding Docs Only
-          </label>
+          {!isDepartmentOnlyUser && (
+            <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#7C2D12] bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg cursor-pointer">
+              <input
+                type="checkbox"
+                checked={docsPendingOnly}
+                onChange={(e) => setDocsPendingOnly(e.target.checked)}
+                className="accent-[#FF6900]"
+              />
+              Outstanding Docs Only
+            </label>
+          )}
         </div>
       </div>
 
@@ -277,8 +280,12 @@ export function NewlyJoinedModule({
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Department & Position</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">SALT</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Joined Date</th>
-                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Outstanding Docs</th>
-                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Transferred By</th>
+                {!isDepartmentOnlyUser && (
+                  <>
+                    <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Outstanding Docs</th>
+                    <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Transferred By</th>
+                  </>
+                )}
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Final Status</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Candidate Folder</th>
               </tr>
@@ -286,7 +293,7 @@ export function NewlyJoinedModule({
             <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-6 py-12 text-center text-[#64748B]">
+                  <td colSpan={isDepartmentOnlyUser ? 8 : 10} className="px-6 py-12 text-center text-[#64748B]">
                     No newly joined employees recorded yet.
                   </td>
                 </tr>
@@ -312,10 +319,14 @@ export function NewlyJoinedModule({
                     <td className="px-4 py-3 font-mono font-semibold text-[#15803D] tabular-nums whitespace-nowrap">
                       {n.joinedDate || '—'}
                     </td>
-                    <td className="px-4 py-3 text-[#B45309] whitespace-nowrap">
-                      {n.outstandingDocs || <span className="text-[#16A34A]">Complete</span>}
-                    </td>
-                    <td className="px-4 py-3 text-[#475569] whitespace-nowrap">{n.transferredByName || '—'}</td>
+                    {!isDepartmentOnlyUser && (
+                      <>
+                        <td className="px-4 py-3 text-[#B45309] whitespace-nowrap">
+                          {n.outstandingDocs || <span className="text-[#16A34A]">Complete</span>}
+                        </td>
+                        <td className="px-4 py-3 text-[#475569] whitespace-nowrap">{n.transferredByName || '—'}</td>
+                      </>
+                    )}
                     <td className="px-4 py-3 font-semibold text-[#15803D] whitespace-nowrap">
                       {n.finalStatus || 'Joined'}
                     </td>

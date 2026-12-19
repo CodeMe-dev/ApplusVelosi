@@ -9,6 +9,7 @@ import {
 import { ActivityLogsModule } from './components/ActivityLogsModule';
 import { ApplusLogo } from './components/ApplusLogo';
 import { AppShell } from './components/AppShell';
+import { CandidateInterviewModule } from './components/CandidateInterviewModule';
 import { ClosedApplicantModule } from './components/ClosedApplicantModule';
 import { CriticalPositionModule } from './components/CriticalPositionModule';
 import { CVTrackerModule } from './components/CVTrackerModule';
@@ -22,6 +23,7 @@ import {
 import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExcelImportModal } from './components/ExcelImportModal';
+import { ManpowerRequestModule } from './components/ManpowerRequestModule';
 import { MasterDataModule } from './components/MasterDataModule';
 import { MasterHRRecordModule } from './components/MasterHRRecordModule';
 import { NewlyJoinedModule } from './components/NewlyJoinedModule';
@@ -349,6 +351,26 @@ function AuthenticatedWorkspace() {
             initialSelectedId={selectedRecordId}
             onClearInitialSelection={clearSelection}
             onNavigateToUnderprocess={(candidateId) => handleQuickSelect('underprocess', candidateId)}
+            onNavigateToCandidateInterview={(recordId) => {
+              if (recordId) {
+                handleQuickSelect('candidate_interview', recordId);
+              } else {
+                setActiveModule('candidate_interview');
+                setSelectedRecordId(null);
+              }
+            }}
+          />
+        )}
+
+        {activeModule === 'candidate_interview' && (
+          <CandidateInterviewModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+            onNavigateToCVTracker={() => {
+              setActiveModule('cv_tracker');
+              setSelectedRecordId(null);
+            }}
+            onNavigateToUnderprocess={(candidateId) => handleQuickSelect('underprocess', candidateId)}
           />
         )}
 
@@ -356,6 +378,14 @@ function AuthenticatedWorkspace() {
           <RecruitmentPlanModule
             initialSelectedId={selectedRecordId}
             onClearInitialSelection={clearSelection}
+          />
+        )}
+
+        {activeModule === 'manpower_request' && (
+          <ManpowerRequestModule
+            initialSelectedId={selectedRecordId}
+            onClearInitialSelection={clearSelection}
+            onNavigateToCriticalPosition={(cpId) => handleQuickSelect('critical_position', cpId)}
           />
         )}
 

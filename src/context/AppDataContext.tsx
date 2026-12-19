@@ -47,6 +47,7 @@ import {
   mapSampleTableDoc,
   mapSampleDocumentTemplateDoc,
   mapEmployeeRequestDoc,
+  mapManpowerRequestDoc,
   mapRequestFormTemplateDoc,
   mapUserDoc,
   replaceCVTrackerDataset,
@@ -84,6 +85,7 @@ import {
   type SampleTableRowRecord,
   type SampleDocumentTemplateRecord,
   type EmployeeRequestRecord,
+  type ManpowerRequestRecord,
   type SystemSettings,
   type UserProfile,
   type UserRole,
@@ -136,6 +138,7 @@ interface AppDataContextValue {
   sampleDocumentTemplates: SampleDocumentTemplateRecord[];
   employeeRequests: EmployeeRequestRecord[];
   requestFormTemplates: RequestFormTemplateRecord[];
+  manpowerRequests: ManpowerRequestRecord[];
   activityLogs: ActivityLogEntry[];
   importJobs: ImportJobRecord[];
   usersList: UserProfile[];
@@ -183,6 +186,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [rawRequestFormTemplates, setRawRequestFormTemplates] = useState<
     RequestFormTemplateRecord[]
   >([]);
+  const [manpowerRequests, setManpowerRequests] = useState<ManpowerRequestRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobRecord[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -521,6 +525,18 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'manpower_requests'), orderBy('createdAt', 'desc'), limit(500)),
+        (snap) => {
+          setManpowerRequests(
+            snap.docs.map((d) => mapManpowerRequestDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        },
+        onErr('manpower_requests')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         doc(db, 'system_settings', 'global'),
         (snap) => {
           if (snap.exists()) {
@@ -668,10 +684,22 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const resolvedMasterHrEmployees = useMemo(
     () =>
-      masterHrEmployees.map((emp) => {
-        const matched = resolveAssignedSaltForName(emp.name, assignedSaltByNameMap);
-        return matched && matched !== emp.saltNumber ? { ...emp, saltNumber: matched } : emp;
-      }),
+      masterHrEmployees
+        .filter((emp) =>
+          [
+            emp.name,
+            emp.department,
+            emp.position,
+            emp.badgeNo,
+            emp.email,
+            emp.companyEmail,
+            emp.iqamaNumber,
+          ].some((v) => String(v || '').trim().length > 0)
+        )
+        .map((emp) => {
+          const matched = resolveAssignedSaltForName(emp.name, assignedSaltByNameMap);
+          return matched && matched !== emp.saltNumber ? { ...emp, saltNumber: matched } : emp;
+        }),
     [masterHrEmployees, assignedSaltByNameMap]
   );
 
@@ -778,6 +806,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     sampleDocumentTemplates,
     employeeRequests,
     requestFormTemplates,
+    manpowerRequests,
     activityLogs,
     importJobs,
     usersList,

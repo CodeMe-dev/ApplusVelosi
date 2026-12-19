@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
 import { formatFriendlyFirestoreError } from '../firebase';
 import { exportRecruitmentPlanToExcel } from '../services/excelService';
@@ -81,19 +82,6 @@ function normalizeBaseSaltNo(raw: string): string {
     .trim();
 }
 
-const KNOWN_PLAN_DEPARTMENTS = [
-  'VID',
-  'NDT',
-  'TSS',
-  'Rig Services',
-  'Power & Renewables',
-  'Lifting',
-  'Admin',
-  'HSE',
-  'BD',
-  'Recruitment',
-];
-
 function getStatusBadgeClass(status: string): string {
   const s = status.trim().toLowerCase();
   if (s === 'joined') {
@@ -122,6 +110,7 @@ export function RecruitmentPlanModule({
 }: RecruitmentPlanModuleProps) {
   const {
     recruitmentPlan,
+    departmentDirectory,
     cvTracker,
     candidates,
     newlyJoined,
@@ -137,6 +126,9 @@ export function RecruitmentPlanModule({
     userDept &&
     userDept.toLowerCase() !== 'recruitment' &&
     profile?.role !== 'Super Admin';
+  const canEditSlotRow = Boolean(permissions.canEditCandidate && !isDepartmentOnlyUser);
+  const canDeleteSlotRow = Boolean(permissions.canDeleteRecords && !isDepartmentOnlyUser);
+  const showSlotActionsColumn = canEditSlotRow || canDeleteSlotRow;
 
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState(() => (isDepartmentOnlyUser ? userDept : ''));
@@ -219,23 +211,29 @@ export function RecruitmentPlanModule({
   // Handle cross-module quick select from global search
   useEffect(() => {
     if (!initialSelectedId) return;
-    const match = activeRows.find((r) => r.id === initialSelectedId);
-    if (match) {
-      openEditModal(match);
+    const matchIndex = enrichedRows.findIndex((item) => item.record.id === initialSelectedId);
+    if (matchIndex >= 0) {
+      const matchedItem = enrichedRows[matchIndex];
+      if (canEditSlotRow) {
+        openEditModal(matchedItem.record);
+      } else {
+        const salt = matchedItem.effectiveSaltNo.trim();
+        const sr = matchedItem.effectiveSrNo.trim();
+        const groupKey = !salt && !sr ? `row_${matchIndex}` : `${sr.toLowerCase()}::${salt.toLowerCase()}`;
+        setExpandedGroupKey(groupKey);
+      }
     }
     onClearInitialSelection?.();
-  }, [initialSelectedId, activeRows, onClearInitialSelection]);
+  }, [initialSelectedId, enrichedRows, canEditSlotRow, onClearInitialSelection]);
 
-  const departmentOptions = useMemo(
-    () =>
-      mergeUniqueDropdownOptions(
-        KNOWN_PLAN_DEPARTMENTS,
-        getDropdownOptions('departments'),
-        activeRows.map((r) => r.department),
-        STANDARD_MASTER_DATA_CATALOG.departments
-      ),
-    [activeRows, getDropdownOptions]
-  );
+  const departmentOptions = useMemo(() => {
+    const dirRows =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    return mergeUniqueDropdownOptions(
+      enrichedRows.map((r) => r.effectiveDept),
+      dirRows.map((d) => d.department)
+    );
+  }, [enrichedRows, departmentDirectory]);
 
   const statusOptions = useMemo(
     () =>
@@ -295,18 +293,27 @@ export function RecruitmentPlanModule({
   );
 
   const departmentCounts = useMemo(() => {
-    const map = new Map<string, { total: number; joined: number; underprocess: number; open: number }>();
+    const map = new Map<
+      string,
+      { label: string; total: number; joined: number; underprocess: number; open: number }
+    >();
     for (const { record: row, effectiveDept } of enrichedRows) {
-      const dept = effectiveDept.trim() || 'Unspecified';
-      const entry = map.get(dept) ?? { total: 0, joined: 0, underprocess: 0, open: 0 };
+      const label = effectiveDept.trim() || 'Unspecified';
+      const key = label.toLowerCase();
+      const entry = map.get(key) ?? { label, total: 0, joined: 0, underprocess: 0, open: 0 };
       entry.total += 1;
       const st = row.status.trim().toLowerCase();
       if (st === 'joined') entry.joined += 1;
       else if (st === 'underprocess') entry.underprocess += 1;
       else if (!st) entry.open += 1;
-      map.set(dept, entry);
+      map.set(key, entry);
     }
-    return Array.from(map.entries());
+    return Array.from(map.values()).map(
+      ({ label, total, joined, underprocess, open }): [
+        string,
+        { total: number; joined: number; underprocess: number; open: number },
+      ] => [label, { total, joined, underprocess, open }]
+    );
   }, [enrichedRows]);
 
   const filteredRows = useMemo(() => {
@@ -314,7 +321,10 @@ export function RecruitmentPlanModule({
     return enrichedRows.filter(({ record, effectiveSrNo, effectiveSaltNo, effectiveSaltPosition, effectiveDept }) => {
       if (isDepartmentOnlyUser && userDept) {
         if (!matchesDepartmentScope(effectiveDept, userDept)) return false;
-      } else if (deptFilter && effectiveDept !== deptFilter) {
+      } else if (
+        deptFilter &&
+        (effectiveDept.trim() || 'Unspecified').toLowerCase() !== deptFilter.trim().toLowerCase()
+      ) {
         return false;
       }
       if (statusFilter === '__OPEN__') {
@@ -493,6 +503,10 @@ export function RecruitmentPlanModule({
   }
 
   function openEditModal(record: RecruitmentPlanRecord) {
+    if (!canEditSlotRow) {
+      notify('error', 'Editing SALT row information is restricted to Recruitment.');
+      return;
+    }
     setEditingRecord(record);
     setFormState({
       rowOrder: record.rowOrder,
@@ -528,6 +542,10 @@ export function RecruitmentPlanModule({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!profile) return;
+    if (editingRecord && !canEditSlotRow) {
+      notify('error', 'Editing SALT row information is restricted to Recruitment.');
+      return;
+    }
     if (!formState.department.trim()) {
       notify('error', 'Department is required.');
       return;
@@ -601,6 +619,11 @@ export function RecruitmentPlanModule({
 
   async function handleConfirmDelete() {
     if (!profile || !deleteTarget) return;
+    if (!canDeleteSlotRow) {
+      notify('error', 'Deleting SALT rows is restricted to Recruitment.');
+      setDeleteTarget(null);
+      return;
+    }
     setDeleting(true);
     try {
       if (isUsingBaseline) {
@@ -864,9 +887,9 @@ export function RecruitmentPlanModule({
               className="px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             >
               <option value="">All Departments ({activeRows.length})</option>
-              {departmentOptions.map((d) => (
-                <option key={d} value={d}>
-                  {d}
+              {departmentCounts.map(([dept, stats]) => (
+                <option key={dept} value={dept}>
+                  {dept} ({stats.total})
                 </option>
               ))}
             </select>
@@ -1108,9 +1131,11 @@ export function RecruitmentPlanModule({
                                       <th className="px-3 py-2 font-semibold whitespace-nowrap">
                                         Badge No.
                                       </th>
-                                      <th className="px-3 py-2 font-semibold whitespace-nowrap text-right w-[80px]">
-                                        Actions
-                                      </th>
+                                      {showSlotActionsColumn && (
+                                        <th className="px-3 py-2 font-semibold whitespace-nowrap text-right w-[80px]">
+                                          Actions
+                                        </th>
+                                      )}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[#F1F5F9]">
@@ -1165,30 +1190,32 @@ export function RecruitmentPlanModule({
                                               <span className="text-[#CBD5E1]">—</span>
                                             )}
                                           </td>
-                                          <td className="px-3 py-2 whitespace-nowrap text-right">
-                                            <div className="inline-flex items-center gap-1">
-                                              {permissions.canEditCandidate && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => openEditModal(r)}
-                                                  title="Edit slot row"
-                                                  className="p-1.5 text-[#475569] hover:text-[#C84D00] hover:bg-[#FFF4ED] rounded-md cursor-pointer"
-                                                >
-                                                  <Pencil className="w-3.5 h-3.5" />
-                                                </button>
-                                              )}
-                                              {permissions.canDeleteRecords && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setDeleteTarget(r)}
-                                                  title="Delete slot row"
-                                                  className="p-1.5 text-[#475569] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
-                                                >
-                                                  <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                              )}
-                                            </div>
-                                          </td>
+                                          {showSlotActionsColumn && (
+                                            <td className="px-3 py-2 whitespace-nowrap text-right">
+                                              <div className="inline-flex items-center gap-1">
+                                                {canEditSlotRow && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => openEditModal(r)}
+                                                    title="Edit slot row"
+                                                    className="p-1.5 text-[#475569] hover:text-[#C84D00] hover:bg-[#FFF4ED] rounded-md cursor-pointer"
+                                                  >
+                                                    <Pencil className="w-3.5 h-3.5" />
+                                                  </button>
+                                                )}
+                                                {canDeleteSlotRow && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setDeleteTarget(r)}
+                                                    title="Delete slot row"
+                                                    className="p-1.5 text-[#475569] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                                                  >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          )}
                                         </tr>
                                       );
                                     })}

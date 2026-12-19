@@ -21,6 +21,7 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  computeBaselineEta,
   computeDaysPassed,
   CV_LINEUP_OUTCOMES,
   DEFAULT_SYSTEM_SETTINGS,
@@ -34,7 +35,11 @@ import {
   EMPTY_MASTER_HR_TEMP_ID_FIELDS,
   EMPTY_RECRUITMENT_PLAN_FIELDS,
   getMissingTransferMandatoryFields,
+  isCandidateInInterviewQueue,
   isLocalTransferCandidate,
+  resolveCandidateInterviewMode,
+  resolveCandidateInterviewQueueStatus,
+  resolveCandidateInterviewType,
   type ActivityLogEntry,
   type CandidateBaseFields,
   type CandidateHistoryEntry,
@@ -49,6 +54,13 @@ import {
   type DepartmentDirectoryRecord,
   type DepartmentMemberRole,
   type ImportJobRecord,
+  type InterviewDeliveryMode,
+  type InterviewQueueStatus,
+  type InterviewStageType,
+  type ManpowerRequestApprovalStatus,
+  type ManpowerRequestBaseFields,
+  type ManpowerRequestRecord,
+  type ManpowerRequestRecruitmentStatus,
   type MasterDataCategory,
   type MasterDataItem,
   type MasterHREmployeeBaseFields,
@@ -157,6 +169,7 @@ function sanitizeCandidateBase(input: Partial<CandidateBaseFields>): CandidateBa
     oecClearance: clampStr(merged.oecClearance, 80),
     immigrationClearance: clampStr(merged.immigrationClearance, 80),
     passportDispatchDate: clampStr(merged.passportDispatchDate, 40),
+    ticketStatus: clampStr(merged.ticketStatus, 80),
     tentativeTravelDate: clampStr(merged.tentativeTravelDate, 40),
     finalRemarks: clampStr(merged.finalRemarks, 2000),
     eLearningSentDate: clampStr(merged.eLearningSentDate, 40),
@@ -518,7 +531,8 @@ export async function createCandidate(
 export async function updateCandidate(
   actor: UserProfile,
   existing: CandidateRecord,
-  updates: Partial<CandidateBaseFields>
+  updates: Partial<CandidateBaseFields>,
+  options?: { etaChangeReason?: string }
 ): Promise<void> {
   const base = sanitizeCandidateBase({ ...existing, ...updates });
   const nextFinalLower = (base.finalStatus || '').trim().toLowerCase();
@@ -526,11 +540,12 @@ export async function updateCandidate(
     nextFinalLower === 'joined' ||
     nextFinalLower === 'hired' ||
     nextFinalLower === 'completed';
-  if (isCompletingHiring && isLocalTransferCandidate(base)) {
+  if (isCompletingHiring) {
     const missingMandatory = getMissingTransferMandatoryFields(base);
     if (missingMandatory.length > 0) {
+      const modeLabel = isLocalTransferCandidate(base) ? 'Local Transfer' : 'Overseas';
       throw new Error(
-        `Cannot complete hiring for Local Transfer candidate. Mandatory requirements not met: ${missingMandatory
+        `Cannot complete hiring for ${modeLabel} candidate. Mandatory requirements not met: ${missingMandatory
           .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
           .join(', ')}.`
       );
@@ -538,6 +553,7 @@ export async function updateCandidate(
   }
   const changedFields: string[] = [];
   const trackKeys: Array<keyof CandidateBaseFields> = [
+    'processMethod',
     'biStatus',
     'medicalStatus',
     'medicalResult',
@@ -545,7 +561,9 @@ export async function updateCandidate(
     'visaStatus',
     'oecClearance',
     'immigrationClearance',
+    'ticketStatus',
     'tentativeTravelDate',
+    'eLearningDone',
     'joinedDate',
     'finalStatus',
     'processingAgent',
@@ -555,6 +573,11 @@ export async function updateCandidate(
     if (String(existing[key] ?? '') !== String(base[key] ?? '')) {
       changedFields.push(`${key}: ${existing[key] || '—'} → ${base[key] || '—'}`);
     }
+  }
+  const etaChanged = String(existing.tentativeTravelDate ?? '') !== String(base.tentativeTravelDate ?? '');
+  const trimmedEtaReason = (options?.etaChangeReason || '').trim();
+  if (etaChanged && trimmedEtaReason) {
+    changedFields.push(`ETA revision reason: ${trimmedEtaReason}`);
   }
 
   try {
@@ -1218,18 +1241,65 @@ export async function saveMasterDataItem(
   }
 }
 
+export function normalizeClientProjectKey(raw: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/['’`]/g, '')
+    .toUpperCase();
+}
+
+export async function addClientProjectOption(
+  actor: UserProfile,
+  clientName: string
+): Promise<{ id: string; value: string; alreadyExists: boolean }> {
+  const cleanName = clampStr(clientName.trim().replace(/\s+/g, ' ').toUpperCase(), 160);
+  if (!cleanName) {
+    throw new Error('Client / Project Name cannot be empty.');
+  }
+  const targetKey = normalizeClientProjectKey(cleanName);
+
+  // Check Firestore master_data to prevent duplicates across concurrent users
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'master_data'), where('category', '==', 'projects'))
+    );
+    for (const d of existingSnap.docs) {
+      const data = d.data() as { value?: string; active?: boolean };
+      const existingVal = String(data.value || '').trim().replace(/\s+/g, ' ').toUpperCase();
+      if (existingVal && normalizeClientProjectKey(existingVal) === targetKey) {
+        return {
+          id: d.id,
+          value: existingVal,
+          alreadyExists: true,
+        };
+      }
+    }
+  } catch {
+    // If lookup fails transiently, continue to save check below
+  }
+
+  const id = await saveMasterDataItem(actor, {
+    category: 'projects',
+    value: cleanName,
+    active: true,
+    sortOrder: 0,
+  });
+  return { id, value: cleanName, alreadyExists: false };
+}
+
 export const STANDARD_MASTER_DATA_CATALOG: Record<MasterDataCategory, string[]> = {
   departments: ['Energy & Industry', 'NDT & Inspection', 'QA/QC', 'Engineering', 'Laboratories', 'HSE', 'Operations', 'Corporate'],
   positions: ['NDT Inspector', 'Welding Inspector', 'QA/QC Engineer', 'Electrical Inspector', 'Mechanical Inspector', 'Civil Inspector', 'HSE Officer', 'Project Engineer'],
   disciplines: ['Mechanical', 'Electrical', 'Civil', 'Instrumentation', 'NDT', 'Welding', 'Piping', 'HSE'],
   nationalities: ['India', 'Philippines', 'Pakistan', 'Egypt', 'Saudi Arabia', 'Jordan', 'United Kingdom', 'Spain', 'Nepal', 'Bangladesh'],
-  projects: ['Aramco Inspection Services', 'SABIC Turnaround', 'NEOM Infrastructure QA', 'Offshore Asset Integrity', 'Maaden Industrial'],
+  projects: ['ARAMCO INSPECTION SERVICES', 'SABIC TURNAROUND', 'NEOM INFRASTRUCTURE QA', 'OFFSHORE ASSET INTEGRITY', 'MAADEN INDUSTRIAL'],
   sources: ['Direct Application', 'Agency', 'Employee Referral', 'LinkedIn', 'SRACO', 'Internal Transfer'],
-  process_methods: ['Overseas Mobilization', 'Local Transfer', 'Local Transfer (Iqama)', 'Business Visa', 'Direct Hire'],
+  process_methods: ['Overseas', 'Local Transfer', 'Overseas Mobilization', 'Local Transfer (Iqama)'],
   processing_agents: ['Direct / Internal HR', 'SRACO', 'VFS / Enjaz Partner', 'Manila Recruitment Agency', 'Mumbai Mobilization Desk'],
   bi_status: ['Not Started', 'Submitted', 'In Progress', 'Cleared', 'Completed', 'Done', 'Hold', 'N/A'],
-  medical_status: ['Pending', 'Scheduled', 'Under Review', 'Medically Fit', 'Completed', 'Re-Medical Required'],
-  medical_result: ['Pending', 'Fit', 'Unfit', 'Deferred'],
+  medical_status: ['Pending', 'Scheduled', 'Under Review', 'Fit to Work', 'Medically Fit', 'Completed', 'Re-Medical Required'],
+  medical_result: ['Pending', 'Fit to Work', 'Fit', 'Unfit', 'Deferred'],
   job_offer_attestation: ['Not Required', 'Pending', 'In Progress', 'Attested'],
   apostille_status: ['Not Required', 'Pending', 'Submitted', 'Attested / Apostilled'],
   biometric_status: ['Pending', 'Scheduled', 'Done', 'Exempted'],
@@ -1237,6 +1307,7 @@ export const STANDARD_MASTER_DATA_CATALOG: Record<MasterDataCategory, string[]> 
   visa_status: ['Not Started', 'Wakala Issued', 'Submitted to Consulate', 'Under Processing', 'Visa Stamped', 'Rejected'],
   oec_clearance: ['Not Applicable', 'Pending', 'Submitted', 'Cleared'],
   immigration_clearance: ['Not Applicable', 'Pending', 'Cleared'],
+  ticket_status: ['Pending', 'In Progress', 'Ticket Issued', 'Not Required'],
   elearning_status: ['Not Sent', 'Sent', 'In Progress', 'Completed', 'Done'],
   driving_license: ['None', 'Home Country Valid', 'GCC / Saudi Valid', 'International'],
   final_status: ['Underprocess', 'Ready to Travel', 'Joined', 'On Hold', 'Backed Out', 'Rejected', 'Medical Unfit', 'Closed'],
@@ -1755,6 +1826,27 @@ function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBa
     food: clampStr(m.food, 40),
     otherAllowance: clampStr(m.otherAllowance, 40),
     mobilizedCandidateId: clampStr(m.mobilizedCandidateId, 128),
+    interviewQueueStatus: (
+      m.interviewQueueStatus === 'Pending Arrangement' ||
+      m.interviewQueueStatus === 'Confirmed' ||
+      m.interviewQueueStatus === 'Completed'
+        ? m.interviewQueueStatus
+        : ''
+    ) as InterviewQueueStatus,
+    interviewType: (
+      m.interviewType === 'Internal Interview' || m.interviewType === 'Client Interview'
+        ? m.interviewType
+        : ''
+    ) as InterviewStageType,
+    interviewMode: (
+      m.interviewMode === 'Online' || m.interviewMode === 'Face-to-Face' ? m.interviewMode : ''
+    ) as InterviewDeliveryMode,
+    interviewLinkOrVenue: clampStr(m.interviewLinkOrVenue, 400),
+    interviewClientName: clampStr(m.interviewClientName, 160),
+    interviewArrangedBy: clampStr(m.interviewArrangedBy, 120),
+    interviewArrangedAt: clampStr(m.interviewArrangedAt, 60),
+    interviewRequestedBy: clampStr(m.interviewRequestedBy, 120),
+    interviewNotes: clampStr(m.interviewNotes, 1000),
   };
 }
 
@@ -1873,6 +1965,16 @@ export async function mobilizeCVTrackerToUnderprocess(
   }
   const candId = generateDocId('cand');
   const todayIso = new Date().toISOString().slice(0, 10);
+  const startDate = record.candidateResultProvidedDate || record.processDate || todayIso;
+  const inferredProcessMethod = (record.nationality || '').trim().toLowerCase().includes('saudi')
+    ? 'Local Transfer'
+    : '';
+  const initialEta = inferredProcessMethod
+    ? computeBaselineEta(
+        { processMethod: inferredProcessMethod, interviewResultSentDate: startDate },
+        todayIso
+      ).etaDate
+    : '';
   const candidateBase = sanitizeCandidateBase({
     srNo: nextSrNo,
     name: record.candidateName,
@@ -1881,8 +1983,10 @@ export async function mobilizeCVTrackerToUnderprocess(
     positionDisc: record.positionApplied,
     salt: record.saltNumber,
     source: record.sourceAgent,
+    processMethod: inferredProcessMethod,
     processingAgent: record.processingAgent,
-    interviewResultSentDate: record.candidateResultProvidedDate || record.processDate || todayIso,
+    interviewResultSentDate: startDate,
+    tentativeTravelDate: initialEta,
     drivingLicense: record.driverLicense,
     finalRemarks: [record.offerFeedback, record.recruitmentInterviewRemarks].filter(Boolean).join(' | '),
     status: 'Active',
@@ -1900,10 +2004,17 @@ export async function mobilizeCVTrackerToUnderprocess(
       updatedAt: serverTimestamp(),
     });
 
+    const resolvedProceed =
+      !record.proceedToMobilization ||
+      record.proceedToMobilization.trim().toLowerCase().includes('pending')
+        ? 'Yes'
+        : record.proceedToMobilization;
+
     batch.update(doc(db, 'cv_tracker', record.id), {
-      proceedToMobilization: record.proceedToMobilization || 'Yes',
+      proceedToMobilization: resolvedProceed,
       processDate: record.processDate || todayIso,
       mobilizedCandidateId: candId,
+      interviewQueueStatus: '',
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
@@ -1941,6 +2052,910 @@ export async function mobilizeCVTrackerToUnderprocess(
     return candId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `candidates/${candId}`);
+  }
+}
+
+export const PENDING_RECRUITMENT_MOBILIZATION_STATUS = 'Pending Recruitment Approval';
+
+export async function requestCVTrackerMobilization(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  notes: string
+): Promise<void> {
+  if (record.mobilizedCandidateId) {
+    throw new Error('This candidate has already been mobilized to Underprocess.');
+  }
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const deptLabel = (actor.department || getPrimaryDepartment(record.departments) || 'Department').trim();
+  const cleanNotes = notes.trim();
+  const requestTag = cleanNotes
+    ? `[Mobilization Requested by ${deptLabel} (${actor.displayName}) on ${todayIso}: ${cleanNotes}]`
+    : `[Mobilization Requested by ${deptLabel} (${actor.displayName}) on ${todayIso}]`;
+  const mergedFeedback = clampStr(
+    [record.offerFeedback, requestTag].filter((v) => Boolean(v && v.trim())).join(' | '),
+    1000
+  );
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      proceedToMobilization: PENDING_RECRUITMENT_MOBILIZATION_STATUS,
+      processDate: record.processDate || todayIso,
+      offerFeedback: mergedFeedback,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Mobilization Requested',
+      module: 'CV Tracker',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(`Proceed: ${record.proceedToMobilization || '—'}`, 1000),
+      updatedValue: clampStr(
+        `${PENDING_RECRUITMENT_MOBILIZATION_STATUS} (${deptLabel})${cleanNotes ? ` — ${cleanNotes}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function declineCVTrackerMobilizationRequest(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  reason = ''
+): Promise<void> {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const cleanReason = reason.trim();
+  const declineTag = cleanReason
+    ? `[Mobilization Request Declined by ${actor.displayName} on ${todayIso}: ${cleanReason}]`
+    : `[Mobilization Request Declined by ${actor.displayName} on ${todayIso}]`;
+  const mergedFeedback = clampStr(
+    [record.offerFeedback, declineTag].filter((v) => Boolean(v && v.trim())).join(' | '),
+    1000
+  );
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      proceedToMobilization: '',
+      offerFeedback: mergedFeedback,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Mobilization Request Declined',
+      module: 'CV Tracker',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(PENDING_RECRUITMENT_MOBILIZATION_STATUS, 1000),
+      updatedValue: clampStr(
+        cleanReason ? `Declined: ${cleanReason}` : 'Declined by Recruitment',
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
+  }
+}
+
+export const INTERVIEW_LINEUP_REQUEST_PREFIX = 'Interview Requested by Dept';
+
+export type DeptInterviewMode = 'Online' | 'Face-to-Face';
+export type CandidateInterviewType = 'Internal Interview' | 'Client Interview';
+
+export function isPendingDeptInterviewArrangement(record: CVTrackerRecord): boolean {
+  if (!isCandidateInInterviewQueue(record)) return false;
+  return resolveCandidateInterviewQueueStatus(record) === 'Pending Arrangement';
+}
+
+export function parseDeptInterviewRequestMode(status: string): DeptInterviewMode {
+  return (status || '').toLowerCase().includes('face') ? 'Face-to-Face' : 'Online';
+}
+
+export async function requestDepartmentInterviewLineup(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  params: {
+    interviewType?: CandidateInterviewType;
+    interviewDate: string;
+    timeStart: string;
+    timeEnd?: string;
+    interviewMode: DeptInterviewMode;
+    clientName?: string;
+    linkOrVenue?: string;
+    notes?: string;
+    initiatedByRecruitment?: boolean;
+  }
+): Promise<void> {
+  const cleanDate = params.interviewDate.trim();
+  const cleanStart = params.timeStart.trim();
+  const cleanEnd = (params.timeEnd || '').trim();
+  const cleanClient = (params.clientName || '').trim().toUpperCase();
+  const cleanLinkOrVenue = (params.linkOrVenue || '').trim();
+  const cleanNotes = (params.notes || '').trim();
+  const interviewType: CandidateInterviewType = params.interviewType || 'Internal Interview';
+
+  if (!cleanDate || !cleanStart) {
+    throw new Error('Interview date and start time are required.');
+  }
+
+  const actorDept = (actor.department || '').trim();
+  const deptLabel = clampStr(
+    (params.initiatedByRecruitment
+      ? getPrimaryDepartment(record.departments) || actorDept || 'Recruitment'
+      : actorDept || getPrimaryDepartment(record.departments) || 'Department'
+    ).trim(),
+    120
+  );
+  const timeWindow = cleanEnd ? `${cleanStart} - ${cleanEnd}` : cleanStart;
+  const isImmediateConfirm = Boolean(params.initiatedByRecruitment && cleanLinkOrVenue);
+  const queueStatus: InterviewQueueStatus = isImmediateConfirm
+    ? 'Confirmed'
+    : 'Pending Arrangement';
+
+  const legacyStatusLabel = isImmediateConfirm
+    ? `Scheduled (${params.interviewMode})`
+    : `${INTERVIEW_LINEUP_REQUEST_PREFIX} (${params.interviewMode})`;
+
+  const requesterTag = clampStr(
+    `${actorDept || 'Recruitment'} (${actor.displayName})`,
+    120
+  );
+
+  const summaryParts = [
+    `${interviewType} (${params.interviewMode})`,
+    cleanClient && interviewType === 'Client Interview' ? `Client: ${cleanClient}` : '',
+    `Date: ${cleanDate} at ${timeWindow}`,
+    cleanLinkOrVenue ? `Link/Venue: ${cleanLinkOrVenue}` : '',
+    cleanNotes ? `Notes: ${cleanNotes}` : '',
+  ].filter(Boolean);
+  const summaryNote = summaryParts.join(' · ');
+  const lineupId = generateDocId('lineup');
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      deptInterviewDate: clampStr(cleanDate, 40),
+      timeStart: clampStr(cleanStart, 40),
+      timeEnd: clampStr(cleanEnd, 40),
+      interviewQueueStatus: queueStatus,
+      interviewType,
+      interviewMode: params.interviewMode,
+      interviewLinkOrVenue: clampStr(cleanLinkOrVenue, 400),
+      interviewClientName: clampStr(
+        interviewType === 'Client Interview' ? cleanClient : '',
+        160
+      ),
+      interviewRequestedBy: requesterTag,
+      interviewNotes: clampStr(cleanNotes, 1000),
+      interviewArrangedBy: isImmediateConfirm ? clampStr(actor.displayName, 120) : '',
+      interviewArrangedAt: isImmediateConfirm ? new Date().toISOString() : '',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (interviewType === 'Client Interview') {
+      updatePayload.interviewScheduledDate = clampStr(cleanDate, 40);
+      updatePayload.interviewStatusClient = clampStr(
+        isImmediateConfirm ? `Scheduled (${params.interviewMode})` : 'Pending Arrangement',
+        120
+      );
+      if (cleanClient) {
+        updatePayload.recruitmentInterviewSendCvTo = clampStr(cleanClient, 160);
+      }
+    } else {
+      updatePayload.interviewStatusDept = clampStr(legacyStatusLabel, 120);
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'cv_lineup_history', lineupId), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber || '', 80),
+      department: deptLabel,
+      clientName: clampStr(
+        interviewType === 'Client Interview'
+          ? cleanClient || record.recruitmentInterviewSendCvTo || ''
+          : '',
+        160
+      ),
+      positionApplied: clampStr(record.positionApplied || '', 160),
+      lineupDate: clampStr(cleanDate, 40),
+      outcome: 'Interview Scheduled',
+      rejectionReason: '',
+      remarks: clampStr(summaryNote, 1000),
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: `${interviewType} Lined Up`,
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(record.interviewQueueStatus || 'CV Tracker', 1000),
+      updatedValue: clampStr(`${queueStatus} · ${summaryNote}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function confirmInterviewArrangement(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  params: {
+    interviewType: CandidateInterviewType;
+    interviewDate: string;
+    timeStart: string;
+    timeEnd?: string;
+    interviewMode: DeptInterviewMode;
+    linkOrVenue: string;
+    clientName?: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const cleanDate = params.interviewDate.trim();
+  const cleanStart = params.timeStart.trim();
+  const cleanEnd = (params.timeEnd || '').trim();
+  const cleanLinkOrVenue = params.linkOrVenue.trim();
+  const cleanClient = (params.clientName || '').trim().toUpperCase();
+  const cleanNotes = (params.notes || '').trim();
+
+  if (!cleanDate || !cleanStart) {
+    throw new Error('Interview date and start time are required.');
+  }
+  if (!cleanLinkOrVenue) {
+    throw new Error(
+      params.interviewMode === 'Online'
+        ? 'Please enter the online meeting link or platform details.'
+        : 'Please enter the interview venue or office location.'
+    );
+  }
+
+  const timeWindow = cleanEnd ? `${cleanStart} - ${cleanEnd}` : cleanStart;
+  const detail = [
+    `Confirmed ${params.interviewType} (${params.interviewMode})`,
+    cleanClient && params.interviewType === 'Client Interview' ? `Client: ${cleanClient}` : '',
+    `Date: ${cleanDate} at ${timeWindow}`,
+    `Link/Venue: ${cleanLinkOrVenue}`,
+    cleanNotes ? `Notes: ${cleanNotes}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      deptInterviewDate: clampStr(cleanDate, 40),
+      timeStart: clampStr(cleanStart, 40),
+      timeEnd: clampStr(cleanEnd, 40),
+      interviewQueueStatus: 'Confirmed',
+      interviewType: params.interviewType,
+      interviewMode: params.interviewMode,
+      interviewLinkOrVenue: clampStr(cleanLinkOrVenue, 400),
+      interviewClientName: clampStr(
+        params.interviewType === 'Client Interview' ? cleanClient : '',
+        160
+      ),
+      interviewArrangedBy: clampStr(actor.displayName, 120),
+      interviewArrangedAt: new Date().toISOString(),
+      interviewNotes: clampStr(cleanNotes, 1000),
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.interviewType === 'Client Interview') {
+      updatePayload.interviewScheduledDate = clampStr(cleanDate, 40);
+      updatePayload.interviewStatusClient = clampStr(`Scheduled (${params.interviewMode})`, 120);
+      if (cleanClient) {
+        updatePayload.recruitmentInterviewSendCvTo = clampStr(cleanClient, 160);
+      }
+    } else {
+      updatePayload.interviewStatusDept = clampStr(`Scheduled (${params.interviewMode})`, 120);
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview Confirmed',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(resolveCandidateInterviewQueueStatus(record), 1000),
+      updatedValue: clampStr(detail, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function markInterviewCompleted(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  notes = ''
+): Promise<void> {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const interviewType = resolveCandidateInterviewType(record);
+  const cleanNotes = notes.trim();
+  const mergedNotes = clampStr(
+    cleanNotes
+      ? [record.interviewNotes, `Completed (${todayIso} by ${actor.displayName}): ${cleanNotes}`]
+          .filter(Boolean)
+          .join(' | ')
+      : record.interviewNotes || `Completed on ${todayIso} by ${actor.displayName}`,
+    1000
+  );
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      interviewQueueStatus: 'Completed',
+      interviewNotes: mergedNotes,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (interviewType === 'Client Interview') {
+      updatePayload.interviewFeedbackDate = todayIso;
+      updatePayload.interviewStatusClient = 'Interview Completed';
+    } else {
+      updatePayload.interviewResultDateDept = todayIso;
+      updatePayload.interviewStatusDept = 'Interview Completed';
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview Marked Completed',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(resolveCandidateInterviewQueueStatus(record), 1000),
+      updatedValue: clampStr(
+        `${interviewType} completed${cleanNotes ? ` — ${cleanNotes}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function advanceCandidateToClientInterview(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  params: {
+    clientName: string;
+    interviewDate: string;
+    timeStart: string;
+    timeEnd?: string;
+    interviewMode: DeptInterviewMode;
+    linkOrVenue?: string;
+    notes?: string;
+    initiatedByRecruitment?: boolean;
+  }
+): Promise<void> {
+  const cleanClient = params.clientName.trim().toUpperCase();
+  const cleanDate = params.interviewDate.trim();
+  const cleanStart = params.timeStart.trim();
+  const cleanEnd = (params.timeEnd || '').trim();
+  const cleanLinkOrVenue = (params.linkOrVenue || '').trim();
+  const cleanNotes = (params.notes || '').trim();
+
+  if (!cleanClient) {
+    throw new Error('Client Name is required when advancing to Client Interview.');
+  }
+  if (!cleanDate || !cleanStart) {
+    throw new Error('Client interview date and start time are required.');
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const timeWindow = cleanEnd ? `${cleanStart} - ${cleanEnd}` : cleanStart;
+  const isImmediateConfirm = Boolean(params.initiatedByRecruitment && cleanLinkOrVenue);
+  const queueStatus: InterviewQueueStatus = isImmediateConfirm
+    ? 'Confirmed'
+    : 'Pending Arrangement';
+
+  const deptLabel = clampStr(
+    (getPrimaryDepartment(record.departments) || actor.department || 'Department').trim(),
+    120
+  );
+  const summaryNote = [
+    `Advanced to Client Interview (${cleanClient}, ${params.interviewMode})`,
+    `Date: ${cleanDate} at ${timeWindow}`,
+    cleanLinkOrVenue ? `Link/Venue: ${cleanLinkOrVenue}` : '',
+    cleanNotes ? `Notes: ${cleanNotes}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      interviewQueueStatus: queueStatus,
+      interviewType: 'Client Interview',
+      interviewMode: params.interviewMode,
+      interviewClientName: clampStr(cleanClient, 160),
+      recruitmentInterviewSendCvTo: clampStr(cleanClient, 160),
+      deptInterviewDate: clampStr(cleanDate, 40),
+      interviewScheduledDate: clampStr(cleanDate, 40),
+      timeStart: clampStr(cleanStart, 40),
+      timeEnd: clampStr(cleanEnd, 40),
+      interviewLinkOrVenue: clampStr(cleanLinkOrVenue, 400),
+      interviewNotes: clampStr(cleanNotes, 1000),
+      interviewStatusDept: 'Passed — Client Interview',
+      interviewResultDateDept: record.interviewResultDateDept || todayIso,
+      interviewStatusClient: isImmediateConfirm
+        ? `Scheduled (${params.interviewMode})`
+        : 'Pending Arrangement',
+      interviewRequestedBy: clampStr(`${actor.department || 'Recruitment'} (${actor.displayName})`, 120),
+      interviewArrangedBy: isImmediateConfirm ? clampStr(actor.displayName, 120) : '',
+      interviewArrangedAt: isImmediateConfirm ? new Date().toISOString() : '',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'cv_lineup_history', generateDocId('lineup')), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber || '', 80),
+      department: deptLabel,
+      clientName: clampStr(cleanClient, 160),
+      positionApplied: clampStr(record.positionApplied || '', 160),
+      lineupDate: clampStr(cleanDate, 40),
+      outcome: 'Interview Scheduled',
+      rejectionReason: '',
+      remarks: clampStr(summaryNote, 1000),
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Advanced to Client Interview',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: 'Internal Interview',
+      updatedValue: clampStr(summaryNote, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function rescheduleCandidateInterview(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  params: {
+    interviewType: CandidateInterviewType;
+    interviewDate: string;
+    timeStart: string;
+    timeEnd?: string;
+    interviewMode: DeptInterviewMode;
+    clientName?: string;
+    linkOrVenue?: string;
+    reason: string;
+    initiatedByRecruitment?: boolean;
+  }
+): Promise<void> {
+  const cleanDate = params.interviewDate.trim();
+  const cleanStart = params.timeStart.trim();
+  const cleanEnd = (params.timeEnd || '').trim();
+  const cleanClient = (params.clientName || '').trim().toUpperCase();
+  const cleanLinkOrVenue = (params.linkOrVenue || '').trim();
+  const cleanReason = params.reason.trim();
+
+  if (!cleanDate || !cleanStart) {
+    throw new Error('New interview date and start time are required.');
+  }
+  if (!cleanReason) {
+    throw new Error('Please enter a reason or note for rescheduling.');
+  }
+
+  const timeWindow = cleanEnd ? `${cleanStart} - ${cleanEnd}` : cleanStart;
+  const isConfirmed = Boolean(params.initiatedByRecruitment && cleanLinkOrVenue);
+  const queueStatus: InterviewQueueStatus = isConfirmed ? 'Confirmed' : 'Pending Arrangement';
+  const deptLabel = clampStr(
+    (getPrimaryDepartment(record.departments) || actor.department || 'Department').trim(),
+    120
+  );
+  const summaryNote = [
+    `Rescheduled ${params.interviewType} (${params.interviewMode}) to ${cleanDate} at ${timeWindow}`,
+    cleanClient && params.interviewType === 'Client Interview' ? `Client: ${cleanClient}` : '',
+    cleanLinkOrVenue ? `Link/Venue: ${cleanLinkOrVenue}` : '',
+    `Reason: ${cleanReason}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      interviewQueueStatus: queueStatus,
+      interviewType: params.interviewType,
+      interviewMode: params.interviewMode,
+      deptInterviewDate: clampStr(cleanDate, 40),
+      timeStart: clampStr(cleanStart, 40),
+      timeEnd: clampStr(cleanEnd, 40),
+      interviewLinkOrVenue: clampStr(cleanLinkOrVenue, 400),
+      interviewClientName: clampStr(
+        params.interviewType === 'Client Interview' ? cleanClient : '',
+        160
+      ),
+      interviewNotes: clampStr(cleanReason, 1000),
+      interviewArrangedBy: isConfirmed ? clampStr(actor.displayName, 120) : '',
+      interviewArrangedAt: isConfirmed ? new Date().toISOString() : '',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.interviewType === 'Client Interview') {
+      updatePayload.interviewScheduledDate = clampStr(cleanDate, 40);
+      updatePayload.interviewStatusClient = isConfirmed
+        ? `Rescheduled (${params.interviewMode})`
+        : 'Pending Arrangement';
+      if (cleanClient) {
+        updatePayload.recruitmentInterviewSendCvTo = clampStr(cleanClient, 160);
+      }
+    } else {
+      updatePayload.interviewStatusDept = isConfirmed
+        ? `Scheduled (${params.interviewMode})`
+        : `${INTERVIEW_LINEUP_REQUEST_PREFIX} (${params.interviewMode})`;
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'cv_lineup_history', generateDocId('lineup')), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber || '', 80),
+      department: deptLabel,
+      clientName: clampStr(
+        params.interviewType === 'Client Interview' ? cleanClient : '',
+        160
+      ),
+      positionApplied: clampStr(record.positionApplied || '', 160),
+      lineupDate: clampStr(cleanDate, 40),
+      outcome: 'Interview Scheduled',
+      rejectionReason: '',
+      remarks: clampStr(summaryNote, 1000),
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview Rescheduled',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(
+        `${record.deptInterviewDate || '—'} ${record.timeStart || ''}`.trim(),
+        1000
+      ),
+      updatedValue: clampStr(summaryNote, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function rejectCandidateFromInterview(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  remarks: string
+): Promise<void> {
+  const cleanRemarks = remarks.trim();
+  if (!cleanRemarks) {
+    throw new Error('Please enter rejection remarks before saving.');
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const interviewType = resolveCandidateInterviewType(record);
+  const deptLabel = clampStr(
+    (actor.department || getPrimaryDepartment(record.departments) || 'Department').trim(),
+    120
+  );
+  const mergedRemarks = clampStr(
+    [
+      record.recruitmentInterviewRemarks,
+      `[${interviewType} Rejected by ${deptLabel} (${actor.displayName}) on ${todayIso}: ${cleanRemarks}]`,
+    ]
+      .filter((v) => Boolean(v && v.trim()))
+      .join(' | '),
+    1000
+  );
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      interviewQueueStatus: '',
+      interviewNotes: clampStr(cleanRemarks, 1000),
+      recruitmentInterviewRemarks: mergedRemarks,
+      departmentEvaluationResult: 'Rejected',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (interviewType === 'Client Interview') {
+      updatePayload.interviewStatusClient = 'Rejected';
+      updatePayload.interviewFeedbackDate = todayIso;
+    } else {
+      updatePayload.interviewStatusDept = 'Rejected';
+      updatePayload.interviewResultDateDept = todayIso;
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'cv_lineup_history', generateDocId('lineup')), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber || '', 80),
+      department: deptLabel,
+      clientName: clampStr(
+        interviewType === 'Client Interview'
+          ? record.interviewClientName || record.recruitmentInterviewSendCvTo || ''
+          : '',
+        160
+      ),
+      positionApplied: clampStr(record.positionApplied || '', 160),
+      lineupDate: todayIso,
+      outcome: 'Rejected',
+      rejectionReason: clampStr(cleanRemarks, 1000),
+      remarks: clampStr(`Rejected during ${interviewType} by ${actor.displayName}.`, 1000),
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: `${interviewType} Rejected`,
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(resolveCandidateInterviewQueueStatus(record), 1000),
+      updatedValue: clampStr(`Rejected: ${cleanRemarks}`, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function cancelCandidateInterview(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  reason = ''
+): Promise<void> {
+  const cleanReason = reason.trim();
+  const interviewType = resolveCandidateInterviewType(record);
+  const previousStatus = resolveCandidateInterviewQueueStatus(record);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const deptLabel = clampStr(
+    (actor.department || '').trim() ||
+      (record.departments || '').split(/[,/|]+/)[0]?.trim() ||
+      'General',
+    120
+  );
+  const actorScope = (actor.department || '').trim() || actor.role || 'User';
+  const wasPendingMob =
+    !record.mobilizedCandidateId &&
+    (record.proceedToMobilization || '').trim().toLowerCase() ===
+      PENDING_RECRUITMENT_MOBILIZATION_STATUS.toLowerCase();
+
+  try {
+    const batch = writeBatch(db);
+    const updatePayload: Record<string, unknown> = {
+      interviewQueueStatus: '',
+      interviewType: '',
+      interviewMode: '',
+      interviewLinkOrVenue: '',
+      interviewClientName: '',
+      interviewArrangedBy: '',
+      interviewArrangedAt: '',
+      interviewRequestedBy: '',
+      interviewNotes: '',
+      interviewStatusDept: '',
+      interviewStatusClient: '',
+      deptInterviewDate: '',
+      interviewScheduledDate: '',
+      timeStart: '',
+      timeEnd: '',
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (wasPendingMob) {
+      updatePayload.proceedToMobilization = '';
+    }
+
+    batch.update(doc(db, 'cv_tracker', record.id), updatePayload);
+
+    batch.set(doc(db, 'cv_lineup_history', generateDocId('lineup')), {
+      cvTrackerId: record.id,
+      candidateName: clampStr(record.candidateName, 160),
+      saltNumber: clampStr(record.saltNumber || '', 80),
+      department: deptLabel,
+      clientName: clampStr(
+        interviewType === 'Client Interview'
+          ? record.interviewClientName || record.recruitmentInterviewSendCvTo || ''
+          : '',
+        160
+      ),
+      positionApplied: clampStr(record.positionApplied || '', 160),
+      lineupDate: todayIso,
+      outcome: 'On Hold',
+      rejectionReason: '',
+      remarks: clampStr(
+        cleanReason
+          ? `${interviewType} cancelled by ${actor.displayName} (${actorScope}): ${cleanReason} — Returned to CV Tracker for future use.`
+          : `${interviewType} cancelled by ${actor.displayName} (${actorScope}) — Returned to CV Tracker for future use.`,
+        1000
+      ),
+      linedUpByName: clampStr(actor.displayName, 120),
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview Cancelled',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(`${interviewType} (${previousStatus})`, 1000),
+      updatedValue: clampStr(
+        cleanReason
+          ? `Cancelled & returned to CV Tracker: ${cleanReason}`
+          : 'Cancelled & returned to active CV Tracker pool',
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function returnCandidateToCVTracker(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  reason = ''
+): Promise<void> {
+  return cancelCandidateInterview(actor, record, reason);
+}
+
+export async function markDeptInterviewArranged(
+  actor: UserProfile,
+  record: CVTrackerRecord
+): Promise<void> {
+  const mode = resolveCandidateInterviewMode(record);
+  const interviewType = resolveCandidateInterviewType(record);
+  const timeWindow = [record.timeStart, record.timeEnd].filter(Boolean).join(' - ');
+  const detail = [
+    `${interviewType} (${mode}) arranged by ${actor.displayName}`,
+    record.deptInterviewDate ? `Date: ${record.deptInterviewDate}` : '',
+    timeWindow ? `Time: ${timeWindow}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  try {
+    const batch = writeBatch(db);
+
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      interviewQueueStatus: 'Confirmed',
+      interviewType,
+      interviewMode: mode,
+      interviewArrangedBy: clampStr(actor.displayName, 120),
+      interviewArrangedAt: new Date().toISOString(),
+      interviewStatusDept:
+        interviewType === 'Internal Interview'
+          ? `Scheduled (${mode})`
+          : record.interviewStatusDept,
+      interviewStatusClient:
+        interviewType === 'Client Interview'
+          ? `Scheduled (${mode})`
+          : record.interviewStatusClient,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview Arranged',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: clampStr(record.interviewStatusDept || '', 1000),
+      updatedValue: clampStr(detail, 1000),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
   }
 }
 
@@ -2106,7 +3121,7 @@ export async function createCVLineupHistoryEntry(
   input: CVLineupHistoryInput
 ): Promise<string> {
   const department = clampStr(input.department, 120);
-  const clientName = clampStr(input.clientName, 160);
+  const clientName = clampStr(input.clientName.trim().toUpperCase(), 160);
   const positionApplied = clampStr(input.positionApplied || record.positionApplied, 160);
   const lineupDate = clampStr(input.lineupDate || new Date().toISOString().slice(0, 10), 40);
   const outcome = normalizeLineupOutcome(input.outcome);
@@ -2184,7 +3199,7 @@ export async function updateCVLineupHistoryEntry(
   input: Omit<CVLineupHistoryInput, 'updateActiveTracker'>
 ): Promise<void> {
   const department = clampStr(input.department, 120);
-  const clientName = clampStr(input.clientName, 160);
+  const clientName = clampStr(input.clientName.trim().toUpperCase(), 160);
   const positionApplied = clampStr(input.positionApplied, 160);
   const lineupDate = clampStr(input.lineupDate || existing.lineupDate, 40);
   const outcome = normalizeLineupOutcome(input.outcome);
@@ -4230,6 +5245,7 @@ export function mapRequestFormTemplateDoc(
     description: String(data.description ?? ''),
     ownerDepartment: String(data.ownerDepartment ?? ''),
     category: VALID_REQUEST_TYPES.includes(rawCategory) ? rawCategory : 'Custom',
+    routingFlow: data.routingFlow === 'internal' ? 'internal' : 'standard',
     active: data.active !== false,
     isBuiltIn: false,
     fields: sanitizeTemplateFields(data.fields),
@@ -4252,6 +5268,7 @@ export async function saveRequestFormTemplate(
   const category: EmployeeRequestType = VALID_REQUEST_TYPES.includes(fields.category)
     ? fields.category
     : 'Custom';
+  const routingFlow = fields.routingFlow === 'internal' ? 'internal' : 'standard';
   const sanitizedFields = sanitizeTemplateFields(fields.fields);
 
   if (formCode.length < 2) throw new Error('Form Code must be at least 2 characters.');
@@ -4277,6 +5294,7 @@ export async function saveRequestFormTemplate(
         description,
         ownerDepartment,
         category,
+        routingFlow,
         active: Boolean(fields.active),
         fields: sanitizedFields,
         updatedBy: actor.uid,
@@ -4289,6 +5307,7 @@ export async function saveRequestFormTemplate(
         description,
         ownerDepartment,
         category,
+        routingFlow,
         active: Boolean(fields.active),
         fields: sanitizedFields,
         createdBy: actor.uid,
@@ -4309,7 +5328,7 @@ export async function saveRequestFormTemplate(
       recordRef: clampStr(`${formCode} · ${title}`, 160),
       previousValue: '',
       updatedValue: clampStr(
-        `${ownerDepartment} · ${sanitizedFields.length} field(s) · ${fields.active ? 'Active' : 'Hidden'}`,
+        `${ownerDepartment} · ${routingFlow === 'internal' ? 'Internal (Direct to Dept)' : 'Standard Routing'} · ${sanitizedFields.length} field(s) · ${fields.active ? 'Active' : 'Hidden'}`,
         1000
       ),
       createdAt: serverTimestamp(),
@@ -4344,6 +5363,7 @@ export async function deleteRequestFormTemplate(
           description: template.description,
           ownerDepartment: template.ownerDepartment,
           category: template.category,
+          routingFlow: template.routingFlow || 'standard',
           active: false,
           fields: template.fields,
         },
@@ -4373,6 +5393,358 @@ export async function deleteRequestFormTemplate(
     throw error;
   }
 }
+
+// =========================================================================
+// MANPOWER REQUESTS (Department Requisitions -> Critical Position Handoff)
+// =========================================================================
+
+const VALID_MANPOWER_APPROVAL_STATUSES: ReadonlyArray<ManpowerRequestApprovalStatus> = [
+  'Pending Review',
+  'Approved',
+  'Rejected',
+];
+
+const VALID_MANPOWER_RECRUITMENT_STATUSES: ReadonlyArray<ManpowerRequestRecruitmentStatus> = [
+  'Pending Approval',
+  'Ongoing',
+  'Completed',
+  'Rejected',
+];
+
+export function mapManpowerRequestDoc(
+  id: string,
+  data: Record<string, unknown>
+): ManpowerRequestRecord {
+  const rawApproval = String(data.approvalStatus ?? 'Pending Review');
+  const approvalStatus: ManpowerRequestApprovalStatus = VALID_MANPOWER_APPROVAL_STATUSES.includes(
+    rawApproval as ManpowerRequestApprovalStatus
+  )
+    ? (rawApproval as ManpowerRequestApprovalStatus)
+    : 'Pending Review';
+
+  const rawRecStatus = String(data.recruitmentStatus ?? 'Pending Approval');
+  const recruitmentStatus: ManpowerRequestRecruitmentStatus =
+    VALID_MANPOWER_RECRUITMENT_STATUSES.includes(rawRecStatus as ManpowerRequestRecruitmentStatus)
+      ? (rawRecStatus as ManpowerRequestRecruitmentStatus)
+      : approvalStatus === 'Approved'
+        ? 'Ongoing'
+        : approvalStatus === 'Rejected'
+          ? 'Rejected'
+          : 'Pending Approval';
+
+  return {
+    id,
+    requestCode: String(data.requestCode ?? ''),
+    department: String(data.department ?? ''),
+    position: String(data.position ?? ''),
+    nationality: String(data.nationality ?? ''),
+    project: String(data.project ?? ''),
+    numberOfOpenings: clampNum(data.numberOfOpenings, 1, 500),
+    saltNumber: String(data.saltNumber ?? ''),
+    saltFileName: String(data.saltFileName ?? ''),
+    saltFileMimeType: String(data.saltFileMimeType ?? ''),
+    saltFileSize: clampNum(data.saltFileSize, 0, 700000),
+    saltFileBase64: String(data.saltFileBase64 ?? ''),
+    remarks: String(data.remarks ?? ''),
+    requestedByName: String(data.requestedByName ?? ''),
+    approvalStatus,
+    recruitmentStatus,
+    reviewedByName: String(data.reviewedByName ?? ''),
+    reviewedAt: String(data.reviewedAt ?? ''),
+    reviewNotes: String(data.reviewNotes ?? ''),
+    rejectionReason: String(data.rejectionReason ?? ''),
+    linkedCriticalPositionId: String(data.linkedCriticalPositionId ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function createManpowerRequest(
+  actor: UserProfile,
+  input: Pick<
+    ManpowerRequestBaseFields,
+    | 'department'
+    | 'position'
+    | 'nationality'
+    | 'project'
+    | 'numberOfOpenings'
+    | 'saltNumber'
+    | 'saltFileName'
+    | 'saltFileMimeType'
+    | 'saltFileSize'
+    | 'saltFileBase64'
+    | 'remarks'
+  >
+): Promise<{ id: string; requestCode: string }> {
+  const id = generateDocId('mpr');
+  const year = new Date().getFullYear();
+  const suffix = String(Math.floor(1000 + Math.random() * 9000));
+  const requestCode = `MPR-${year}-${suffix}`;
+
+  const department = clampStr(input.department, 120);
+  const position = clampStr(input.position, 160);
+  const nationality = clampStr(input.nationality, 100);
+  const project = clampStr(input.project, 160);
+  const saltNumber = clampStr(input.saltNumber, 120);
+  const numberOfOpenings = clampNum(input.numberOfOpenings, 1, 500);
+
+  if (!department || !position || !nationality || !project || !saltNumber) {
+    throw new Error('Department, Position, Nationality, Project, and SALT Number are required.');
+  }
+
+  const saltFileBase64 =
+    input.saltFileBase64 && input.saltFileBase64.length <= 900000 ? input.saltFileBase64 : '';
+
+  try {
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+    batch.set(doc(db, 'manpower_requests', id), {
+      requestCode,
+      department,
+      position,
+      nationality,
+      project,
+      numberOfOpenings,
+      saltNumber,
+      saltFileName: clampStr(input.saltFileName, 200),
+      saltFileMimeType: clampStr(input.saltFileMimeType, 120),
+      saltFileSize: clampNum(input.saltFileSize, 0, 700000),
+      saltFileBase64,
+      remarks: clampStr(input.remarks, 1000),
+      requestedByName: clampStr(actor.displayName || actor.email || 'Department User', 120),
+      approvalStatus: 'Pending Review',
+      recruitmentStatus: 'Pending Approval',
+      reviewedByName: '',
+      reviewedAt: '',
+      reviewNotes: '',
+      rejectionReason: '',
+      linkedCriticalPositionId: '',
+      createdBy: actor.uid,
+      updatedBy: actor.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Manpower Request Raised',
+      module: 'Manpower Request',
+      recordId: id,
+      recordRef: clampStr(`${requestCode} · ${position} (${department})`, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `${numberOfOpenings} opening(s) · SALT ${saltNumber} · Project: ${project}`,
+        1000
+      ),
+      createdAt: now,
+    });
+
+    await batch.commit();
+    return { id, requestCode };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `manpower_requests/${id}`);
+    throw error;
+  }
+}
+
+export async function approveManpowerRequestAndCopyToCritical(
+  actor: UserProfile,
+  request: ManpowerRequestRecord,
+  options: { reviewNotes?: string; nextCriticalSrNo: number }
+): Promise<{ criticalPositionId: string }> {
+  const criticalPositionId = request.linkedCriticalPositionId || generateDocId('cpos');
+  const reviewedAtIso = new Date().toISOString();
+  const reviewNotes = clampStr(options.reviewNotes ?? '', 1000);
+  const now = serverTimestamp();
+
+  try {
+    const batch = writeBatch(db);
+
+    if (!request.linkedCriticalPositionId) {
+      batch.set(doc(db, 'critical_positions', criticalPositionId), {
+        srNo: clampNum(options.nextCriticalSrNo, 0, 1000000),
+        position: clampStr(request.position, 160),
+        department: clampStr(request.department, 120),
+        project: clampStr(request.project, 140),
+        requiredProcess: clampStr(`${request.nationality} · SALT ${request.saltNumber}`, 100),
+        required: clampNum(request.numberOfOpenings, 0, 100000),
+        balance: clampNum(request.numberOfOpenings, -10000, 100000),
+        cvDevelop: 0,
+        cvSuitable: 0,
+        cvPending: 0,
+        cvShortlisted: 0,
+        pendingForInterview: 0,
+        cvRejected: 0,
+        startHiring: 0,
+        forClientInterview: 0,
+        pendingForInterviewByClient: 0,
+        rejected: 0,
+        recommendedToHire: 0,
+        underHiring: 0,
+        arrivedJoined: 0,
+        droppedBackout: 0,
+        status: 'Open',
+        allowNegativeBalance: false,
+        createdBy: actor.uid,
+        updatedBy: actor.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    batch.update(doc(db, 'manpower_requests', request.id), {
+      approvalStatus: 'Approved',
+      recruitmentStatus: 'Ongoing',
+      reviewedByName: clampStr(actor.displayName || actor.email || 'Recruitment', 120),
+      reviewedAt: reviewedAtIso,
+      reviewNotes,
+      rejectionReason: '',
+      linkedCriticalPositionId: criticalPositionId,
+      updatedBy: actor.uid,
+      updatedAt: now,
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Manpower Request Approved & Copied to Critical Position',
+      module: 'Manpower Request',
+      recordId: request.id,
+      recordRef: clampStr(`${request.requestCode} · ${request.position} (${request.department})`, 160),
+      previousValue: clampStr(request.approvalStatus, 1000),
+      updatedValue: clampStr(
+        `Approved · Ongoing · Critical Position ${criticalPositionId} · ${request.numberOfOpenings} opening(s)`,
+        1000
+      ),
+      createdAt: now,
+    });
+
+    await batch.commit();
+    return { criticalPositionId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `manpower_requests/${request.id}`);
+    throw error;
+  }
+}
+
+export async function rejectManpowerRequest(
+  actor: UserProfile,
+  request: ManpowerRequestRecord,
+  rejectionReason: string
+): Promise<void> {
+  const cleanReason = clampStr(rejectionReason, 1000);
+  if (!cleanReason) {
+    throw new Error('Please provide a reason for rejecting this manpower request.');
+  }
+  const now = serverTimestamp();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'manpower_requests', request.id), {
+      approvalStatus: 'Rejected',
+      recruitmentStatus: 'Rejected',
+      reviewedByName: clampStr(actor.displayName || actor.email || 'Recruitment', 120),
+      reviewedAt: new Date().toISOString(),
+      rejectionReason: cleanReason,
+      updatedBy: actor.uid,
+      updatedAt: now,
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Manpower Request Rejected',
+      module: 'Manpower Request',
+      recordId: request.id,
+      recordRef: clampStr(`${request.requestCode} · ${request.position} (${request.department})`, 160),
+      previousValue: clampStr(request.approvalStatus, 1000),
+      updatedValue: clampStr(`Rejected · ${cleanReason}`, 1000),
+      createdAt: now,
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `manpower_requests/${request.id}`);
+    throw error;
+  }
+}
+
+export async function updateManpowerRequestRecruitmentStatus(
+  actor: UserProfile,
+  request: ManpowerRequestRecord,
+  recruitmentStatus: 'Ongoing' | 'Completed',
+  reviewNotes?: string
+): Promise<void> {
+  const now = serverTimestamp();
+  try {
+    const batch = writeBatch(db);
+    const updates: Record<string, unknown> = {
+      recruitmentStatus,
+      updatedBy: actor.uid,
+      updatedAt: now,
+    };
+    if (reviewNotes !== undefined) {
+      updates.reviewNotes = clampStr(reviewNotes, 1000);
+    }
+    batch.update(doc(db, 'manpower_requests', request.id), updates);
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Manpower Request Status Updated',
+      module: 'Manpower Request',
+      recordId: request.id,
+      recordRef: clampStr(`${request.requestCode} · ${request.position} (${request.department})`, 160),
+      previousValue: clampStr(request.recruitmentStatus, 1000),
+      updatedValue: clampStr(recruitmentStatus, 1000),
+      createdAt: now,
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `manpower_requests/${request.id}`);
+    throw error;
+  }
+}
+
+export async function deleteManpowerRequest(
+  actor: UserProfile,
+  request: ManpowerRequestRecord
+): Promise<void> {
+  const now = serverTimestamp();
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'manpower_requests', request.id));
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Manpower Request Deleted',
+      module: 'Manpower Request',
+      recordId: request.id,
+      recordRef: clampStr(`${request.requestCode} · ${request.position} (${request.department})`, 160),
+      previousValue: clampStr(`${request.approvalStatus} / ${request.recruitmentStatus}`, 1000),
+      updatedValue: 'Deleted',
+      createdAt: now,
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `manpower_requests/${request.id}`);
+    throw error;
+  }
+}
+
 
 
 

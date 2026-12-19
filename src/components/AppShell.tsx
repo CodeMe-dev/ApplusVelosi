@@ -2,11 +2,14 @@ import { useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   BarChart3,
+  Bell,
   Briefcase,
   Building2,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Clock,
   Database,
   FileCheck2,
   FileSpreadsheet,
@@ -21,6 +24,7 @@ import {
   Table2,
   UserCheck,
   UserMinus,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -35,11 +39,22 @@ import {
   isDepartmentOnlyUserProfile,
   isModuleVisibleForProfile,
 } from '../config/departmentModules';
-import type { ModuleKey } from '../types/mobilization';
+import {
+  buildDepartmentPipelineExclusionSets,
+  isCandidateInInterviewQueue,
+  isCVTrackerAvailableForDepartmentPipeline,
+  resolveCandidateInterviewMode,
+  resolveCandidateInterviewType,
+  type ModuleKey,
+} from '../types/mobilization';
 import {
   matchesDepartmentListScope,
   matchesDepartmentScope,
 } from '../utils/textFormat';
+import {
+  PENDING_RECRUITMENT_MOBILIZATION_STATUS,
+  isPendingDeptInterviewArrangement,
+} from '../services/firestoreService';
 import { ApplusLogo, ApplusMark } from './ApplusLogo';
 
 interface AppShellProps {
@@ -59,7 +74,9 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'cv_tracker', label: 'CV Tracker', icon: ClipboardList },
+  { key: 'candidate_interview', label: 'Candidate for Interview', icon: Calendar },
   { key: 'recruitment_plan', label: 'SALT Status', icon: FolderKanban },
+  { key: 'manpower_request', label: 'Manpower Request', icon: UserPlus },
   { key: 'underprocess', label: 'Underprocess', icon: Users },
   { key: 'newly_joined', label: 'Newly Joined', icon: UserCheck },
   { key: 'closed_applicant', label: 'Closed Applicant', icon: UserMinus },
@@ -87,7 +104,9 @@ export function AppShell({
     profile,
     permissions,
     cvTracker,
+    cvLineupHistory,
     recruitmentPlan,
+    candidates,
     activeUnderprocess,
     newlyJoined,
     closedApplicants,
@@ -97,6 +116,7 @@ export function AppShell({
     departmentDirectory,
     sampleTables,
     employeeRequests,
+    manpowerRequests,
     settings,
     signInWithGoogle,
     signOutUser,
@@ -109,9 +129,53 @@ export function AppShell({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
 
   const userDept = (profile?.department || '').trim();
   const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+
+  const recruitmentNotifications = useMemo(() => {
+    if (isDepartmentOnlyUser) return [];
+    const items: Array<{
+      id: string;
+      kind: 'interview' | 'mobilize';
+      targetModule: ModuleKey;
+      candidateName: string;
+      department: string;
+      detail: string;
+    }> = [];
+    for (const cv of cvTracker) {
+      if (isPendingDeptInterviewArrangement(cv)) {
+        const mode = resolveCandidateInterviewMode(cv);
+        const stageType = resolveCandidateInterviewType(cv);
+        const timeStr = [cv.timeStart, cv.timeEnd].filter(Boolean).join('–');
+        const dateVal = cv.deptInterviewDate || cv.interviewScheduledDate || 'Date TBD';
+        items.push({
+          id: cv.id,
+          kind: 'interview',
+          targetModule: 'candidate_interview',
+          candidateName: cv.candidateName,
+          department: cv.departments || 'Department',
+          detail: `${stageType} (${mode}) · ${dateVal}${timeStr ? ` (${timeStr})` : ''}`,
+        });
+      }
+      if (
+        !cv.mobilizedCandidateId &&
+        (cv.proceedToMobilization || '').trim().toLowerCase() ===
+          PENDING_RECRUITMENT_MOBILIZATION_STATUS.toLowerCase()
+      ) {
+        items.push({
+          id: cv.id,
+          kind: 'mobilize',
+          targetModule: isCandidateInInterviewQueue(cv) ? 'candidate_interview' : 'cv_tracker',
+          candidateName: cv.candidateName,
+          department: cv.departments || 'Department',
+          detail: `Mobilization approval requested${cv.positionApplied ? ` · ${cv.positionApplied}` : ''}`,
+        });
+      }
+    }
+    return items;
+  }, [cvTracker, isDepartmentOnlyUser]);
 
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
@@ -163,6 +227,26 @@ export function AppShell({
     return list;
   }, [departmentDirectory]);
 
+  const pipelineExclusionSets = useMemo(
+    () =>
+      buildDepartmentPipelineExclusionSets({
+        candidates,
+        newlyJoined,
+        closedApplicants,
+      }),
+    [candidates, newlyJoined, closedApplicants]
+  );
+
+  const lineupByCandidateId = useMemo(() => {
+    const map = new Map<string, typeof cvLineupHistory>();
+    for (const entry of cvLineupHistory) {
+      const list = map.get(entry.cvTrackerId);
+      if (list) list.push(entry);
+      else map.set(entry.cvTrackerId, [entry]);
+    }
+    return map;
+  }, [cvLineupHistory]);
+
   const globalResults = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
     if (q.length < 2) return [];
@@ -174,84 +258,205 @@ export function AppShell({
       subtitle: string;
     }> = [];
 
-    for (const cv of cvTracker) {
-      if (
-        cv.candidateName.toLowerCase().includes(q) ||
-        cv.saltNumber.toLowerCase().includes(q) ||
-        cv.departments.toLowerCase().includes(q) ||
-        cv.positionApplied.toLowerCase().includes(q) ||
-        cv.email.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: cv.id,
-          module: 'cv_tracker',
-          moduleLabel: 'CV Tracker',
-          title: cv.candidateName,
-          subtitle: `${cv.departments || '—'} · ${cv.positionApplied || 'Applicant'}${cv.saltNumber ? ` · ${cv.saltNumber}` : ''}`,
-        });
+    const canAccessModule = (mod: ModuleKey) =>
+      isModuleVisibleForProfile(mod, profile, settings.navAccessJson);
+
+    let deptHiddenCvIds: string[] = [];
+    if (isDepartmentOnlyUser && typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(
+          `hidden_candidates_${userDept.toLowerCase() || 'general'}`
+        );
+        deptHiddenCvIds = saved ? (JSON.parse(saved) as string[]) : [];
+      } catch {
+        deptHiddenCvIds = [];
       }
-      if (results.length >= 5) break;
     }
 
-    for (const c of activeUnderprocess) {
-      if (
-        c.name.toLowerCase().includes(q) ||
-        c.salt.toLowerCase().includes(q) ||
-        c.department.toLowerCase().includes(q) ||
-        c.positionDisc.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: c.id,
-          module: 'underprocess',
-          moduleLabel: 'Underprocess',
-          title: c.name,
-          subtitle: `${c.department} · ${c.positionDisc || 'Candidate'}${c.salt ? ` · ${c.salt}` : ''}`,
-        });
+    if (canAccessModule('candidate_interview')) {
+      for (const cv of cvTracker) {
+        if (!isCandidateInInterviewQueue(cv)) continue;
+        if (isDepartmentOnlyUser && userDept) {
+          const rowLineups = lineupByCandidateId.get(cv.id) ?? [];
+          const matchedLineup = rowLineups.some((e) =>
+            matchesDepartmentScope(e.department, userDept)
+          );
+          const matchedDept = matchesDepartmentListScope(cv.departments, userDept);
+          if (!matchedDept && !matchedLineup) continue;
+        }
+        const stageType = resolveCandidateInterviewType(cv);
+        const mode = resolveCandidateInterviewMode(cv);
+        if (
+          cv.candidateName.toLowerCase().includes(q) ||
+          cv.saltNumber.toLowerCase().includes(q) ||
+          cv.departments.toLowerCase().includes(q) ||
+          cv.positionApplied.toLowerCase().includes(q) ||
+          (cv.interviewClientName || '').toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: cv.id,
+            module: 'candidate_interview',
+            moduleLabel: 'Candidate for Interview',
+            title: cv.candidateName,
+            subtitle: `${cv.departments || '—'} · ${stageType} (${mode})${cv.deptInterviewDate ? ` · ${cv.deptInterviewDate}` : ''}`,
+          });
+        }
+        if (results.length >= 4) break;
       }
-      if (results.length >= 10) break;
     }
 
-    for (const n of newlyJoined) {
-      if (n.name.toLowerCase().includes(q) || n.salt.toLowerCase().includes(q)) {
-        results.push({
-          id: n.id,
-          module: 'newly_joined',
-          moduleLabel: 'Newly Joined',
-          title: n.name,
-          subtitle: `${n.department} · Joined ${n.joinedDate || '—'}`,
-        });
+    if (canAccessModule('cv_tracker')) {
+      for (const cv of cvTracker) {
+        if (isCandidateInInterviewQueue(cv)) continue;
+        const rowLineups = lineupByCandidateId.get(cv.id) ?? [];
+
+        if (isDepartmentOnlyUser && userDept) {
+          if (deptHiddenCvIds.includes(cv.id)) continue;
+          const deptLineups = rowLineups.filter((e) =>
+            matchesDepartmentScope(e.department, userDept)
+          );
+          const matchedLineup = deptLineups.length > 0;
+          const matchedDept = matchesDepartmentListScope(cv.departments, userDept);
+          if (!matchedDept && !matchedLineup) continue;
+          if (!isCVTrackerAvailableForDepartmentPipeline(cv, pipelineExclusionSets, deptLineups)) {
+            continue;
+          }
+        } else {
+          const allLineupsRejected =
+            rowLineups.length > 0 && rowLineups.every((e) => e.outcome === 'Rejected');
+          if (
+            !isCVTrackerAvailableForDepartmentPipeline(
+              cv,
+              pipelineExclusionSets,
+              allLineupsRejected ? rowLineups : undefined
+            )
+          ) {
+            continue;
+          }
+        }
+
+        if (
+          cv.candidateName.toLowerCase().includes(q) ||
+          cv.saltNumber.toLowerCase().includes(q) ||
+          cv.departments.toLowerCase().includes(q) ||
+          cv.positionApplied.toLowerCase().includes(q) ||
+          cv.email.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: cv.id,
+            module: 'cv_tracker',
+            moduleLabel: 'CV Tracker',
+            title: cv.candidateName,
+            subtitle: `${cv.departments || '—'} · ${cv.positionApplied || 'Applicant'}${cv.saltNumber ? ` · ${cv.saltNumber}` : ''}`,
+          });
+        }
+        if (results.length >= 8) break;
       }
-      if (results.length >= 13) break;
     }
 
-    for (const cl of closedApplicants) {
-      if (cl.name.toLowerCase().includes(q) || cl.salt.toLowerCase().includes(q)) {
-        results.push({
-          id: cl.id,
-          module: 'closed_applicant',
-          moduleLabel: 'Closed Applicant',
-          title: cl.name,
-          subtitle: `${cl.department} · ${cl.closureReason}`,
-        });
+    if (canAccessModule('underprocess')) {
+      for (const c of activeUnderprocess) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(c.department, userDept)) {
+          continue;
+        }
+        if (
+          c.name.toLowerCase().includes(q) ||
+          c.salt.toLowerCase().includes(q) ||
+          c.department.toLowerCase().includes(q) ||
+          c.positionDisc.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: c.id,
+            module: 'underprocess',
+            moduleLabel: 'Underprocess',
+            title: c.name,
+            subtitle: `${c.department} · ${c.positionDisc || 'Candidate'}${c.salt ? ` · ${c.salt}` : ''}`,
+          });
+        }
+        if (results.length >= 10) break;
       }
-      if (results.length >= 16) break;
     }
 
-    for (const p of criticalPositions) {
-      if (
-        p.position.toLowerCase().includes(q) ||
-        p.department.toLowerCase().includes(q) ||
-        p.project.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: p.id,
-          module: 'critical_position',
-          moduleLabel: 'Critical Position',
-          title: p.position,
-          subtitle: `${p.department} · Req ${p.required} / Bal ${p.balance}`,
-        });
+    if (canAccessModule('newly_joined')) {
+      for (const n of newlyJoined) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(n.department, userDept)) {
+          continue;
+        }
+        if (n.name.toLowerCase().includes(q) || n.salt.toLowerCase().includes(q)) {
+          results.push({
+            id: n.id,
+            module: 'newly_joined',
+            moduleLabel: 'Newly Joined',
+            title: n.name,
+            subtitle: `${n.department} · Joined ${n.joinedDate || '—'}`,
+          });
+        }
+        if (results.length >= 13) break;
       }
-      if (results.length >= 19) break;
+    }
+
+    if (canAccessModule('closed_applicant')) {
+      for (const cl of closedApplicants) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(cl.department, userDept)) {
+          continue;
+        }
+        if (cl.name.toLowerCase().includes(q) || cl.salt.toLowerCase().includes(q)) {
+          results.push({
+            id: cl.id,
+            module: 'closed_applicant',
+            moduleLabel: 'Closed Applicant',
+            title: cl.name,
+            subtitle: `${cl.department} · ${cl.closureReason}`,
+          });
+        }
+        if (results.length >= 16) break;
+      }
+    }
+
+    if (canAccessModule('critical_position')) {
+      for (const p of criticalPositions) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(p.department, userDept)) {
+          continue;
+        }
+        if (
+          p.position.toLowerCase().includes(q) ||
+          p.department.toLowerCase().includes(q) ||
+          p.project.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: p.id,
+            module: 'critical_position',
+            moduleLabel: 'Critical Position',
+            title: p.position,
+            subtitle: `${p.department} · Req ${p.required} / Bal ${p.balance}`,
+          });
+        }
+        if (results.length >= 19) break;
+      }
+    }
+
+    if (canAccessModule('manpower_request')) {
+      for (const mpr of manpowerRequests) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(mpr.department, userDept)) {
+          continue;
+        }
+        if (
+          mpr.requestCode.toLowerCase().includes(q) ||
+          mpr.position.toLowerCase().includes(q) ||
+          mpr.department.toLowerCase().includes(q) ||
+          mpr.project.toLowerCase().includes(q) ||
+          mpr.saltNumber.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: mpr.id,
+            module: 'manpower_request',
+            moduleLabel: 'Manpower Request',
+            title: `${mpr.requestCode} · ${mpr.position}`,
+            subtitle: `${mpr.department} · ${mpr.numberOfOpenings} opening(s) · ${mpr.approvalStatus === 'Approved' ? mpr.recruitmentStatus : mpr.approvalStatus}`,
+          });
+        }
+        if (results.length >= 22) break;
+      }
     }
 
     const planSource =
@@ -262,24 +467,32 @@ export function AppShell({
             id: `rp_${String(r.rowOrder).padStart(4, '0')}`,
           }));
 
-    for (const rp of planSource) {
-      if (
-        rp.name.toLowerCase().includes(q) ||
-        rp.saltNo.toLowerCase().includes(q) ||
-        rp.contractNo.toLowerCase().includes(q) ||
-        rp.department.toLowerCase().includes(q) ||
-        rp.actualPosition.toLowerCase().includes(q) ||
-        rp.badgeNo.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: rp.id,
-          module: 'recruitment_plan',
-          moduleLabel: 'Recruitment Plan',
-          title: rp.name || rp.contractNo || `Slot #${rp.rowOrder}`,
-          subtitle: `${rp.department} · ${rp.actualPosition || rp.saltPosition || 'Contract Slot'}${rp.contractNo ? ` · ${rp.contractNo}` : ''}`,
-        });
+    if (canAccessModule('recruitment_plan')) {
+      let lastPlanDept = '';
+      for (const rp of planSource) {
+        const effDept = (rp.department || '').trim() || lastPlanDept;
+        if ((rp.department || '').trim()) lastPlanDept = rp.department.trim();
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(effDept, userDept)) {
+          continue;
+        }
+        if (
+          rp.name.toLowerCase().includes(q) ||
+          rp.saltNo.toLowerCase().includes(q) ||
+          rp.contractNo.toLowerCase().includes(q) ||
+          effDept.toLowerCase().includes(q) ||
+          rp.actualPosition.toLowerCase().includes(q) ||
+          rp.badgeNo.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: rp.id,
+            module: 'recruitment_plan',
+            moduleLabel: 'Recruitment Plan',
+            title: rp.name || rp.contractNo || `Slot #${rp.rowOrder}`,
+            subtitle: `${effDept} · ${rp.actualPosition || rp.saltPosition || 'Contract Slot'}${rp.contractNo ? ` · ${rp.contractNo}` : ''}`,
+          });
+        }
+        if (results.length >= 23) break;
       }
-      if (results.length >= 23) break;
     }
 
     const empSource =
@@ -290,56 +503,64 @@ export function AppShell({
             id: `mhemp_${String(r.rowOrder).padStart(5, '0')}`,
           }));
 
-    for (const emp of empSource) {
-      if (
-        emp.name.toLowerCase().includes(q) ||
-        emp.badgeNo.toLowerCase().includes(q) ||
-        emp.saltNumber.toLowerCase().includes(q) ||
-        emp.visaNumber.toLowerCase().includes(q) ||
-        emp.agent.toLowerCase().includes(q) ||
-        emp.iqamaNumber.toLowerCase().includes(q) ||
-        emp.department.toLowerCase().includes(q) ||
-        emp.position.toLowerCase().includes(q) ||
-        emp.email.toLowerCase().includes(q) ||
-        emp.companyEmail.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: emp.id,
-          module: 'master_hr_record',
-          moduleLabel: 'Master HR · All Employees',
-          title: emp.name || emp.badgeNo || `Sr. ${emp.srNo}`,
-          subtitle: `${emp.department || '—'} · ${emp.position || 'Employee'}${emp.badgeNo ? ` · Badge ${emp.badgeNo}` : ''}`,
-        });
+    if (canAccessModule('master_hr_record')) {
+      for (const emp of empSource) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(emp.department, userDept)) {
+          continue;
+        }
+        if (
+          emp.name.toLowerCase().includes(q) ||
+          emp.badgeNo.toLowerCase().includes(q) ||
+          emp.saltNumber.toLowerCase().includes(q) ||
+          emp.visaNumber.toLowerCase().includes(q) ||
+          emp.agent.toLowerCase().includes(q) ||
+          emp.iqamaNumber.toLowerCase().includes(q) ||
+          emp.department.toLowerCase().includes(q) ||
+          emp.position.toLowerCase().includes(q) ||
+          emp.email.toLowerCase().includes(q) ||
+          emp.companyEmail.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: emp.id,
+            module: 'master_hr_record',
+            moduleLabel: 'Master HR · All Employees',
+            title: emp.name || emp.badgeNo || `Sr. ${emp.srNo}`,
+            subtitle: `${emp.department || '—'} · ${emp.position || 'Employee'}${emp.badgeNo ? ` · Badge ${emp.badgeNo}` : ''}`,
+          });
+        }
+        if (results.length >= 27) break;
       }
-      if (results.length >= 27) break;
-    }
 
-    const tempSource =
-      masterHrTempIds.length > 0
-        ? masterHrTempIds
-        : MASTER_HR_TEMP_IDS_SEED.map((r) => ({
-            ...r,
-            id: `mhtemp_${String(r.rowOrder).padStart(5, '0')}`,
-          }));
+      const tempSource =
+        masterHrTempIds.length > 0
+          ? masterHrTempIds
+          : MASTER_HR_TEMP_IDS_SEED.map((r) => ({
+              ...r,
+              id: `mhtemp_${String(r.rowOrder).padStart(5, '0')}`,
+            }));
 
-    for (const tmp of tempSource) {
-      if (
-        tmp.name.toLowerCase().includes(q) ||
-        tmp.badgeNo.toLowerCase().includes(q) ||
-        tmp.department.toLowerCase().includes(q) ||
-        tmp.position.toLowerCase().includes(q) ||
-        tmp.project.toLowerCase().includes(q) ||
-        tmp.email.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: tmp.id,
-          module: 'master_hr_record',
-          moduleLabel: 'Master HR · Temporary ID',
-          title: tmp.name || tmp.badgeNo || `Sr. ${tmp.srNo}`,
-          subtitle: `${tmp.department || '—'} · ${tmp.position || 'Temp ID'}${tmp.badgeNo ? ` · Badge ${tmp.badgeNo}` : ''}`,
-        });
+      for (const tmp of tempSource) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(tmp.department, userDept)) {
+          continue;
+        }
+        if (
+          tmp.name.toLowerCase().includes(q) ||
+          tmp.badgeNo.toLowerCase().includes(q) ||
+          tmp.department.toLowerCase().includes(q) ||
+          tmp.position.toLowerCase().includes(q) ||
+          tmp.project.toLowerCase().includes(q) ||
+          tmp.email.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: tmp.id,
+            module: 'master_hr_record',
+            moduleLabel: 'Master HR · Temporary ID',
+            title: tmp.name || tmp.badgeNo || `Sr. ${tmp.srNo}`,
+            subtitle: `${tmp.department || '—'} · ${tmp.position || 'Temp ID'}${tmp.badgeNo ? ` · Badge ${tmp.badgeNo}` : ''}`,
+          });
+        }
+        if (results.length >= 30) break;
       }
-      if (results.length >= 30) break;
     }
 
     const deptSource =
@@ -350,56 +571,80 @@ export function AppShell({
             id: `dept_${String(r.rowOrder).padStart(4, '0')}`,
           }));
 
-    for (const d of deptSource) {
-      if (
-        d.name.toLowerCase().includes(q) ||
-        d.email.toLowerCase().includes(q) ||
-        d.department.toLowerCase().includes(q) ||
-        d.role.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: d.id,
-          module: 'department_directory',
-          moduleLabel: 'Department',
-          title: d.name,
-          subtitle: `${d.department} · ${d.role} · ${d.email}`,
-        });
+    if (canAccessModule('department_directory')) {
+      for (const d of deptSource) {
+        if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(d.department, userDept)) {
+          continue;
+        }
+        if (
+          d.name.toLowerCase().includes(q) ||
+          d.email.toLowerCase().includes(q) ||
+          d.department.toLowerCase().includes(q) ||
+          d.role.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: d.id,
+            module: 'department_directory',
+            moduleLabel: 'Department',
+            title: d.name,
+            subtitle: `${d.department} · ${d.role} · ${d.email}`,
+          });
+        }
+        if (results.length >= 34) break;
       }
-      if (results.length >= 34) break;
     }
 
-    for (const req of employeeRequests) {
-      if (
-        req.requestCode.toLowerCase().includes(q) ||
-        req.requestType.toLowerCase().includes(q) ||
-        req.formTitle.toLowerCase().includes(q) ||
-        req.requestedServiceDepartment.toLowerCase().includes(q) ||
-        req.employeeName.toLowerCase().includes(q) ||
-        req.email.toLowerCase().includes(q) ||
-        req.badgeNo.toLowerCase().includes(q) ||
-        req.employeeDepartment.toLowerCase().includes(q) ||
-        req.concernedDepartment.toLowerCase().includes(q) ||
-        req.preferredLocation.toLowerCase().includes(q)
-      ) {
-        results.push({
-          id: req.id,
-          module: 'request_forms',
-          moduleLabel: req.formTitle || `Request Form · ${req.requestType}`,
-          title: `${req.requestCode} · ${req.employeeName}`,
-          subtitle: `${
-            req.concernedDepartment
-              ? `${req.employeeDepartment} → ${req.concernedDepartment}`
-              : req.employeeDepartment
-          } · ${req.status}`,
-        });
+    if (canAccessModule('request_forms')) {
+      for (const req of employeeRequests) {
+        if (
+          isDepartmentOnlyUser &&
+          userDept &&
+          !(
+            matchesDepartmentScope(req.employeeDepartment, userDept) ||
+            matchesDepartmentScope(req.concernedDepartment, userDept) ||
+            matchesDepartmentScope(req.requestedServiceDepartment, userDept)
+          )
+        ) {
+          continue;
+        }
+        if (
+          req.requestCode.toLowerCase().includes(q) ||
+          req.requestType.toLowerCase().includes(q) ||
+          req.formTitle.toLowerCase().includes(q) ||
+          req.requestedServiceDepartment.toLowerCase().includes(q) ||
+          req.employeeName.toLowerCase().includes(q) ||
+          req.email.toLowerCase().includes(q) ||
+          req.badgeNo.toLowerCase().includes(q) ||
+          req.employeeDepartment.toLowerCase().includes(q) ||
+          req.concernedDepartment.toLowerCase().includes(q) ||
+          req.preferredLocation.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: req.id,
+            module: 'request_forms',
+            moduleLabel: req.formTitle || `Request Form · ${req.requestType}`,
+            title: `${req.requestCode} · ${req.employeeName}`,
+            subtitle: `${
+              req.concernedDepartment
+                ? `${req.employeeDepartment} → ${req.concernedDepartment}`
+                : req.employeeDepartment
+            } · ${req.status}`,
+          });
+        }
+        if (results.length >= 38) break;
       }
-      if (results.length >= 38) break;
     }
 
     return results;
   }, [
     globalQuery,
     cvTracker,
+    lineupByCandidateId,
+    pipelineExclusionSets,
+    isDepartmentOnlyUser,
+    userDept,
+    profile,
+    settings.navAccessJson,
     recruitmentPlan,
     activeUnderprocess,
     newlyJoined,
@@ -409,6 +654,7 @@ export function AppShell({
     masterHrTempIds,
     departmentDirectory,
     employeeRequests,
+    manpowerRequests,
   ]);
 
   const countsByModule: Partial<Record<ModuleKey, number>> = useMemo(() => {
@@ -426,11 +672,38 @@ export function AppShell({
         }
       }
 
+      let hiddenIds: string[] = [];
+      if (typeof window !== 'undefined') {
+        try {
+          const saved = localStorage.getItem(
+            `hidden_candidates_${userDept.toLowerCase() || 'general'}`
+          );
+          hiddenIds = saved ? (JSON.parse(saved) as string[]) : [];
+        } catch {
+          hiddenIds = [];
+        }
+      }
+
       const cvCount = cvTracker.filter((r) => {
-        const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
-        const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
-        if (deptSt.includes('reject') || clientSt.includes('reject')) return false;
-        return matchesDepartmentListScope(r.departments, userDept);
+        if (hiddenIds.includes(r.id)) return false;
+        const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+        const deptLineups = rowLineups.filter((e) =>
+          matchesDepartmentScope(e.department, userDept)
+        );
+        const matchedLineup = deptLineups.length > 0;
+        const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+        if (!matchedDept && !matchedLineup) return false;
+        return isCVTrackerAvailableForDepartmentPipeline(r, pipelineExclusionSets, deptLineups);
+      }).length;
+
+      const deptInterviewCount = cvTracker.filter((r) => {
+        if (!isCandidateInInterviewQueue(r)) return false;
+        const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+        const matchedLineup = rowLineups.some((e) =>
+          matchesDepartmentScope(e.department, userDept)
+        );
+        const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+        return matchedDept || matchedLineup;
       }).length;
 
       const dirSource =
@@ -442,7 +715,14 @@ export function AppShell({
 
       return {
         cv_tracker: cvCount,
+        candidate_interview: deptInterviewCount,
         recruitment_plan: saltCount,
+        manpower_request: manpowerRequests.filter(
+          (m) =>
+            m.recruitmentStatus !== 'Completed' &&
+            m.approvalStatus !== 'Rejected' &&
+            matchesDepartmentScope(m.department, userDept)
+        ).length,
         underprocess: activeUnderprocess.filter((c) =>
           matchesDepartmentScope(c.department, userDept)
         ).length,
@@ -475,9 +755,23 @@ export function AppShell({
       };
     }
 
+    const activeCvCount = cvTracker.filter((r) => {
+      if (isCandidateInInterviewQueue(r)) return false;
+      const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
+      const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
+      if (deptSt.includes('reject') || clientSt.includes('reject')) return false;
+      return true;
+    }).length;
+
+    const allInterviewCount = cvTracker.filter((r) => isCandidateInInterviewQueue(r)).length;
+
     return {
-      cv_tracker: cvTracker.length,
+      cv_tracker: activeCvCount,
+      candidate_interview: allInterviewCount,
       recruitment_plan: planSource.length,
+      manpower_request: manpowerRequests.filter(
+        (m) => m.recruitmentStatus !== 'Completed' && m.approvalStatus !== 'Rejected'
+      ).length,
       underprocess: activeUnderprocess.length,
       newly_joined: newlyJoined.length,
       closed_applicant: closedApplicants.filter((c) => !c.isReopened).length,
@@ -498,6 +792,8 @@ export function AppShell({
     isDepartmentOnlyUser,
     userDept,
     cvTracker,
+    lineupByCandidateId,
+    pipelineExclusionSets,
     recruitmentPlan,
     activeUnderprocess,
     newlyJoined,
@@ -508,6 +804,7 @@ export function AppShell({
     departmentDirectory,
     sampleTables,
     employeeRequests,
+    manpowerRequests,
   ]);
 
   const activeNavTitle =
@@ -702,8 +999,89 @@ export function AppShell({
             )}
           </div>
 
-          {/* Right Actions: Import Excel & User Profile */}
+          {/* Right Actions: Recruitment Alerts, Import Excel & User Profile */}
           <div className="flex items-center gap-3 shrink-0">
+            {!isDepartmentOnlyUser &&
+              isModuleVisibleForProfile('cv_tracker', profile, settings.navAccessJson) && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifMenuOpen((o) => !o);
+                    setProfileMenuOpen(false);
+                  }}
+                  aria-label="Recruitment Notifications"
+                  title="Department Interview Line-Up & Mobilization Requests"
+                  className={`relative p-2 rounded-lg border transition-colors cursor-pointer ${
+                    recruitmentNotifications.length > 0
+                      ? 'bg-[#FFF4ED] border-[#FFD2B3] text-[#C84D00] hover:bg-[#FFE6D5]'
+                      : 'bg-white border-[#E3E3E3] text-[#646469] hover:bg-[#F6F6F6]'
+                  }`}
+                >
+                  <Bell className="w-4 h-4" />
+                  {recruitmentNotifications.length > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                      {recruitmentNotifications.length}
+                    </span>
+                  )}
+                </button>
+
+                {notifMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-50 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-[#E3E3E3] flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#111111]">
+                        Department Requests ({recruitmentNotifications.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifMenuOpen(false);
+                          onSelectModule('candidate_interview');
+                        }}
+                        className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
+                      >
+                        Open Interviews
+                      </button>
+                    </div>
+                    {recruitmentNotifications.length === 0 ? (
+                      <p className="px-4 py-6 text-xs text-center text-[#64748B]">
+                        No pending interview line-up or mobilization requests.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#F1F5F9] max-h-80 overflow-y-auto">
+                        {recruitmentNotifications.map((item) => (
+                          <button
+                            key={`${item.kind}-${item.id}`}
+                            type="button"
+                            onClick={() => {
+                              setNotifMenuOpen(false);
+                              onQuickSelectCandidate(item.targetModule, item.id);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-[#FFF8F3] transition-colors flex items-start gap-2.5 cursor-pointer"
+                          >
+                            {item.kind === 'interview' ? (
+                              <Calendar className="w-4 h-4 text-[#C84D00] shrink-0 mt-0.5" />
+                            ) : (
+                              <Clock className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#111111] truncate">
+                                {item.candidateName}{' '}
+                                <span className="font-semibold text-[#C84D00]">
+                                  ({item.department})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-[#646469] mt-0.5">{item.detail}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {permissions.canImportExcel && (
               <button
                 type="button"
@@ -718,7 +1096,10 @@ export function AppShell({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setProfileMenuOpen((o) => !o)}
+                onClick={() => {
+                  setProfileMenuOpen((o) => !o);
+                  setNotifMenuOpen(false);
+                }}
                 className="flex items-center gap-2.5 pl-2.5 pr-3 py-1.5 rounded-lg border border-[#E3E3E3] hover:bg-[#F6F6F6] transition-colors cursor-pointer"
               >
                 <span className="w-7 h-7 rounded-md bg-[#2C2C31] text-white font-display text-xs font-bold flex items-center justify-center shrink-0">

@@ -7,6 +7,7 @@ import type { ModuleKey, UserProfile } from '../types/mobilization';
 export const DEPARTMENT_ASSIGNED_MODULES: ReadonlyArray<ModuleKey> = [
   'dashboard',
   'cv_tracker',
+  'candidate_interview',
   'recruitment_plan',
   'underprocess',
   'newly_joined',
@@ -31,13 +32,25 @@ export const CONTROLLABLE_NAV_ITEMS: ReadonlyArray<ControllableNavItem> = [
   {
     key: 'cv_tracker',
     label: 'CV Tracker',
-    description: 'Candidate screening, interview review & lineup tracking',
+    description: 'Candidate screening, CV review & interview line-up pool',
+    departmentAssignable: true,
+  },
+  {
+    key: 'candidate_interview',
+    label: 'Candidate for Interview',
+    description: 'Internal & Client interview schedule, arrangement & outcomes',
     departmentAssignable: true,
   },
   {
     key: 'recruitment_plan',
     label: 'SALT Status',
     description: 'Allocated SALT slots, fill progress & mobilization status',
+    departmentAssignable: true,
+  },
+  {
+    key: 'manpower_request',
+    label: 'Manpower Request',
+    description: 'Department manpower requisitions, SALT file upload, approval & live hiring progress',
     departmentAssignable: true,
   },
   {

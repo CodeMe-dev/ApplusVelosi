@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Calendar } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { getAllowedModulesForDepartment } from '../config/departmentModules';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
@@ -19,8 +19,14 @@ import {
 } from '../data/masterHrSeed';
 import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
 import {
+  buildDepartmentPipelineExclusionSets,
+  buildPositionAppliedLookup,
   computeDaysPassed,
   getCandidateOverdueAlerts,
+  isCandidateInInterviewQueue,
+  isCVTrackerAvailableForDepartmentPipeline,
+  resolveCandidateInterviewQueueStatus,
+  resolveCandidatePositionApplied,
   type CandidateBaseFields,
   type CandidateModalTabKey,
   type ModuleKey,
@@ -50,6 +56,42 @@ interface DynamicModuleKpi {
   metaLine: string;
 }
 
+function extractYearFromDateText(raw?: string): string | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+
+  const fourDigitMatches = s.match(/\b(20[1-3]\d)\b/g);
+  if (fourDigitMatches && fourDigitMatches.length > 0) {
+    return fourDigitMatches[fourDigitMatches.length - 1];
+  }
+
+  const shortYearMatch = s.match(
+    /(?:^|[\s\-/])(\d{1,2})[\-/\s]([A-Za-z]{3,9}|\d{1,2})[\-/\s](\d{2})(?:\b|$)/
+  );
+  if (shortYearMatch) {
+    const yy = Number(shortYearMatch[3]);
+    if (yy >= 15 && yy <= 39) {
+      return `20${shortYearMatch[3]}`;
+    }
+  }
+
+  const parsed = Date.parse(s);
+  if (!Number.isNaN(parsed)) {
+    const yr = new Date(parsed).getFullYear();
+    if (yr >= 2015 && yr <= 2039) return String(yr);
+  }
+
+  return null;
+}
+
+function resolveRecordYear(candidates: Array<string | undefined>): string | null {
+  for (const val of candidates) {
+    const yr = extractYearFromDateText(val);
+    if (yr) return yr;
+  }
+  return null;
+}
+
 export function DepartmentDashboardModule({
   onNavigate,
   onSelectRecord,
@@ -74,6 +116,7 @@ export function DepartmentDashboardModule({
   } = useAppData();
 
   const userDept = (profile?.department || '').trim();
+  const [pipelineYear, setPipelineYear] = useState<string>('all');
   const activeFeatureModules = useMemo<ModuleKey[]>(
     () =>
       getAllowedModulesForDepartment(userDept, settings.navAccessJson).filter(
@@ -94,6 +137,21 @@ export function DepartmentDashboardModule({
     return map;
   }, [cvLineupHistory]);
 
+  const positionAppliedLookup = useMemo(
+    () => buildPositionAppliedLookup(cvTracker),
+    [cvTracker]
+  );
+
+  const deptPipelineExclusionSets = useMemo(
+    () =>
+      buildDepartmentPipelineExclusionSets({
+        candidates: activeUnderprocess,
+        newlyJoined,
+        closedApplicants,
+      }),
+    [activeUnderprocess, newlyJoined, closedApplicants]
+  );
+
   const deptCvRows = useMemo(() => {
     let hiddenIds: string[] = [];
     if (typeof window !== 'undefined') {
@@ -109,10 +167,26 @@ export function DepartmentDashboardModule({
 
     return cvTracker.filter((r) => {
       if (hiddenIds.includes(r.id)) return false;
-      const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
-      const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
-      if (deptSt.includes('reject') || clientSt.includes('reject')) return false;
 
+      const rowLineups = lineupByCandidateId.get(r.id) ?? [];
+      const deptLineups = rowLineups.filter((e) =>
+        matchesDepartmentScope(e.department, userDept)
+      );
+      const matchedLineup = deptLineups.length > 0;
+      const matchedDept = matchesDepartmentListScope(r.departments, userDept);
+      if (!matchedDept && !matchedLineup) return false;
+
+      return isCVTrackerAvailableForDepartmentPipeline(
+        r,
+        deptPipelineExclusionSets,
+        deptLineups
+      );
+    });
+  }, [cvTracker, lineupByCandidateId, userDept, deptPipelineExclusionSets]);
+
+  const deptInterviewRows = useMemo(() => {
+    return cvTracker.filter((r) => {
+      if (!isCandidateInInterviewQueue(r)) return false;
       const rowLineups = lineupByCandidateId.get(r.id) ?? [];
       const matchedLineup = rowLineups.some((e) =>
         matchesDepartmentScope(e.department, userDept)
@@ -122,21 +196,42 @@ export function DepartmentDashboardModule({
     });
   }, [cvTracker, lineupByCandidateId, userDept]);
 
+  const interviewMetrics = useMemo(() => {
+    let pending = 0;
+    let confirmed = 0;
+    let completed = 0;
+    for (const r of deptInterviewRows) {
+      const st = resolveCandidateInterviewQueueStatus(r);
+      if (st === 'Confirmed') confirmed += 1;
+      else if (st === 'Completed') completed += 1;
+      else pending += 1;
+    }
+    return {
+      total: deptInterviewRows.length,
+      pending,
+      confirmed,
+      completed,
+    };
+  }, [deptInterviewRows]);
+
   const deptSaltRows = useMemo(() => {
     const source =
       recruitmentPlan.length > 0 ? recruitmentPlan : RECRUITMENT_PLAN_SEED_ROWS;
     let lastDept = '';
     let lastSaltNo = '';
     let lastSaltPosition = '';
+    let lastDateReqRaised = '';
 
     const results: Array<{
       id: string;
       saltNo: string;
+      dateReqRaised: string;
       position: string;
       name: string;
       status: string;
       joiningDate: string;
       department: string;
+      createdAt: string;
     }> = [];
 
     source.forEach((row, idx) => {
@@ -146,18 +241,23 @@ export function DepartmentDashboardModule({
 
       if ((row.saltNo || '').trim()) lastSaltNo = row.saltNo.trim();
       if ((row.saltPosition || '').trim()) lastSaltPosition = row.saltPosition.trim();
+      if ((row.dateReqRaised || '').trim()) lastDateReqRaised = row.dateReqRaised.trim();
 
       if (matchesDepartmentScope(effDept, userDept)) {
         const recId =
           'id' in row && typeof row.id === 'string' && row.id ? row.id : `seed-${idx}`;
+        const recCreatedAt =
+          'createdAt' in row && typeof row.createdAt === 'string' ? row.createdAt : '';
         results.push({
           id: recId,
           saltNo: (row.saltNo || '').trim() || lastSaltNo,
+          dateReqRaised: (row.dateReqRaised || '').trim() || lastDateReqRaised,
           position: (row.actualPosition || '').trim() || (row.saltPosition || '').trim() || lastSaltPosition,
           name: (row.name || '').trim(),
           status: (row.status || '').trim(),
           joiningDate: (row.joiningDate || '').trim(),
           department: effDept,
+          createdAt: recCreatedAt,
         });
       }
     });
@@ -397,6 +497,17 @@ export function DepartmentDashboardModule({
             });
           }
           break;
+        case 'candidate_interview':
+          if (interviewMetrics.total > 0) {
+            cards.push({
+              key: mod,
+              label: 'Candidate for Interview',
+              primaryValue: interviewMetrics.total,
+              accentClass: 'text-[#C84D00]',
+              metaLine: `${interviewMetrics.pending} pending · ${interviewMetrics.confirmed} confirmed`,
+            });
+          }
+          break;
         case 'recruitment_plan':
           if (saltMetrics.total > 0) {
             cards.push({
@@ -526,6 +637,7 @@ export function DepartmentDashboardModule({
   }, [
     activeFeatureModules,
     cvMetrics,
+    interviewMetrics,
     saltMetrics,
     underprocessMetrics,
     newlyJoinedMetrics,
@@ -538,54 +650,229 @@ export function DepartmentDashboardModule({
     deptSampleTemplates.length,
   ]);
 
-  // Dynamic Pipeline Bar Chart synced with whichever pipeline modules have data
+  // Discover available years across the department's assigned pipeline modules
+  const availablePipelineYears = useMemo(() => {
+    const years = new Set<string>();
+
+    if (hasModule('cv_tracker')) {
+      for (const r of deptCvRows) {
+        const yr = resolveRecordYear([
+          r.submissionDate,
+          r.departmentShortlistingDate,
+          r.deptInterviewDate,
+          r.interviewScheduledDate,
+          r.jobOfferIssuedDate,
+          r.processDate,
+          r.finalStatusDate,
+          r.createdAt,
+          r.updatedAt,
+        ]);
+        if (yr) years.add(yr);
+      }
+    }
+    if (hasModule('recruitment_plan')) {
+      for (const r of deptSaltRows) {
+        const st = r.status.toLowerCase();
+        if (st === 'joined' || st === 'underprocess' || st.includes('removed')) continue;
+        const yr = resolveRecordYear([r.dateReqRaised, r.joiningDate, r.createdAt]);
+        if (yr) years.add(yr);
+      }
+    }
+    if (hasModule('underprocess')) {
+      for (const c of deptUnderprocess) {
+        const yr = resolveRecordYear([
+          c.interviewResultSentDate,
+          c.biDatePaid,
+          c.medicalTestDate,
+          c.visaStampedDate,
+          c.tentativeTravelDate,
+          c.joinedDate,
+          c.createdAt,
+          c.updatedAt,
+        ]);
+        if (yr) years.add(yr);
+      }
+    }
+    if (hasModule('newly_joined')) {
+      for (const n of deptNewlyJoined) {
+        const yr = resolveRecordYear([
+          n.joinedDate,
+          n.transferredAt,
+          n.interviewResultSentDate,
+          n.createdAt,
+        ]);
+        if (yr) years.add(yr);
+      }
+    }
+    if (hasModule('closed_applicant')) {
+      for (const cl of deptClosed) {
+        const yr = resolveRecordYear([cl.closedAt, cl.interviewResultSentDate, cl.createdAt]);
+        if (yr) years.add(yr);
+      }
+    }
+    if (hasModule('critical_position')) {
+      for (const p of deptCriticalPositions) {
+        const yr = resolveRecordYear([p.createdAt, p.updatedAt]);
+        if (yr) years.add(yr);
+      }
+    }
+
+    return Array.from(years).sort((a, b) => Number(b) - Number(a));
+  }, [
+    activeFeatureModules,
+    deptCvRows,
+    deptSaltRows,
+    deptUnderprocess,
+    deptNewlyJoined,
+    deptClosed,
+    deptCriticalPositions,
+  ]);
+
+  const effectivePipelineYear =
+    pipelineYear === 'all' || availablePipelineYears.includes(pipelineYear)
+      ? pipelineYear
+      : 'all';
+
+  const hasBasePipelineData =
+    (hasModule('cv_tracker') && cvMetrics.total > 0) ||
+    (hasModule('candidate_interview') && interviewMetrics.total > 0) ||
+    (hasModule('recruitment_plan') && saltMetrics.openSlots > 0) ||
+    (hasModule('underprocess') && underprocessMetrics.total > 0) ||
+    (hasModule('newly_joined') && newlyJoinedMetrics.total > 0) ||
+    (hasModule('closed_applicant') && closedMetrics.total > 0) ||
+    (hasModule('critical_position') && deptCriticalPositions.length > 0);
+
+  // Dynamic Pipeline Bar Chart synced with whichever pipeline modules have data (+ optional year filter)
   const pipelineChartData = useMemo(() => {
     const bars: Array<{ name: string; count: number; color: string; target: ModuleKey }> = [];
+    const matchesYear = (dates: Array<string | undefined>) =>
+      effectivePipelineYear === 'all' || resolveRecordYear(dates) === effectivePipelineYear;
 
     if (hasModule('cv_tracker') && cvMetrics.total > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? cvMetrics.total
+          : deptCvRows.filter((r) =>
+              matchesYear([
+                r.submissionDate,
+                r.departmentShortlistingDate,
+                r.deptInterviewDate,
+                r.interviewScheduledDate,
+                r.jobOfferIssuedDate,
+                r.processDate,
+                r.finalStatusDate,
+                r.createdAt,
+                r.updatedAt,
+              ])
+            ).length;
       bars.push({
         name: 'CVs Tracked',
-        count: cvMetrics.total,
+        count,
         color: '#1E1E22',
         target: 'cv_tracker',
       });
     }
+    if (hasModule('candidate_interview') && interviewMetrics.total > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? interviewMetrics.total
+          : deptInterviewRows.filter((r) =>
+              matchesYear([
+                r.deptInterviewDate,
+                r.interviewScheduledDate,
+                r.updatedAt,
+                r.createdAt,
+              ])
+            ).length;
+      bars.push({
+        name: 'For Interview',
+        count,
+        color: '#2563EB',
+        target: 'candidate_interview',
+      });
+    }
     if (hasModule('recruitment_plan') && saltMetrics.openSlots > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? saltMetrics.openSlots
+          : deptSaltRows.filter((r) => {
+              const st = r.status.toLowerCase();
+              if (st === 'joined' || st === 'underprocess' || st.includes('removed')) {
+                return false;
+              }
+              return matchesYear([r.dateReqRaised, r.joiningDate, r.createdAt]);
+            }).length;
       bars.push({
         name: 'SALT Open',
-        count: saltMetrics.openSlots,
+        count,
         color: '#FF6900',
         target: 'recruitment_plan',
       });
     }
     if (hasModule('underprocess') && underprocessMetrics.total > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? underprocessMetrics.total
+          : deptUnderprocess.filter((c) =>
+              matchesYear([
+                c.interviewResultSentDate,
+                c.biDatePaid,
+                c.medicalTestDate,
+                c.visaStampedDate,
+                c.tentativeTravelDate,
+                c.joinedDate,
+                c.createdAt,
+                c.updatedAt,
+              ])
+            ).length;
       bars.push({
         name: 'Underprocess',
-        count: underprocessMetrics.total,
+        count,
         color: '#D97706',
         target: 'underprocess',
       });
     }
     if (hasModule('newly_joined') && newlyJoinedMetrics.total > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? newlyJoinedMetrics.total
+          : deptNewlyJoined.filter((n) =>
+              matchesYear([
+                n.joinedDate,
+                n.transferredAt,
+                n.interviewResultSentDate,
+                n.createdAt,
+              ])
+            ).length;
       bars.push({
         name: 'Newly Joined',
-        count: newlyJoinedMetrics.total,
+        count,
         color: '#15803D',
         target: 'newly_joined',
       });
     }
     if (hasModule('closed_applicant') && closedMetrics.total > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? closedMetrics.total
+          : deptClosed.filter((cl) =>
+              matchesYear([cl.closedAt, cl.interviewResultSentDate, cl.createdAt])
+            ).length;
       bars.push({
         name: 'Closed',
-        count: closedMetrics.total,
+        count,
         color: '#71717A',
         target: 'closed_applicant',
       });
     }
     if (hasModule('critical_position') && deptCriticalPositions.length > 0) {
+      const count =
+        effectivePipelineYear === 'all'
+          ? deptCriticalPositions.length
+          : deptCriticalPositions.filter((p) => matchesYear([p.createdAt, p.updatedAt])).length;
       bars.push({
         name: 'Critical Open',
-        count: deptCriticalPositions.length,
+        count,
         color: '#C84D00',
         target: 'critical_position',
       });
@@ -594,13 +881,26 @@ export function DepartmentDashboardModule({
     return bars;
   }, [
     activeFeatureModules,
+    effectivePipelineYear,
     cvMetrics.total,
+    deptCvRows,
+    interviewMetrics.total,
+    deptInterviewRows,
     saltMetrics.openSlots,
+    deptSaltRows,
     underprocessMetrics.total,
+    deptUnderprocess,
     newlyJoinedMetrics.total,
+    deptNewlyJoined,
     closedMetrics.total,
-    deptCriticalPositions.length,
+    deptClosed,
+    deptCriticalPositions,
   ]);
+
+  const pipelineFilteredTotal = useMemo(
+    () => pipelineChartData.reduce((sum, item) => sum + item.count, 0),
+    [pipelineChartData]
+  );
 
   const recentCvs = useMemo(
     () =>
@@ -766,68 +1066,115 @@ export function DepartmentDashboardModule({
       )}
 
       {/* Dynamic Core Analytics Row: Pipeline Overview + SALT Progress */}
-      {(pipelineChartData.length > 0 || showSaltPanel) && (
+      {(hasBasePipelineData || showSaltPanel) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {pipelineChartData.length > 0 && (
+          {hasBasePipelineData && (
             <section
               className={`${
                 showSaltPanel ? 'lg:col-span-7' : 'lg:col-span-12'
               } bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col`}
             >
-              <div className="flex items-center justify-between gap-3 mb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
                   <h3 className="font-display text-sm font-bold text-[#111111]">
                     Department Recruitment Pipeline
                   </h3>
                   <p className="text-xs text-[#646469] mt-0.5">
-                    Real-time counts across your assigned modules
+                    {effectivePipelineYear === 'all'
+                      ? 'Real-time counts across your assigned modules'
+                      : `Counts for ${effectivePipelineYear} across your assigned modules`}
                   </p>
                 </div>
+
+                {availablePipelineYears.length > 0 && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="relative flex items-center">
+                      <Calendar className="w-3.5 h-3.5 text-[#646469] absolute left-2.5 pointer-events-none" />
+                      <select
+                        value={effectivePipelineYear}
+                        onChange={(e) => setPipelineYear(e.target.value)}
+                        aria-label="Filter Department Recruitment Pipeline by year"
+                        className="pl-7 pr-7 py-1.5 text-xs font-semibold text-[#111111] bg-[#F6F6F6] hover:bg-[#EFEFEF] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900] cursor-pointer transition-colors"
+                      >
+                        <option value="all">All Years</option>
+                        {availablePipelineYears.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="h-60 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={pipelineChartData}
-                    margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
+              {pipelineFilteredTotal === 0 && effectivePipelineYear !== 'all' ? (
+                <div className="h-60 w-full flex flex-col items-center justify-center text-center bg-[#FAFAFA] border border-dashed border-[#E3E3E3] rounded-lg px-4">
+                  <p className="text-xs font-semibold text-[#111111]">
+                    No pipeline records found for {effectivePipelineYear}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPipelineYear('all')}
+                    className="mt-2 text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
                   >
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEFEF" />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fontSize: 11, fill: '#52525B' }}
-                      axisLine={{ stroke: '#E3E3E3' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fontSize: 11, fill: '#646469' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      cursor={{ fill: '#F6F6F6' }}
-                      contentStyle={{
-                        backgroundColor: '#FFFFFF',
-                        borderColor: '#E3E3E3',
-                        borderRadius: '8px',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={48}>
-                      {pipelineChartData.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+                    Show All Years
+                  </button>
+                </div>
+              ) : (
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={pipelineChartData}
+                      margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEFEF" />
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fontSize: 11, fill: '#52525B' }}
+                        axisLine={{ stroke: '#E3E3E3' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        allowDecimals={false}
+                        tick={{ fontSize: 11, fill: '#646469' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        cursor={{ fill: '#F6F6F6' }}
+                        contentStyle={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: '#E3E3E3',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Bar
+                        dataKey="count"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={48}
+                        className="cursor-pointer"
+                        onClick={(barData) => {
+                          const target = (barData as { target?: ModuleKey })?.target;
+                          if (target) onNavigate(target);
+                        }}
+                      >
+                        {pipelineChartData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </section>
           )}
 
           {showSaltPanel && (
             <section
               className={`${
-                pipelineChartData.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'
+                hasBasePipelineData ? 'lg:col-span-5' : 'lg:col-span-12'
               } bg-white border border-[#E3E3E3] rounded-xl p-5 flex flex-col justify-between`}
             >
               <div>
@@ -1014,10 +1361,9 @@ export function DepartmentDashboardModule({
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-[11px] font-semibold text-[#C84D00] whitespace-nowrap">
-                        {cv.interviewStatusClient ||
-                          cv.interviewStatusDept ||
-                          cv.statusOfHiringProcess ||
-                          'In Review'}
+                        {cv.statusOfHiringProcess ||
+                          cv.departmentEvaluationResult ||
+                          'Available'}
                       </p>
                       {cv.priority && (
                         <p className="text-[11px] text-[#646469] whitespace-nowrap">
@@ -1078,7 +1424,7 @@ export function DepartmentDashboardModule({
                           {c.name}
                         </p>
                         <p className="text-[11px] text-[#646469] truncate mt-0.5">
-                          {c.positionDisc || 'Position N/A'}
+                          {resolveCandidatePositionApplied(c, positionAppliedLookup) || 'Position N/A'}
                           {c.currentStage ? ` · ${c.currentStage}` : ''}
                         </p>
                       </div>

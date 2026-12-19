@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Check,
   Clock,
-  Copy,
   Download,
-  ExternalLink,
   FolderOpen,
   RotateCcw,
   Search,
@@ -21,10 +18,7 @@ import {
 import type { CandidateHistoryEntry, ClosedApplicantRecord } from '../types/mobilization';
 import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
-  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
-  buildCandidateFolderPath,
   buildCandidateFolderProtocolUrl,
-  buildCandidateFolderTransferProtocolUrl,
   buildRejectedCandidateFolderPath,
 } from '../utils/candidateFolder';
 import {
@@ -66,8 +60,6 @@ export function ClosedApplicantModule({
   const [reopenNote, setReopenNote] = useState('');
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [reopening, setReopening] = useState(false);
-  const [copiedFolderPath, setCopiedFolderPath] = useState(false);
-  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
   const deptScopedRecords = useMemo(() => {
     if (!isDepartmentOnlyUser) return closedApplicants;
@@ -220,7 +212,7 @@ export function ClosedApplicantModule({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, location, closure reason, project..."
+              placeholder="Search name, position, closure reason, status..."
               className="w-full pl-8 pr-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
             />
           </div>
@@ -261,17 +253,15 @@ export function ClosedApplicantModule({
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-0 z-30 bg-[#F6F6F6] w-[58px] min-w-[58px] max-w-[58px] border-r border-[#E3E3E3]">Sr.</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap sticky left-[58px] z-30 bg-[#F6F6F6] min-w-[180px] border-r border-[#E3E3E3] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)]">Applicant Name</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Department & Position</th>
-                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Current Location</th>
-                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Project Proposed</th>
-                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Closure Reason</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Final Status</th>
                 <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Candidate Folder</th>
+                <th className="text-left font-semibold px-4 py-3 whitespace-nowrap">Closure Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E3E3]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-[#64748B]">
+                  <td colSpan={6} className="px-6 py-12 text-center text-[#64748B]">
                     No closed applicants found.
                   </td>
                 </tr>
@@ -292,11 +282,6 @@ export function ClosedApplicantModule({
                       <p className="font-medium text-[#0F172A]">{c.positionDisc || '—'}</p>
                       <p className="text-[11px] text-[#64748B]">{c.department}</p>
                     </td>
-                    <td className="px-4 py-3 text-[#334155] whitespace-nowrap">{c.currentLocation || '—'}</td>
-                    <td className="px-4 py-3 text-[#334155] whitespace-nowrap">{c.projectProposed || '—'}</td>
-                    <td className="px-4 py-3 text-[#991B1B] max-w-xs truncate">
-                      {c.closureReason}
-                    </td>
                     <td className="px-4 py-3 font-semibold text-[#475569] whitespace-nowrap">
                       {c.isReopened ? 'Reopened' : c.finalStatus || 'Closed'}
                     </td>
@@ -315,6 +300,9 @@ export function ClosedApplicantModule({
                         <FolderOpen className="w-3 h-3" />
                         <span>Open</span>
                       </a>
+                    </td>
+                    <td className="px-4 py-3 text-[#991B1B] max-w-xs truncate">
+                      {c.closureReason}
                     </td>
                   </tr>
                 ))
@@ -355,79 +343,6 @@ export function ClosedApplicantModule({
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            {(() => {
-              const rejectedPath = buildRejectedCandidateFolderPath(
-                selected.department,
-                selected.name
-              );
-              const mobPath = buildCandidateFolderPath(selected.department, selected.name);
-              const openUrl = buildCandidateFolderProtocolUrl(rejectedPath);
-              const transferUrl = buildCandidateFolderTransferProtocolUrl({
-                fromPath: mobPath,
-                toPath: rejectedPath,
-              });
-              return (
-                <div className="px-6 py-2.5 bg-[#FEF2F2] border-b border-[#FECACA] flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <FolderOpen className="w-4 h-4 text-[#991B1B] shrink-0" />
-                    <span className="font-semibold text-[#991B1B] shrink-0">Rejected Folder:</span>
-                    <code
-                      title={rejectedPath}
-                      className="px-2 py-0.5 bg-white border border-[#FECACA] rounded font-mono text-[11px] text-[#111111] truncate max-w-[390px]"
-                    >
-                      {rejectedPath}
-                    </code>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <a
-                      href={openUrl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Open Folder
-                    </a>
-                    <a
-                      href={transferUrl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#991B1B] bg-white hover:bg-[#FEE2E2] border border-[#FCA5A5] rounded"
-                      title="Move candidate folder from 4. Mobilization to 6. Rejected Candidates in Windows Explorer"
-                    >
-                      Move from Mobilization
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(rejectedPath).then(() => {
-                          setCopiedFolderPath(true);
-                          setTimeout(() => setCopiedFolderPath(false), 2000);
-                          notify('success', `Copied path: ${rejectedPath}`);
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded cursor-pointer"
-                    >
-                      {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
-                      {copiedFolderPath ? 'Copied' : 'Copy Path'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND).then(() => {
-                          setCopiedSetupCmd(true);
-                          setTimeout(() => setCopiedSetupCmd(false), 2500);
-                          notify(
-                            'success',
-                            'Copied 1-time Folder Opener & Transfer setup! Paste once in Windows PowerShell.'
-                          );
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
-                    >
-                      {copiedSetupCmd ? 'Setup Copied' : 'Enable 1-Click Open'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
 
             <div className="p-6 overflow-y-auto flex-1 space-y-5">
               <div className="p-4 bg-[#FEF2F2] border border-[#FECACA] rounded-lg text-xs">

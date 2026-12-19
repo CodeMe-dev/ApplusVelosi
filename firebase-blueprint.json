@@ -64,6 +64,7 @@
         "oecClearance": { "type": "string", "maxLength": 80 },
         "immigrationClearance": { "type": "string", "maxLength": 80 },
         "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "ticketStatus": { "type": "string", "maxLength": 80 },
         "tentativeTravelDate": { "type": "string", "maxLength": 40 },
         "finalRemarks": { "type": "string", "maxLength": 2000 },
         "eLearningSentDate": { "type": "string", "maxLength": 40 },
@@ -138,6 +139,7 @@
         "oecClearance": { "type": "string", "maxLength": 80 },
         "immigrationClearance": { "type": "string", "maxLength": 80 },
         "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "ticketStatus": { "type": "string", "maxLength": 80 },
         "tentativeTravelDate": { "type": "string", "maxLength": 40 },
         "finalRemarks": { "type": "string", "maxLength": 2000 },
         "eLearningSentDate": { "type": "string", "maxLength": 40 },
@@ -195,6 +197,7 @@
         "oecClearance": { "type": "string", "maxLength": 80 },
         "immigrationClearance": { "type": "string", "maxLength": 80 },
         "passportDispatchDate": { "type": "string", "maxLength": 40 },
+        "ticketStatus": { "type": "string", "maxLength": 80 },
         "tentativeTravelDate": { "type": "string", "maxLength": 40 },
         "finalRemarks": { "type": "string", "maxLength": 2000 },
         "eLearningSentDate": { "type": "string", "maxLength": 40 },
@@ -389,6 +392,27 @@
         "food": { "type": "string", "maxLength": 40 },
         "otherAllowance": { "type": "string", "maxLength": 40 },
         "mobilizedCandidateId": { "type": "string", "maxLength": 128 },
+        "interviewQueueStatus": {
+          "type": "string",
+          "enum": ["", "Pending Arrangement", "Confirmed", "Completed"],
+          "maxLength": 40
+        },
+        "interviewType": {
+          "type": "string",
+          "enum": ["", "Internal Interview", "Client Interview"],
+          "maxLength": 40
+        },
+        "interviewMode": {
+          "type": "string",
+          "enum": ["", "Online", "Face-to-Face"],
+          "maxLength": 40
+        },
+        "interviewLinkOrVenue": { "type": "string", "maxLength": 400 },
+        "interviewClientName": { "type": "string", "maxLength": 160 },
+        "interviewArrangedBy": { "type": "string", "maxLength": 120 },
+        "interviewArrangedAt": { "type": "string", "maxLength": 60 },
+        "interviewRequestedBy": { "type": "string", "maxLength": 120 },
+        "interviewNotes": { "type": "string", "maxLength": 1000 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -760,6 +784,59 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ManpowerRequest": {
+      "title": "ManpowerRequest",
+      "description": "Department-raised manpower requisition with SALT document attachment, approval workflow, linked Critical Position handoff, and live recruitment progress tracking.",
+      "type": "object",
+      "properties": {
+        "requestCode": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nationality": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "project": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "numberOfOpenings": { "type": "number" },
+        "saltNumber": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "saltFileName": { "type": "string", "maxLength": 200 },
+        "saltFileMimeType": { "type": "string", "maxLength": 120 },
+        "saltFileSize": { "type": "number" },
+        "saltFileBase64": { "type": "string", "maxLength": 900000 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "requestedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["Pending Review", "Approved", "Rejected"]
+        },
+        "recruitmentStatus": {
+          "type": "string",
+          "enum": ["Pending Approval", "Ongoing", "Completed", "Rejected"]
+        },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 60 },
+        "reviewNotes": { "type": "string", "maxLength": 1000 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "linkedCriticalPositionId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestCode",
+        "department",
+        "position",
+        "nationality",
+        "project",
+        "numberOfOpenings",
+        "saltNumber",
+        "requestedByName",
+        "approvalStatus",
+        "recruitmentStatus",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -862,6 +939,10 @@
     "/request_form_templates/{templateId}": {
       "schema": { "$ref": "#/entities/RequestFormTemplate" },
       "description": "Department-created custom request form templates displayed on the Employee Request Portal."
+    },
+    "/manpower_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ManpowerRequest" },
+      "description": "Department manpower requisitions with SALT file uploads, approval/rejection workflow, and linked Critical Position sourcing."
     }
   }
 }

@@ -3,16 +3,20 @@ import {
   AlertCircle,
   ArrowRightCircle,
   Ban,
+  Building2,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Columns3,
   Copy,
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   FilePlus2,
   FileText,
   FileUp,
@@ -21,10 +25,12 @@ import {
   HardDriveDownload,
   History,
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   Search,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
@@ -63,24 +69,42 @@ import {
   type StoredCandidateDoc,
 } from '../utils/localCandidateDocs';
 import { CandidateFolderModal } from './CandidateFolderModal';
+import { ClientProjectSelectInput } from './ClientProjectSelectInput';
+import { CVTrackerCandidateModal } from './CVTrackerCandidateModal';
 import { ResumePreviewModal } from './ResumePreviewModal';
 import { exportCVTrackerToExcel } from '../services/excelService';
 import {
+  PENDING_RECRUITMENT_MOBILIZATION_STATUS,
   STANDARD_MASTER_DATA_CATALOG,
+  addClientProjectOption,
   createCVLineupHistoryEntry,
   createCVTrackerRecord,
+  declineCVTrackerMobilizationRequest,
   deleteCVLineupHistoryEntry,
   deleteCVTrackerRecord,
+  isPendingDeptInterviewArrangement,
+  markDeptInterviewArranged,
   mobilizeCVTrackerToUnderprocess,
+  normalizeClientProjectKey,
+  parseDeptInterviewRequestMode,
   recordActivityLog,
+  requestCVTrackerMobilization,
+  requestDepartmentInterviewLineup,
   updateCVLineupHistoryEntry,
   updateCVTrackerRecord,
+  type CandidateInterviewType,
+  type DeptInterviewMode,
 } from '../services/firestoreService';
 import {
+  buildDepartmentPipelineExclusionSets,
   CV_LINEUP_OUTCOMES,
   CV_TRACKER_COLUMNS,
   CV_TRACKER_EDIT_SECTIONS,
   EMPTY_CV_TRACKER_FIELDS,
+  isCandidateInInterviewQueue,
+  isCVTrackerAvailableForDepartmentPipeline,
+  resolveCandidateInterviewMode,
+  resolveCandidateInterviewType,
   type CVLineupHistoryEntry,
   type CVLineupOutcome,
   type CVTrackerBaseFields,
@@ -103,6 +127,7 @@ interface CVTrackerModuleProps {
   initialSelectedId?: string | null;
   onClearInitialSelection?: () => void;
   onNavigateToUnderprocess?: (candidateId: string) => void;
+  onNavigateToCandidateInterview?: (recordId?: string) => void;
 }
 
 const CUSTOM_OPTION_SENTINEL = '__custom_entry__';
@@ -342,6 +367,7 @@ export function CVTrackerModule({
   initialSelectedId,
   onClearInitialSelection,
   onNavigateToUnderprocess,
+  onNavigateToCandidateInterview,
 }: CVTrackerModuleProps) {
   const {
     cvTracker,
@@ -349,6 +375,8 @@ export function CVTrackerModule({
     criticalPositions,
     departmentDirectory,
     candidates,
+    newlyJoined,
+    closedApplicants,
     profile,
     permissions,
     cvTrackerSyncing,
@@ -386,8 +414,134 @@ export function CVTrackerModule({
   });
 
   const [hideModalRecord, setHideModalRecord] = useState<CVTrackerRecord | null>(null);
+  const [hideModalMode, setHideModalMode] = useState<'hide' | 'reject'>('reject');
   const [hideReasonInput, setHideReasonInput] = useState('');
   const [hidingRecord, setHidingRecord] = useState(false);
+
+  const [mobilizeRequestRecord, setMobilizeRequestRecord] = useState<CVTrackerRecord | null>(null);
+  const [mobilizeRequestNotes, setMobilizeRequestNotes] = useState('');
+  const [submittingMobilizeRequest, setSubmittingMobilizeRequest] = useState(false);
+  const [processingApprovalId, setProcessingApprovalId] = useState<string | null>(null);
+
+  const [interviewLineupRecord, setInterviewLineupRecord] = useState<CVTrackerRecord | null>(null);
+  const [interviewLineupType, setInterviewLineupType] =
+    useState<CandidateInterviewType>('Internal Interview');
+  const [interviewLineupClientName, setInterviewLineupClientName] = useState('');
+  const [interviewLineupDate, setInterviewLineupDate] = useState('');
+  const [interviewLineupTimeStart, setInterviewLineupTimeStart] = useState('10:00');
+  const [interviewLineupTimeEnd, setInterviewLineupTimeEnd] = useState('');
+  const [interviewLineupMode, setInterviewLineupMode] = useState<DeptInterviewMode>('Online');
+  const [interviewLineupLinkOrVenue, setInterviewLineupLinkOrVenue] = useState('');
+  const [interviewLineupNotes, setInterviewLineupNotes] = useState('');
+  const [submittingInterviewLineup, setSubmittingInterviewLineup] = useState(false);
+  const [arrangingInterviewId, setArrangingInterviewId] = useState<string | null>(null);
+
+  const isPendingMobilizationApproval = (record: CVTrackerRecord) =>
+    !record.mobilizedCandidateId &&
+    (record.proceedToMobilization || '').trim().toLowerCase() ===
+      PENDING_RECRUITMENT_MOBILIZATION_STATUS.toLowerCase();
+
+  const pendingMobilizationApprovals = useMemo(
+    () => cvTracker.filter((r) => isPendingMobilizationApproval(r)),
+    [cvTracker]
+  );
+
+  const pendingDeptInterviewRequests = useMemo(
+    () => cvTracker.filter((r) => isPendingDeptInterviewArrangement(r)),
+    [cvTracker]
+  );
+
+  const openDeptInterviewLineupModal = (record: CVTrackerRecord) => {
+    setInterviewLineupRecord(record);
+    setInterviewLineupType(resolveCandidateInterviewType(record) || 'Internal Interview');
+    setInterviewLineupClientName(record.interviewClientName || '');
+    setInterviewLineupDate(
+      record.deptInterviewDate || record.interviewScheduledDate || new Date().toISOString().slice(0, 10)
+    );
+    setInterviewLineupTimeStart(record.timeStart || '10:00');
+    setInterviewLineupTimeEnd(record.timeEnd || '');
+    setInterviewLineupMode(
+      resolveCandidateInterviewMode(record) ||
+        (isPendingDeptInterviewArrangement(record)
+          ? parseDeptInterviewRequestMode(record.interviewStatusDept)
+          : 'Online')
+    );
+    setInterviewLineupLinkOrVenue(record.interviewLinkOrVenue || '');
+    setInterviewLineupNotes(record.interviewNotes || '');
+  };
+
+  const handleSubmitInterviewLineup = async () => {
+    if (!interviewLineupRecord || !profile) return;
+    if (!interviewLineupDate.trim() || !interviewLineupTimeStart.trim()) {
+      notify('error', 'Please confirm both the interview date and start time.');
+      return;
+    }
+    setSubmittingInterviewLineup(true);
+    try {
+      const rawClient =
+        interviewLineupType === 'Client Interview'
+          ? interviewLineupClientName.trim().replace(/\s+/g, ' ').toUpperCase()
+          : '';
+      const matchedExistingClient = rawClient
+        ? clientProjectOptions.find(
+            (opt) => normalizeClientProjectKey(opt) === normalizeClientProjectKey(rawClient)
+          )
+        : undefined;
+      const targetClient = matchedExistingClient
+        ? matchedExistingClient.trim().replace(/\s+/g, ' ').toUpperCase()
+        : rawClient;
+
+      await requestDepartmentInterviewLineup(profile, interviewLineupRecord, {
+        interviewType: interviewLineupType,
+        clientName: targetClient,
+        interviewDate: interviewLineupDate,
+        timeStart: interviewLineupTimeStart,
+        timeEnd: interviewLineupTimeEnd,
+        interviewMode: interviewLineupMode,
+        linkOrVenue: !isDepartmentOnlyUser ? interviewLineupLinkOrVenue : '',
+        notes: interviewLineupNotes,
+        initiatedByRecruitment: !isDepartmentOnlyUser,
+      });
+      if (targetClient && !matchedExistingClient) {
+        void addClientProjectOption(profile, targetClient).catch(() => {
+          // Non-blocking: interview lineup already saved
+        });
+      }
+      const timeLabel = interviewLineupTimeEnd.trim()
+        ? `${interviewLineupTimeStart} - ${interviewLineupTimeEnd}`
+        : interviewLineupTimeStart;
+      notify(
+        'success',
+        !isDepartmentOnlyUser
+          ? `${interviewLineupRecord.candidateName} moved to Candidate for Interview (${interviewLineupType} · ${interviewLineupMode}, ${interviewLineupDate} ${timeLabel}).`
+          : `${interviewLineupRecord.candidateName} moved to Candidate for Interview (${interviewLineupType} · ${interviewLineupMode}, ${interviewLineupDate} ${timeLabel}). Recruitment has been notified to arrange the interview.`
+      );
+      setInterviewLineupRecord(null);
+      setInterviewLineupClientName('');
+      setInterviewLineupLinkOrVenue('');
+      setInterviewLineupNotes('');
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setSubmittingInterviewLineup(false);
+    }
+  };
+
+  const handleMarkInterviewArranged = async (record: CVTrackerRecord) => {
+    if (!profile || isDepartmentOnlyUser) return;
+    setArrangingInterviewId(record.id);
+    try {
+      await markDeptInterviewArranged(profile, record);
+      notify(
+        'success',
+        `Interview for ${record.candidateName} marked as arranged and scheduled.`
+      );
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setArrangingInterviewId(null);
+    }
+  };
 
   const handleHideCandidateId = (candidateId: string) => {
     const next = [...hiddenCandidateIds, candidateId];
@@ -402,15 +556,47 @@ export function CVTrackerModule({
 
   const handleConfirmHideCandidate = async () => {
     if (!hideModalRecord || !profile) return;
-    const reason = hideReasonInput.trim() || 'Not Suitable / Hidden by Department';
+    const reason = hideReasonInput.trim();
+    if (!reason) {
+      notify('error', 'Please enter remarks before saving.');
+      return;
+    }
     setHidingRecord(true);
     try {
-      await updateCVTrackerRecord(profile, hideModalRecord, {
-        offerFeedback: `Not Suitable / Rejection Reason: ${reason}`,
-        interviewStatusDept: 'Rejected',
-      });
-      handleHideCandidateId(hideModalRecord.id);
-      notify('success', 'Candidate marked Not Suitable, reason recorded in Final Remarks, and profile hidden.');
+      if (isDepartmentOnlyUser && hideModalMode === 'hide') {
+        const deptTag = profile.department || 'Department';
+        const noteEntry = `Hidden by ${deptTag}: ${capitalizeUserTextOnCommit(reason)}`;
+        const existingFeedback = (hideModalRecord.offerFeedback || '').trim();
+        await updateCVTrackerRecord(profile, hideModalRecord, {
+          offerFeedback: existingFeedback ? `${existingFeedback} | ${noteEntry}` : noteEntry,
+        });
+        handleHideCandidateId(hideModalRecord.id);
+        notify('success', 'Remarks saved and profile hidden from your active list.');
+      } else {
+        if (isDepartmentOnlyUser && profile.department) {
+          await createCVLineupHistoryEntry(profile, hideModalRecord, {
+            department: profile.department,
+            clientName: hideModalRecord.recruitmentInterviewSendCvTo || '',
+            positionApplied: hideModalRecord.positionApplied || '',
+            lineupDate: new Date().toISOString().slice(0, 10),
+            outcome: 'Rejected',
+            rejectionReason: capitalizeUserTextOnCommit(reason),
+            remarks: 'Rejected by Department from CV Tracker',
+            updateActiveTracker: false,
+          });
+        }
+        await updateCVTrackerRecord(profile, hideModalRecord, {
+          offerFeedback: `Not Suitable / Rejection Reason: ${reason}`,
+          interviewStatusDept: 'Rejected',
+        });
+        handleHideCandidateId(hideModalRecord.id);
+        notify(
+          'success',
+          isDepartmentOnlyUser
+            ? 'Candidate rejected, remarks logged to Lineup History, and removed from your active pipeline.'
+            : 'Candidate marked Not Suitable, reason recorded in Final Remarks, and profile hidden.'
+        );
+      }
       setHideModalRecord(null);
       setHideReasonInput('');
     } catch (err) {
@@ -419,6 +605,65 @@ export function CVTrackerModule({
       setHidingRecord(false);
     }
   };
+
+  const handleSubmitMobilizeRequest = async () => {
+    if (!mobilizeRequestRecord || !profile) return;
+    setSubmittingMobilizeRequest(true);
+    try {
+      await requestCVTrackerMobilization(
+        profile,
+        mobilizeRequestRecord,
+        mobilizeRequestNotes.trim()
+      );
+      notify(
+        'success',
+        `Mobilization request submitted for ${mobilizeRequestRecord.candidateName}. Waiting for Recruitment approval before entering Underprocess.`
+      );
+      setMobilizeRequestRecord(null);
+      setMobilizeRequestNotes('');
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setSubmittingMobilizeRequest(false);
+    }
+  };
+
+  const handleDeclineMobilizeRequest = async (record: CVTrackerRecord) => {
+    if (!profile || isDepartmentOnlyUser) return;
+    setProcessingApprovalId(record.id);
+    try {
+      await declineCVTrackerMobilizationRequest(profile, record);
+      notify(
+        'info',
+        `Declined mobilization request for ${record.candidateName}. Candidate remains in CV Tracker.`
+      );
+    } catch (err) {
+      notify('error', formatFriendlyFirestoreError(err));
+    } finally {
+      setProcessingApprovalId(null);
+    }
+  };
+
+  const deptExcludedColumns = useMemo(
+    () =>
+      new Set<keyof CVTrackerBaseFields>([
+        'interviewStatusDept',
+        'interviewStatusClient',
+        'recruitmentCvReviewResult',
+        'offerStatus',
+        'proceedToMobilization',
+        'candidateFinalStatus',
+      ]),
+    []
+  );
+
+  const availableColumns = useMemo(
+    () =>
+      isDepartmentOnlyUser
+        ? CV_TRACKER_COLUMNS.filter((c) => !deptExcludedColumns.has(c.key))
+        : CV_TRACKER_COLUMNS,
+    [isDepartmentOnlyUser, deptExcludedColumns]
+  );
 
   const [visibleKeys, setVisibleKeys] = useState<Set<keyof CVTrackerBaseFields>>(() => {
     if (isDepartmentOnlyUser) {
@@ -431,16 +676,49 @@ export function CVTrackerModule({
         'education',
         'nationality',
         'priority',
-        'interviewStatusDept',
-        'interviewStatusClient',
       ]);
     }
     return new Set(CV_TRACKER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key));
   });
+
+  useEffect(() => {
+    if (isDepartmentOnlyUser) {
+      setInterviewStatusDeptFilter('');
+      setInterviewStatusClientFilter('');
+      setOfferStatusFilter('');
+      setMobilizationFilter('');
+      setDeptFilter('');
+      setVisibleKeys(
+        new Set<keyof CVTrackerBaseFields>([
+          'srNo',
+          'candidateName',
+          'positionApplied',
+          'departments',
+          'totalYearsExperience',
+          'education',
+          'nationality',
+          'priority',
+        ])
+      );
+      return;
+    }
+    setVisibleKeys(new Set(CV_TRACKER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)));
+  }, [isDepartmentOnlyUser]);
+
+  const deptPipelineExclusionSets = useMemo(
+    () =>
+      buildDepartmentPipelineExclusionSets({
+        candidates,
+        newlyJoined,
+        closedApplicants,
+      }),
+    [candidates, newlyJoined, closedApplicants]
+  );
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const columnMenuRef = useRef<HTMLDivElement>(null);
 
   // Modal state
+  const [viewingRecordId, setViewingRecordId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<CVTrackerRecord | null>(null);
   const [activeSection, setActiveSection] = useState<CVTrackerModalTab>('Edit Candidate Info');
@@ -564,15 +842,43 @@ export function CVTrackerModule({
     }
   }, [columnMenuOpen, deptPickerOpen]);
 
+  const viewingRecord = useMemo(
+    () => (viewingRecordId ? cvTracker.find((r) => r.id === viewingRecordId) ?? null : null),
+    [viewingRecordId, cvTracker]
+  );
+
   // Handle cross-module search deep-link selection
   useEffect(() => {
     if (!initialSelectedId) return;
     const found = cvTracker.find((r) => r.id === initialSelectedId);
     if (found) {
-      openEditModal(found);
+      if (isDepartmentOnlyUser) {
+        const userDept = (profile?.department || '').trim();
+        const deptLineups = cvLineupHistory.filter(
+          (e) => e.cvTrackerId === found.id && matchesDepartmentScope(e.department, userDept)
+        );
+        const isAvailable = isCVTrackerAvailableForDepartmentPipeline(
+          found,
+          deptPipelineExclusionSets,
+          deptLineups
+        );
+        if (!isAvailable) {
+          onClearInitialSelection?.();
+          return;
+        }
+      }
+      setViewingRecordId(found.id);
       onClearInitialSelection?.();
     }
-  }, [initialSelectedId, cvTracker, onClearInitialSelection]);
+  }, [
+    initialSelectedId,
+    cvTracker,
+    cvLineupHistory,
+    isDepartmentOnlyUser,
+    profile?.department,
+    deptPipelineExclusionSets,
+    onClearInitialSelection,
+  ]);
 
   // Reset pagination when filters change
   useEffect(() => {
@@ -767,6 +1073,8 @@ export function CVTrackerModule({
 
     return cvTracker.filter((r) => {
       if (hiddenCandidateIds.includes(r.id)) return false;
+      // Candidates lined up for interview move out of active CV Tracker into Candidate for Interview
+      if (isCandidateInInterviewQueue(r)) return false;
 
       const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
       const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
@@ -776,9 +1084,15 @@ export function CVTrackerModule({
 
       if (!isSuperAdminOrRecruitment && userDept) {
         const rowLineups = lineupByCandidateId.get(r.id) ?? [];
-        const matchedLineup = rowLineups.some((e) => matchesDepartmentScope(e.department, userDept));
+        const deptLineups = rowLineups.filter((e) => matchesDepartmentScope(e.department, userDept));
+        const matchedLineup = deptLineups.length > 0;
         const matchedDept = matchesDepartmentListScope(r.departments, userDept);
         if (!matchedDept && !matchedLineup) {
+          return false;
+        }
+        if (
+          !isCVTrackerAvailableForDepartmentPipeline(r, deptPipelineExclusionSets, deptLineups)
+        ) {
           return false;
         }
       }
@@ -795,7 +1109,16 @@ export function CVTrackerModule({
       }
       return true;
     });
-  }, [cvTracker, lineupByCandidateId, deptFilter, profile?.department, profile?.role, permissions, hiddenCandidateIds]);
+  }, [
+    cvTracker,
+    lineupByCandidateId,
+    deptFilter,
+    profile?.department,
+    profile?.role,
+    permissions,
+    hiddenCandidateIds,
+    deptPipelineExclusionSets,
+  ]);
 
   const kpis = useMemo(() => {
     let interviewing = 0;
@@ -886,6 +1209,8 @@ export function CVTrackerModule({
     return cvTracker
       .filter((r) => {
         if (hiddenCandidateIds.includes(r.id)) return false;
+        // Candidates lined up for interview move out of active CV Tracker into Candidate for Interview
+        if (isCandidateInInterviewQueue(r)) return false;
 
         const deptSt = (r.interviewStatusDept || '').trim().toLowerCase();
         const clientSt = (r.interviewStatusClient || '').trim().toLowerCase();
@@ -895,9 +1220,17 @@ export function CVTrackerModule({
 
         if (!isSuperAdminOrRecruitment && userDept) {
           const rowLineups = lineupByCandidateId.get(r.id) ?? [];
-          const matchedLineup = rowLineups.some((e) => matchesDepartmentScope(e.department, userDept));
+          const deptLineups = rowLineups.filter((e) =>
+            matchesDepartmentScope(e.department, userDept)
+          );
+          const matchedLineup = deptLineups.length > 0;
           const matchedDept = matchesDepartmentListScope(r.departments, userDept);
           if (!matchedDept && !matchedLineup) {
+            return false;
+          }
+          if (
+            !isCVTrackerAvailableForDepartmentPipeline(r, deptPipelineExclusionSets, deptLineups)
+          ) {
             return false;
           }
         }
@@ -997,7 +1330,7 @@ export function CVTrackerModule({
             r.sourceAgent,
             r.coordinator,
             r.processingAgent,
-            r.candidateFinalStatus,
+            ...(isDepartmentOnlyUser ? [] : [r.candidateFinalStatus]),
             lineupHay,
           ]
             .join(' ')
@@ -1021,8 +1354,10 @@ export function CVTrackerModule({
     lineupFilter,
     profile?.department,
     profile?.role,
+    isDepartmentOnlyUser,
     permissions,
     hiddenCandidateIds,
+    deptPipelineExclusionSets,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
@@ -1033,8 +1368,8 @@ export function CVTrackerModule({
   );
 
   const visibleColumns = useMemo(
-    () => CV_TRACKER_COLUMNS.filter((c) => visibleKeys.has(c.key)),
-    [visibleKeys]
+    () => availableColumns.filter((c) => visibleKeys.has(c.key)),
+    [availableColumns, visibleKeys]
   );
 
   const hasActiveFilters = Boolean(
@@ -1074,7 +1409,7 @@ export function CVTrackerModule({
   }
 
   function toggleSectionColumns(section: CVTrackerEditSection) {
-    const sectionKeys = CV_TRACKER_COLUMNS.filter((c) => c.section === section).map((c) => c.key);
+    const sectionKeys = availableColumns.filter((c) => c.section === section).map((c) => c.key);
     setVisibleKeys((prev) => {
       const next = new Set(prev);
       const allSelected = sectionKeys.every((k) => next.has(k));
@@ -1130,6 +1465,7 @@ export function CVTrackerModule({
   }
 
   function openAddModal() {
+    if (isDepartmentOnlyUser) return;
     const nextSr =
       cvTracker.reduce((max, r) => (r.srNo > max ? r.srNo : max), 0) + 1;
     setEditingRecord(null);
@@ -1153,11 +1489,12 @@ export function CVTrackerModule({
   }
 
   function openEditModal(record: CVTrackerRecord, initialSection?: CVTrackerModalTab) {
+    if (isDepartmentOnlyUser && initialSection !== 'Lineup History') return;
     setEditingRecord(record);
     const { id: _id, createdBy: _cb, updatedBy: _ub, createdAt: _ca, updatedAt: _ua, ...base } =
       record;
     setFormState(base);
-    setActiveSection(initialSection || 'Edit Candidate Info');
+    setActiveSection(isDepartmentOnlyUser ? 'Lineup History' : initialSection || 'Edit Candidate Info');
     setShowAllSections(false);
     setConfirmMobilize(false);
     setConfirmDelete(false);
@@ -1274,7 +1611,9 @@ export function CVTrackerModule({
 
   async function handleSaveLineupEntry() {
     if (!profile || !editingRecord) return;
-    if (!lineupDepartment.trim()) {
+    const effectiveDeptInput =
+      isDepartmentOnlyUser && profile.department ? profile.department : lineupDepartment;
+    if (!effectiveDeptInput.trim()) {
       notify('error', 'Department is required (e.g. TSS, QA/QC, NDT).');
       return;
     }
@@ -1285,11 +1624,12 @@ export function CVTrackerModule({
 
     setSavingLineup(true);
     try {
-      const normalizedDepartment = capitalizeUserTextOnCommit(lineupDepartment);
+      const normalizedDepartment = capitalizeUserTextOnCommit(effectiveDeptInput);
       const normalizedClientName = capitalizeUserTextOnCommit(lineupClientName);
       const normalizedPosition = capitalizeUserTextOnCommit(lineupPosition);
       const normalizedRejectionReason = capitalizeUserTextOnCommit(lineupRejectionReason);
       const normalizedRemarks = capitalizeUserTextOnCommit(lineupRemarks);
+      const effectiveUpdateActiveTracker = isDepartmentOnlyUser ? false : lineupUpdateActiveDept;
 
       if (editingLineupId) {
         const target = activeCandidateLineups.find((e) => e.id === editingLineupId);
@@ -1315,9 +1655,9 @@ export function CVTrackerModule({
           outcome: lineupOutcome,
           rejectionReason: normalizedRejectionReason,
           remarks: normalizedRemarks,
-          updateActiveTracker: lineupUpdateActiveDept,
+          updateActiveTracker: effectiveUpdateActiveTracker,
         });
-        if (lineupUpdateActiveDept) {
+        if (effectiveUpdateActiveTracker) {
           setFormState((prev) => ({
             ...prev,
             departments:
@@ -1464,6 +1804,37 @@ export function CVTrackerModule({
   }
 
   async function openReviewResumeForRecord(row: CVTrackerRecord) {
+    if (isDepartmentOnlyUser) {
+      let docs = await getCandidateLocalFiles(row.id);
+      let resumeDoc =
+        docs.find((d) => d.role === 'resume') ||
+        docs.find((d) => isParseableResumeFile(storedDocToFile(d))) ||
+        null;
+
+      if (!resumeDoc && localBaseDirHandle) {
+        docs = await syncCandidateDocsFromConnectedFolder(row);
+        resumeDoc =
+          docs.find((d) => d.role === 'resume') ||
+          docs.find((d) => isParseableResumeFile(storedDocToFile(d))) ||
+          null;
+      }
+
+      if (!resumeDoc) return;
+
+      setPreviewTarget({
+        record: row,
+        candidateName: row.candidateName,
+        positionApplied: row.positionApplied,
+        department: row.departments,
+        saltNumber: row.saltNumber,
+        mode: 'resume',
+        file: resumeDoc.blob,
+        fileName: resumeDoc.fileName,
+        loading: false,
+      });
+      return;
+    }
+
     setPreviewTarget({
       record: row,
       candidateName: row.candidateName,
@@ -1503,6 +1874,9 @@ export function CVTrackerModule({
   }
 
   async function openCandidateFolderForRecord(row: CVTrackerRecord) {
+    if (isDepartmentOnlyUser && !docSummaryMap[row.id]?.hasResume) {
+      return;
+    }
     setFolderTarget(row);
     setFolderLoading(true);
     try {
@@ -1989,13 +2363,17 @@ export function CVTrackerModule({
     }
   }
 
-  async function handleMobilize(record: CVTrackerRecord) {
-    if (!profile) return;
+  async function handleMobilize(
+    record: CVTrackerRecord,
+    options?: { stayInTracker?: boolean }
+  ) {
+    if (!profile || isDepartmentOnlyUser) return;
     if (record.mobilizedCandidateId) {
       onNavigateToUnderprocess?.(record.mobilizedCandidateId);
       return;
     }
     setMobilizing(true);
+    setProcessingApprovalId(record.id);
     try {
       const nextCandSrNo =
         candidates.reduce((max, c) => (c.srNo > max ? c.srNo : max), 0) + 1;
@@ -2044,16 +2422,19 @@ export function CVTrackerModule({
 
       notify(
         'success',
-        `${record.candidateName} mobilized to Underprocess (SR #${nextCandSrNo}).${folderTransferSummary}`
+        `${record.candidateName} approved and mobilized to Underprocess (SR #${nextCandSrNo}).${folderTransferSummary}`
       );
       setModalOpen(false);
       setEditingRecord(null);
       setConfirmMobilize(false);
-      onNavigateToUnderprocess?.(newCandId);
+      if (!options?.stayInTracker) {
+        onNavigateToUnderprocess?.(newCandId);
+      }
     } catch (err) {
       notify('error', formatFriendlyFirestoreError(err));
     } finally {
       setMobilizing(false);
+      setProcessingApprovalId(null);
     }
   }
 
@@ -2723,23 +3104,34 @@ export function CVTrackerModule({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
             >
               <Columns3 className="w-3.5 h-3.5 text-[#C84D00]" />
-              Columns ({visibleColumns.length}/{CV_TRACKER_COLUMNS.length})
+              Columns ({visibleColumns.length}/{availableColumns.length})
             </button>
 
             {columnMenuOpen && (
               <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-40 overflow-hidden">
                 <div className="px-4 py-3 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#111111]">
-                    Visible Columns ({visibleColumns.length} / {CV_TRACKER_COLUMNS.length})
+                    Visible Columns ({visibleColumns.length} / {availableColumns.length})
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() =>
                         setVisibleKeys(
-                          new Set(
-                            CV_TRACKER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)
-                          )
+                          isDepartmentOnlyUser
+                            ? new Set<keyof CVTrackerBaseFields>([
+                                'srNo',
+                                'candidateName',
+                                'positionApplied',
+                                'departments',
+                                'totalYearsExperience',
+                                'education',
+                                'nationality',
+                                'priority',
+                              ])
+                            : new Set(
+                                availableColumns.filter((c) => c.defaultVisible).map((c) => c.key)
+                              )
                         )
                       }
                       className="text-[11px] font-semibold text-[#646469] hover:text-[#111111] cursor-pointer"
@@ -2750,18 +3142,19 @@ export function CVTrackerModule({
                     <button
                       type="button"
                       onClick={() =>
-                        setVisibleKeys(new Set(CV_TRACKER_COLUMNS.map((c) => c.key)))
+                        setVisibleKeys(new Set(availableColumns.map((c) => c.key)))
                       }
                       className="text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
                     >
-                      Show All {CV_TRACKER_COLUMNS.length}
+                      Show All {availableColumns.length}
                     </button>
                   </div>
                 </div>
 
                 <div className="max-h-96 overflow-y-auto p-3 space-y-3">
                   {CV_TRACKER_EDIT_SECTIONS.map((section) => {
-                    const secCols = CV_TRACKER_COLUMNS.filter((c) => c.section === section);
+                    const secCols = availableColumns.filter((c) => c.section === section);
+                    if (secCols.length === 0) return null;
                     const allChecked = secCols.every((c) => visibleKeys.has(c.key));
                     return (
                       <div key={section} className="border-b border-[#F0F0F0] pb-2.5 last:border-b-0">
@@ -2804,7 +3197,7 @@ export function CVTrackerModule({
             )}
           </div>
 
-          {permissions.canExportExcel && (
+          {!isDepartmentOnlyUser && permissions.canExportExcel && (
             <button
               type="button"
               onClick={() => void handleExport()}
@@ -2816,7 +3209,7 @@ export function CVTrackerModule({
             </button>
           )}
 
-          {permissions.canCreateCandidate && (
+          {!isDepartmentOnlyUser && permissions.canCreateCandidate && (
             <button
               type="button"
               onClick={openAddModal}
@@ -2829,11 +3222,224 @@ export function CVTrackerModule({
         </div>
       </div>
 
+      {/* Department Interview Line-Up Requests Notification Queue (Recruitment / Admin) */}
+      {!isDepartmentOnlyUser && pendingDeptInterviewRequests.length > 0 && (
+        <div className="bg-[#FFF4ED] border border-[#FFD2B3] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#C84D00] shrink-0" />
+              <h3 className="font-display text-sm font-bold text-[#9A3412]">
+                Pending Interview Arrangements ({pendingDeptInterviewRequests.length})
+              </h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-medium text-[#9A3412] hidden sm:inline">
+                Moved to Candidate for Interview — confirm link/venue to schedule
+              </span>
+              {onNavigateToCandidateInterview && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToCandidateInterview()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-md cursor-pointer whitespace-nowrap"
+                >
+                  Open Candidate for Interview
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-[#FFE6D5] bg-white border border-[#FFD2B3] rounded-lg overflow-hidden">
+            {pendingDeptInterviewRequests.slice(0, 5).map((req) => {
+              const mode = resolveCandidateInterviewMode(req);
+              const stageType = resolveCandidateInterviewType(req);
+              const timeWindow = [req.timeStart, req.timeEnd].filter(Boolean).join(' – ');
+              const isBusy = arrangingInterviewId === req.id;
+              return (
+                <div
+                  key={req.id}
+                  className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigateToCandidateInterview
+                            ? onNavigateToCandidateInterview(req.id)
+                            : setViewingRecordId(req.id)
+                        }
+                        className="font-bold text-[#111111] hover:text-[#C84D00] hover:underline cursor-pointer"
+                      >
+                        {req.candidateName}
+                      </button>
+                      {req.departments && (
+                        <span className="text-[11px] font-semibold text-[#C84D00]">
+                          {req.departments}
+                        </span>
+                      )}
+                      {req.positionApplied && (
+                        <>
+                          <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                          <span className="text-[#646469]">{req.positionApplied}</span>
+                        </>
+                      )}
+                      <span className="text-[11px] font-semibold text-[#334155]">
+                        · {stageType}
+                        {stageType === 'Client Interview' && req.interviewClientName
+                          ? ` (${req.interviewClientName})`
+                          : ''}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                          mode === 'Online' ? 'text-[#1D4ED8]' : 'text-[#15803D]'
+                        }`}
+                      >
+                        {mode === 'Online' ? (
+                          <Video className="w-3 h-3" />
+                        ) : (
+                          <MapPin className="w-3 h-3" />
+                        )}
+                        {mode}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#334155] font-mono mt-0.5 tabular-nums">
+                      Date: <strong>{req.deptInterviewDate || req.interviewScheduledDate || '—'}</strong>
+                      {timeWindow ? (
+                        <>
+                          {' '}· Time: <strong>{timeWindow}</strong>
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onNavigateToCandidateInterview && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToCandidateInterview(req.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded-md cursor-pointer"
+                      >
+                        Arrange
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleMarkInterviewArranged(req)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-md cursor-pointer disabled:opacity-50"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      {isBusy ? 'Updating...' : 'Mark Arranged'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Pending Mobilization Approvals Queue (Recruitment / Admin) */}
+      {!isDepartmentOnlyUser && pendingMobilizationApprovals.length > 0 && (
+        <div className="bg-[#FFFBEB] border border-[#FCD34D] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#B45309] shrink-0" />
+              <h3 className="font-display text-sm font-bold text-[#92400E]">
+                Pending Mobilization Approvals ({pendingMobilizationApprovals.length})
+              </h3>
+            </div>
+            <span className="text-[11px] font-medium text-[#92400E]">
+              Requested by Department — approve to transfer candidate into Underprocess
+            </span>
+          </div>
+
+          <div className="divide-y divide-[#FDE68A] bg-white border border-[#FDE68A] rounded-lg overflow-hidden">
+            {pendingMobilizationApprovals.map((req) => {
+              const isBusy = processingApprovalId === req.id;
+              return (
+                <div
+                  key={req.id}
+                  className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setViewingRecordId(req.id)}
+                        className="font-bold text-[#111111] hover:text-[#C84D00] hover:underline cursor-pointer"
+                      >
+                        {req.candidateName}
+                      </button>
+                      {req.departments && (
+                        <span className="text-[11px] font-semibold text-[#B45309]">
+                          {req.departments}
+                        </span>
+                      )}
+                      {req.positionApplied && (
+                        <>
+                          <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                          <span className="text-[#646469]">{req.positionApplied}</span>
+                        </>
+                      )}
+                      {req.processDate && (
+                        <>
+                          <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                          <span className="font-mono text-[11px] text-[#646469]">
+                            Requested {req.processDate}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {req.offerFeedback && (
+                      <p className="text-[11px] text-[#646469] truncate mt-0.5 max-w-2xl">
+                        {req.offerFeedback}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy || mobilizing}
+                      onClick={() => void handleDeclineMobilizeRequest(req)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-md cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="w-3 h-3" />
+                      Decline
+                    </button>
+                    {permissions.canTransferCandidate && (
+                      <button
+                        type="button"
+                        disabled={isBusy || mobilizing}
+                        onClick={() => void handleMobilize(req, { stayInTracker: true })}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-md cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        {isBusy ? 'Approving...' : 'Approve & Mobilize'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className={`grid grid-cols-2 ${isDepartmentOnlyUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3.5`}>
         <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
-            Total CVs Tracked
+            {isDepartmentOnlyUser ? 'Available in Pipeline' : 'Total CVs Tracked'}
           </p>
           <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#111111] tabular-nums">
             {kpis.total}
@@ -2855,14 +3461,16 @@ export function CVTrackerModule({
             {kpis.offers}
           </p>
         </div>
-        <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
-            Ready / Mobilized
-          </p>
-          <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#15803D] tabular-nums">
-            {kpis.mobilized}
-          </p>
-        </div>
+        {!isDepartmentOnlyUser && (
+          <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
+              Ready / Mobilized
+            </p>
+            <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#15803D] tabular-nums">
+              {kpis.mobilized}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Search & Filter Bar */}
@@ -2879,24 +3487,26 @@ export function CVTrackerModule({
             />
           </div>
 
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            aria-label="Filter by Departments"
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Departments</option>
-            {departmentFilterSummary.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.value} ({opt.count})
-              </option>
-            ))}
-            {departmentFilterSummary.blankCount > 0 && (
-              <option value="__blank__">
-                Blank / Not Set ({departmentFilterSummary.blankCount})
-              </option>
-            )}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              aria-label="Filter by Departments"
+              className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
+            >
+              <option value="">All Departments</option>
+              {departmentFilterSummary.options.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.value} ({opt.count})
+                </option>
+              ))}
+              {departmentFilterSummary.blankCount > 0 && (
+                <option value="__blank__">
+                  Blank / Not Set ({departmentFilterSummary.blankCount})
+                </option>
+              )}
+            </select>
+          )}
 
           <select
             value={priorityFilter}
@@ -2917,43 +3527,47 @@ export function CVTrackerModule({
             )}
           </select>
 
-          <select
-            value={interviewStatusDeptFilter}
-            onChange={(e) => setInterviewStatusDeptFilter(e.target.value)}
-            aria-label="Filter by Interview Status (Dept)"
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Interview Status (Dept)</option>
-            {interviewStatusDeptSummary.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.value} ({opt.count})
-              </option>
-            ))}
-            {interviewStatusDeptSummary.blankCount > 0 && (
-              <option value="__blank__">
-                Blank / Not Set ({interviewStatusDeptSummary.blankCount})
-              </option>
-            )}
-          </select>
+          {!isDepartmentOnlyUser && (
+            <>
+              <select
+                value={interviewStatusDeptFilter}
+                onChange={(e) => setInterviewStatusDeptFilter(e.target.value)}
+                aria-label="Filter by Interview Status (Dept)"
+                className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
+              >
+                <option value="">All Interview Status (Dept)</option>
+                {interviewStatusDeptSummary.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value} ({opt.count})
+                  </option>
+                ))}
+                {interviewStatusDeptSummary.blankCount > 0 && (
+                  <option value="__blank__">
+                    Blank / Not Set ({interviewStatusDeptSummary.blankCount})
+                  </option>
+                )}
+              </select>
 
-          <select
-            value={interviewStatusClientFilter}
-            onChange={(e) => setInterviewStatusClientFilter(e.target.value)}
-            aria-label="Filter by Interview Status (Client)"
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Interview Status (Client)</option>
-            {interviewStatusClientSummary.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.value} ({opt.count})
-              </option>
-            ))}
-            {interviewStatusClientSummary.blankCount > 0 && (
-              <option value="__blank__">
-                Blank / Not Set ({interviewStatusClientSummary.blankCount})
-              </option>
-            )}
-          </select>
+              <select
+                value={interviewStatusClientFilter}
+                onChange={(e) => setInterviewStatusClientFilter(e.target.value)}
+                aria-label="Filter by Interview Status (Client)"
+                className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
+              >
+                <option value="">All Interview Status (Client)</option>
+                {interviewStatusClientSummary.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value} ({opt.count})
+                  </option>
+                ))}
+                {interviewStatusClientSummary.blankCount > 0 && (
+                  <option value="__blank__">
+                    Blank / Not Set ({interviewStatusClientSummary.blankCount})
+                  </option>
+                )}
+              </select>
+            </>
+          )}
 
           <select
             value={hiringStatusFilter}
@@ -2974,30 +3588,32 @@ export function CVTrackerModule({
             )}
           </select>
 
-          <select
-            value={mobilizationFilter}
-            onChange={(e) => setMobilizationFilter(e.target.value)}
-            aria-label="Filter by Mobilization Status"
-            className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
-          >
-            <option value="">All Mobilization</option>
-            <option value="__mobilized__">
-              Already Mobilized ({mobilizationSummary.alreadyMobilizedCount})
-            </option>
-            <option value="__ready__">
-              Ready to Mobilize (Pending Handoff) ({mobilizationSummary.readyToMobilizeCount})
-            </option>
-            {mobilizationSummary.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                Proceed: {opt.value} ({opt.count})
+          {!isDepartmentOnlyUser && (
+            <select
+              value={mobilizationFilter}
+              onChange={(e) => setMobilizationFilter(e.target.value)}
+              aria-label="Filter by Mobilization Status"
+              className="px-2.5 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg text-[#323233] focus:outline-none focus:border-[#FF6900]"
+            >
+              <option value="">All Mobilization</option>
+              <option value="__mobilized__">
+                Already Mobilized ({mobilizationSummary.alreadyMobilizedCount})
               </option>
-            ))}
-            {mobilizationSummary.blankCount > 0 && (
-              <option value="__blank__">
-                Blank / Not Set ({mobilizationSummary.blankCount})
+              <option value="__ready__">
+                Ready to Mobilize (Pending Handoff) ({mobilizationSummary.readyToMobilizeCount})
               </option>
-            )}
-          </select>
+              {mobilizationSummary.options.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Proceed: {opt.value} ({opt.count})
+                </option>
+              ))}
+              {mobilizationSummary.blankCount > 0 && (
+                <option value="__blank__">
+                  Blank / Not Set ({mobilizationSummary.blankCount})
+                </option>
+              )}
+            </select>
+          )}
         </div>
 
         <div className="flex flex-col gap-2 pt-2 border-t border-[#F0F0F0] text-xs text-[#646469]">
@@ -3006,10 +3622,14 @@ export function CVTrackerModule({
               <span className="inline-flex items-center gap-1.5 font-medium text-[#323233]">
                 <Filter className="w-3.5 h-3.5 text-[#646469]" />
                 Showing <strong className="font-mono tabular-nums">{filteredRows.length}</strong> of{' '}
-                <strong className="font-mono tabular-nums">{cvTracker.length}</strong> records
+                <strong className="font-mono tabular-nums">
+                  {kpiBaseRows.length}
+                </strong>{' '}
+                {isDepartmentOnlyUser ? 'available pipeline candidates' : 'active CV records'}
               </span>
 
-              {(offerStatusSummary.options.length > 0 || offerStatusSummary.blankCount > 0) && (
+              {!isDepartmentOnlyUser &&
+                (offerStatusSummary.options.length > 0 || offerStatusSummary.blankCount > 0) && (
                 <select
                   value={offerStatusFilter}
                   onChange={(e) => setOfferStatusFilter(e.target.value)}
@@ -3077,10 +3697,12 @@ export function CVTrackerModule({
             </p>
             <p className="text-xs text-[#646469] mt-1 max-w-md mx-auto">
               {cvTracker.length === 0
-                ? 'Add a new candidate manually or use Import Excel in the top bar to migrate your CV Tracker worksheet with all 47 columns.'
+                ? isDepartmentOnlyUser
+                  ? 'Available candidates lined up by Recruitment will appear here automatically.'
+                  : 'Add a new candidate manually or use Import Excel in the top bar to migrate your CV Tracker worksheet with all 47 columns.'
                 : 'Try adjusting your search keywords or resetting the active dropdown filters.'}
             </p>
-            {cvTracker.length === 0 && permissions.canCreateCandidate && (
+            {!isDepartmentOnlyUser && cvTracker.length === 0 && permissions.canCreateCandidate && (
               <button
                 type="button"
                 onClick={openAddModal}
@@ -3145,7 +3767,7 @@ export function CVTrackerModule({
                     return (
                     <tr
                       key={row.id}
-                      onClick={() => openEditModal(row)}
+                      onClick={() => setViewingRecordId(row.id)}
                       className="hover:bg-[#F8FAFC] cursor-pointer transition-colors group"
                     >
                       {visibleColumns.map((col) => {
@@ -3223,7 +3845,11 @@ export function CVTrackerModule({
                         {rowLineups.length > 0 ? (
                           <button
                             type="button"
-                            onClick={() => openEditModal(row, 'Lineup History')}
+                            onClick={() =>
+                              isDepartmentOnlyUser
+                                ? setViewingRecordId(row.id)
+                                : openEditModal(row, 'Lineup History')
+                            }
                             className="text-left group cursor-pointer max-w-full"
                           >
                             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#111111] group-hover:text-[#C84D00] tabular-nums">
@@ -3248,6 +3874,8 @@ export function CVTrackerModule({
                                   } — ${latestLineup.outcome}`}
                             </p>
                           </button>
+                        ) : isDepartmentOnlyUser ? (
+                          <span className="text-[11px] text-[#94A3B8]">—</span>
                         ) : (
                           <button
                             type="button"
@@ -3266,6 +3894,13 @@ export function CVTrackerModule({
                         {(() => {
                           const docInfo = docSummaryMap[row.id];
                           const hasResume = Boolean(docInfo?.hasResume);
+                          if (isDepartmentOnlyUser && !hasResume) {
+                            return (
+                              <span className="text-[11px] text-[#94A3B8]">
+                                Not available
+                              </span>
+                            );
+                          }
                           return (
                             <button
                               type="button"
@@ -3294,7 +3929,15 @@ export function CVTrackerModule({
                       >
                         {(() => {
                           const docInfo = docSummaryMap[row.id];
+                          const hasResume = Boolean(docInfo?.hasResume);
                           const count = docInfo?.totalCount ?? 0;
+                          if (isDepartmentOnlyUser && !hasResume) {
+                            return (
+                              <span className="text-[11px] text-[#94A3B8]">
+                                Not available
+                              </span>
+                            );
+                          }
                           return (
                             <button
                               type="button"
@@ -3314,47 +3957,161 @@ export function CVTrackerModule({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(row)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            Edit
-                          </button>
+                          {isDepartmentOnlyUser ? (
+                            <>
+                              {(() => {
+                                const isInterviewRequested = isPendingDeptInterviewArrangement(row);
+                                const requestedMode = parseDeptInterviewRequestMode(
+                                  row.interviewStatusDept
+                                );
+                                const requestedTime = [row.timeStart, row.timeEnd]
+                                  .filter(Boolean)
+                                  .join(' - ');
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDeptInterviewLineupModal(row)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border rounded cursor-pointer ${
+                                      isInterviewRequested
+                                        ? 'text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#BFDBFE]'
+                                        : 'text-[#18181B] bg-[#FFF4ED] hover:bg-[#FFE6D5] border-[#FFD2B3]'
+                                    }`}
+                                    title={
+                                      isInterviewRequested
+                                        ? `Interview requested (${requestedMode}) on ${row.deptInterviewDate || '—'}${requestedTime ? ` at ${requestedTime}` : ''} — click to update`
+                                        : 'Line up for interview — confirm date, time & Online/Face-to-Face to notify Recruitment'
+                                    }
+                                  >
+                                    <Calendar className="w-3 h-3 text-[#C84D00]" />
+                                    {isInterviewRequested ? 'Interview Requested' : 'Line Up'}
+                                  </button>
+                                );
+                              })()}
 
-                          <button
-                            type="button"
-                            onClick={() => setHideModalRecord(row)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded cursor-pointer"
-                            title="Hide Profile (candidate will no longer show up in list)"
-                          >
-                            <Ban className="w-3 h-3" />
-                            Hide Profile
-                          </button>
-
-                          {row.mobilizedCandidateId ? (
-                            <button
-                              type="button"
-                              onClick={() => onNavigateToUnderprocess?.(row.mobilizedCandidateId)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] rounded cursor-pointer"
-                              title="Open mobilized candidate in Underprocess"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              Mobilized
-                            </button>
-                          ) : (
-                            permissions.canTransferCandidate && (
                               <button
                                 type="button"
-                                onClick={() => openEditModal(row, 'Mobilization Status')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
-                                title="Open Mobilization Status & transfer to Underprocess"
+                                onClick={() => {
+                                  setHideModalMode('hide');
+                                  setHideModalRecord(row);
+                                  setHideReasonInput('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#475569] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded cursor-pointer"
+                                title="Hide Profile with remarks (candidate will no longer show up in your list)"
                               >
-                                <ArrowRightCircle className="w-3 h-3" />
-                                Mobilize
+                                <EyeOff className="w-3 h-3" />
+                                Hide Profile
                               </button>
-                            )
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHideModalMode('reject');
+                                  setHideModalRecord(row);
+                                  setHideReasonInput('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded cursor-pointer"
+                                title="Reject candidate with remarks and log to Lineup History"
+                              >
+                                <Ban className="w-3 h-3" />
+                                Reject
+                              </button>
+
+                              {isPendingMobilizationApproval(row) ? (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded"
+                                  title="Mobilization requested — waiting for Recruitment approval before entering Underprocess"
+                                >
+                                  <Clock className="w-3 h-3" />
+                                  Pending Approval
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMobilizeRequestRecord(row);
+                                    setMobilizeRequestNotes('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
+                                  title="Request Mobilization (requires Recruitment approval before entering Underprocess)"
+                                >
+                                  <ArrowRightCircle className="w-3 h-3" />
+                                  Mobilize
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              {!row.mobilizedCandidateId && (
+                                <button
+                                  type="button"
+                                  onClick={() => openDeptInterviewLineupModal(row)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#18181B] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
+                                  title="Line up for Internal or Client Interview — moves candidate to Candidate for Interview"
+                                >
+                                  <Calendar className="w-3 h-3 text-[#C84D00]" />
+                                  Line Up
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(row)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHideModalMode('reject');
+                                  setHideModalRecord(row);
+                                  setHideReasonInput('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded cursor-pointer"
+                                title="Hide Profile (candidate will no longer show up in list)"
+                              >
+                                <Ban className="w-3 h-3" />
+                                Hide Profile
+                              </button>
+
+                              {row.mobilizedCandidateId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateToUnderprocess?.(row.mobilizedCandidateId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] rounded cursor-pointer"
+                                  title="Open mobilized candidate in Underprocess"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Mobilized
+                                </button>
+                              ) : (
+                                permissions.canTransferCandidate && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(row, 'Mobilization Status')}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border rounded cursor-pointer ${
+                                      isPendingMobilizationApproval(row)
+                                        ? 'text-[#B45309] bg-[#FFFBEB] hover:bg-[#FEF3C7] border-[#FCD34D]'
+                                        : 'text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border-[#FFD2B3]'
+                                    }`}
+                                    title={
+                                      isPendingMobilizationApproval(row)
+                                        ? 'Department requested mobilization — review and approve transfer to Underprocess'
+                                        : 'Open Mobilization Status & transfer to Underprocess'
+                                    }
+                                  >
+                                    {isPendingMobilizationApproval(row) ? (
+                                      <Clock className="w-3 h-3" />
+                                    ) : (
+                                      <ArrowRightCircle className="w-3 h-3" />
+                                    )}
+                                    {isPendingMobilizationApproval(row) ? 'Approve Mobilize' : 'Mobilize'}
+                                  </button>
+                                )
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
@@ -3401,6 +4158,47 @@ export function CVTrackerModule({
         )}
       </div>
 
+      {/* Dedicated Candidate Info Overview Modal (when clicking a candidate row) */}
+      <CVTrackerCandidateModal
+        record={viewingRecord}
+        docInfo={viewingRecord ? docSummaryMap[viewingRecord.id] : undefined}
+        lineupEntries={viewingRecord ? (lineupByCandidateId.get(viewingRecord.id) ?? []) : []}
+        isDepartmentOnlyUser={Boolean(isDepartmentOnlyUser)}
+        canEdit={!isDepartmentOnlyUser && permissions.canEditCandidate}
+        canTransfer={!isDepartmentOnlyUser && permissions.canTransferCandidate}
+        canManageLineups={Boolean(isDepartmentOnlyUser || permissions.canEditCandidate)}
+        isSubModalOpen={Boolean(previewTarget || folderTarget)}
+        onClose={() => setViewingRecordId(null)}
+        onViewResume={(rec) => void openReviewResumeForRecord(rec)}
+        onOpenFolder={(rec) => void openCandidateFolderForRecord(rec)}
+        onEdit={(rec, section) => {
+          setViewingRecordId(null);
+          openEditModal(rec, section);
+        }}
+        onManageLineups={(rec) => {
+          setViewingRecordId(null);
+          openEditModal(rec, 'Lineup History');
+        }}
+        onHideProfile={(rec) => {
+          setViewingRecordId(null);
+          setHideModalMode('hide');
+          setHideModalRecord(rec);
+          setHideReasonInput('');
+        }}
+        onReject={(rec) => {
+          setViewingRecordId(null);
+          setHideModalMode('reject');
+          setHideModalRecord(rec);
+          setHideReasonInput('');
+        }}
+        onRequestMobilize={(rec) => {
+          setViewingRecordId(null);
+          setMobilizeRequestRecord(rec);
+          setMobilizeRequestNotes('');
+        }}
+        onNavigateToUnderprocess={onNavigateToUnderprocess}
+      />
+
       {/* Add / Edit 9-Section CV Tracker Modal */}
       {modalOpen && (
         <div
@@ -3435,51 +4233,56 @@ export function CVTrackerModule({
                   )}
                 </div>
                 <p className="text-[11px] text-[#A1A1AA] mt-0.5">
-                  {editingRecord
-                    ? `SR #${editingRecord.srNo || '—'} · Select any of the 9 Control Dashboard Edit Actions below to update fields`
-                    : `Enter candidate submission details across the 9 operational workflow sections (${CV_TRACKER_COLUMNS.length} fields total).`}
+                  {isDepartmentOnlyUser && editingRecord
+                    ? `SR #${editingRecord.srNo || '—'} · Line Up & History — log department lineups, interviews, or rejections (candidate details are read-only)`
+                    : editingRecord
+                      ? `SR #${editingRecord.srNo || '—'} · Select any of the 9 Control Dashboard Edit Actions below to update fields`
+                      : `Enter candidate submission details across the 9 operational workflow sections (${CV_TRACKER_COLUMNS.length} fields total).`}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const queuedResume =
-                      candidateLocalDocs.find((d) => d.role === 'resume') ||
-                      candidateLocalDocs.find((d) => isParseableResumeFile(d.file));
-                    if (queuedResume) {
-                      openQueuedDocPreview(queuedResume);
-                    } else if (editingRecord) {
-                      void openReviewResumeForRecord(editingRecord);
-                    } else {
-                      setPreviewTarget({
-                        record: null,
-                        candidateName: formState.candidateName || 'New Candidate',
-                        positionApplied: formState.positionApplied,
-                        department: formState.departments,
-                        saltNumber: formState.saltNumber,
-                        mode: 'resume',
-                        file: null,
-                        fileName: '',
-                        loading: false,
-                      });
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg whitespace-nowrap cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  Review Resume
-                </button>
-                {editingRecord && (
+                {(!isDepartmentOnlyUser || Boolean(editingRecord && docSummaryMap[editingRecord.id]?.hasResume)) && (
                   <button
                     type="button"
-                    onClick={() => void openCandidateFolderForRecord(editingRecord)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg whitespace-nowrap cursor-pointer"
+                    onClick={() => {
+                      const queuedResume =
+                        candidateLocalDocs.find((d) => d.role === 'resume') ||
+                        candidateLocalDocs.find((d) => isParseableResumeFile(d.file));
+                      if (queuedResume) {
+                        openQueuedDocPreview(queuedResume);
+                      } else if (editingRecord) {
+                        void openReviewResumeForRecord(editingRecord);
+                      } else {
+                        setPreviewTarget({
+                          record: null,
+                          candidateName: formState.candidateName || 'New Candidate',
+                          positionApplied: formState.positionApplied,
+                          department: formState.departments,
+                          saltNumber: formState.saltNumber,
+                          mode: 'resume',
+                          file: null,
+                          fileName: '',
+                          loading: false,
+                        });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg whitespace-nowrap cursor-pointer"
                   >
-                    <FolderOpen className="w-3.5 h-3.5 text-[#FF6900]" />
-                    Folder
+                    <Eye className="w-3.5 h-3.5" />
+                    Review Resume
                   </button>
                 )}
+                {editingRecord &&
+                  (!isDepartmentOnlyUser || Boolean(docSummaryMap[editingRecord.id]?.hasResume)) && (
+                    <button
+                      type="button"
+                      onClick={() => void openCandidateFolderForRecord(editingRecord)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg whitespace-nowrap cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-[#FF6900]" />
+                      Folder
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={closeModal}
@@ -3494,26 +4297,27 @@ export function CVTrackerModule({
             {/* 9 Edit Action Tabs (Exact VBA Control Dashboard Sections) */}
             <div className="px-4 py-2.5 bg-[#F6F6F6] border-b border-[#E3E3E3] flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {CV_TRACKER_EDIT_SECTIONS.map((sec) => {
-                  const isActive = !showAllSections && activeSection === sec;
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => {
-                        setShowAllSections(false);
-                        setActiveSection(sec);
-                      }}
-                      className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#FF6900] text-[#18181B] font-bold'
-                          : 'bg-white text-[#646469] border border-[#E3E3E3] hover:bg-[#FFF4ED] hover:text-[#C84D00]'
-                      }`}
-                    >
-                      {sec}
-                    </button>
-                  );
-                })}
+                {!isDepartmentOnlyUser &&
+                  CV_TRACKER_EDIT_SECTIONS.map((sec) => {
+                    const isActive = !showAllSections && activeSection === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => {
+                          setShowAllSections(false);
+                          setActiveSection(sec);
+                        }}
+                        className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#FF6900] text-[#18181B] font-bold'
+                            : 'bg-white text-[#646469] border border-[#E3E3E3] hover:bg-[#FFF4ED] hover:text-[#C84D00]'
+                        }`}
+                      >
+                        {sec}
+                      </button>
+                    );
+                  })}
                 <button
                   type="button"
                   onClick={() => {
@@ -3533,19 +4337,21 @@ export function CVTrackerModule({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowAllSections((v) => !v)}
-                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer border ${
-                  showAllSections
-                    ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
-                    : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#EEEEEE]'
-                }`}
-              >
-                {showAllSections
-                  ? `Showing All ${CV_TRACKER_COLUMNS.length} Fields`
-                  : `View All ${CV_TRACKER_COLUMNS.length} Fields`}
-              </button>
+              {!isDepartmentOnlyUser && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSections((v) => !v)}
+                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer border ${
+                    showAllSections
+                      ? 'bg-[#2C2C31] text-white border-[#2C2C31]'
+                      : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#EEEEEE]'
+                  }`}
+                >
+                  {showAllSections
+                    ? `Showing All ${CV_TRACKER_COLUMNS.length} Fields`
+                    : `View All ${CV_TRACKER_COLUMNS.length} Fields`}
+                </button>
+              )}
             </div>
 
             {/* Modal Form Body */}
@@ -3967,16 +4773,29 @@ export function CVTrackerModule({
 
                     {/* Mobilization Handoff Panel for Mobilization Status */}
                     {section === 'Mobilization Status' && editingRecord && (
-                      <div className="p-4 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg space-y-3">
+                      <div
+                        className={`p-4 border rounded-lg space-y-3 ${
+                          isPendingMobilizationApproval(editingRecord)
+                            ? 'bg-[#FFFBEB] border-[#FCD34D]'
+                            : 'bg-[#F8FAFC] border-[#DCE2EC]'
+                        }`}
+                      >
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                           <div>
-                            <p className="text-xs font-bold text-[#0F172A]">
-                              Mobilization Handoff to Underprocess
+                            <p className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5">
+                              {isPendingMobilizationApproval(editingRecord) && (
+                                <Clock className="w-3.5 h-3.5 text-[#B45309]" />
+                              )}
+                              {isPendingMobilizationApproval(editingRecord)
+                                ? 'Department Mobilization Request — Pending Recruitment Approval'
+                                : 'Mobilization Handoff to Underprocess'}
                             </p>
                             <p className="text-[11px] text-[#64748B] mt-0.5">
                               {editingRecord.mobilizedCandidateId
                                 ? 'This candidate has already been mobilized into the Underprocess pipeline.'
-                                : 'Creates a linked Underprocess candidate record atomically and stamps Proceed to Mobilization + Process Date.'}
+                                : isPendingMobilizationApproval(editingRecord)
+                                  ? 'Approve to create the linked Underprocess candidate record and move this candidate into the department Underprocess pipeline, or decline to keep in CV Tracker.'
+                                  : 'Creates a linked Underprocess candidate record atomically and stamps Proceed to Mobilization + Process Date.'}
                             </p>
                           </div>
 
@@ -3995,14 +4814,33 @@ export function CVTrackerModule({
                           ) : (
                             permissions.canTransferCandidate &&
                             !confirmMobilize && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmMobilize(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-lg cursor-pointer shrink-0"
-                              >
-                                <ArrowRightCircle className="w-4 h-4" />
-                                Mobilize to Underprocess
-                              </button>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isPendingMobilizationApproval(editingRecord) && (
+                                  <button
+                                    type="button"
+                                    disabled={processingApprovalId === editingRecord.id || mobilizing}
+                                    onClick={() => {
+                                      void handleDeclineMobilizeRequest(editingRecord);
+                                      setModalOpen(false);
+                                      setEditingRecord(null);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-[#B91C1C] bg-white border border-[#FECACA] hover:bg-[#FEF2F2] rounded-lg cursor-pointer disabled:opacity-50"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    Decline Request
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmMobilize(true)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-lg cursor-pointer shrink-0"
+                                >
+                                  <ArrowRightCircle className="w-4 h-4" />
+                                  {isPendingMobilizationApproval(editingRecord)
+                                    ? 'Approve & Mobilize'
+                                    : 'Mobilize to Underprocess'}
+                                </button>
+                              </div>
                             )
                           )}
                         </div>
@@ -4166,20 +5004,21 @@ export function CVTrackerModule({
                                 </div>
                               </div>
 
-                              {permissions.canEditCandidate && !lineupFormOpen && (
+                              {(permissions.canEditCandidate || isDepartmentOnlyUser) && !lineupFormOpen && (
                                 <div className="flex flex-wrap items-center gap-2">
-                                  {(formState.departments ||
-                                    formState.recruitmentInterviewSendCvTo ||
-                                    formState.interviewStatusClient ||
-                                    formState.interviewStatusDept) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openNewLineupForm(true)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                                    >
-                                      Capture Current ({formState.departments || 'Dept'})
-                                    </button>
-                                  )}
+                                  {!isDepartmentOnlyUser &&
+                                    (formState.departments ||
+                                      formState.recruitmentInterviewSendCvTo ||
+                                      formState.interviewStatusClient ||
+                                      formState.interviewStatusDept) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openNewLineupForm(true)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                                      >
+                                        Capture Current ({formState.departments || 'Dept'})
+                                      </button>
+                                    )}
                                   <button
                                     type="button"
                                     onClick={() => openNewLineupForm(false)}
@@ -4261,15 +5100,13 @@ export function CVTrackerModule({
                               >
                                 Client / Project
                               </label>
-                              {renderDroplistControl({
-                                id: 'lineup-client-input',
-                                fieldKey: 'lineup_client',
-                                value: lineupClientName,
-                                options: clientProjectOptions,
-                                placeholder: 'Select Client / Project...',
-                                customPlaceholder: 'e.g. Aramco, SABIC, Maaden',
-                                onChange: setLineupClientName,
-                              })}
+                              <ClientProjectSelectInput
+                                id="lineup-client-input"
+                                value={lineupClientName}
+                                options={clientProjectOptions}
+                                placeholder="Select Client / Project..."
+                                onChange={setLineupClientName}
+                              />
                             </div>
 
                             <div>
@@ -4373,7 +5210,7 @@ export function CVTrackerModule({
                             />
                           </div>
 
-                          {!editingLineupId && (
+                          {!editingLineupId && !isDepartmentOnlyUser && (
                             <label className="inline-flex items-center gap-2 text-xs text-[#323233] cursor-pointer select-none">
                               <input
                                 type="checkbox"
@@ -4480,7 +5317,9 @@ export function CVTrackerModule({
                                       {entry.outcome}
                                     </span>
 
-                                    {permissions.canEditCandidate && (
+                                    {((!isDepartmentOnlyUser && permissions.canEditCandidate) ||
+                                      (isDepartmentOnlyUser &&
+                                        matchesDepartmentScope(entry.department, userDept))) && (
                                       <button
                                         type="button"
                                         onClick={() => openEditLineupForm(entry)}
@@ -4490,7 +5329,7 @@ export function CVTrackerModule({
                                       </button>
                                     )}
 
-                                    {permissions.canDeleteRecords && (
+                                    {!isDepartmentOnlyUser && permissions.canDeleteRecords && (
                                       <>
                                         {confirmDeleteLineupId === entry.id ? (
                                           <div className="inline-flex items-center gap-1.5 bg-[#FEF2F2] border border-[#FECACA] px-2 py-0.5 rounded">
@@ -4602,7 +5441,7 @@ export function CVTrackerModule({
             {/* Modal Footer */}
             <div className="px-6 py-3.5 bg-[#F6F6F6] border-t border-[#E3E3E3] flex flex-wrap items-center justify-between gap-3">
               <div>
-                {editingRecord && permissions.canDeleteRecords && (
+                {!isDepartmentOnlyUser && editingRecord && permissions.canDeleteRecords && (
                   <>
                     {!confirmDelete ? (
                       <button
@@ -4647,22 +5486,23 @@ export function CVTrackerModule({
                   disabled={saving || mobilizing || deleting}
                   className="px-4 py-2 text-xs font-semibold text-[#646469] bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
                 >
-                  Cancel
+                  {isDepartmentOnlyUser ? 'Close' : 'Cancel'}
                 </button>
-                {(editingRecord ? permissions.canEditCandidate : permissions.canCreateCandidate) && (
-                  <button
-                    type="button"
-                    disabled={saving || mobilizing || deleting}
-                    onClick={() => void handleSave()}
-                    className="px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
-                  >
-                    {saving
-                      ? 'Saving...'
-                      : editingRecord
-                        ? 'Save Changes'
-                        : 'Create CV Record'}
-                  </button>
-                )}
+                {!isDepartmentOnlyUser &&
+                  (editingRecord ? permissions.canEditCandidate : permissions.canCreateCandidate) && (
+                    <button
+                      type="button"
+                      disabled={saving || mobilizing || deleting}
+                      onClick={() => void handleSave()}
+                      className="px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-60"
+                    >
+                      {saving
+                        ? 'Saving...'
+                        : editingRecord
+                          ? 'Save Changes'
+                          : 'Create CV Record'}
+                    </button>
+                  )}
               </div>
             </div>
           </div>
@@ -4678,7 +5518,7 @@ export function CVTrackerModule({
         saltNumber={folderTarget?.saltNumber}
         docs={folderDocs}
         loading={folderLoading}
-        canEdit={permissions.canEditCandidate}
+        canEdit={!isDepartmentOnlyUser && permissions.canEditCandidate}
         localBaseDirName={localBaseDirHandle?.name ?? null}
         savingToLocalDrive={savingToLocalDrive}
         baseMode="cv_pipeline"
@@ -4793,8 +5633,8 @@ export function CVTrackerModule({
         file={previewTarget?.file ?? null}
         fileName={previewTarget?.fileName || ''}
         loading={Boolean(previewTarget?.loading)}
-        canEdit={permissions.canEditCandidate}
-        hasConnectedLocalFolder={Boolean(localBaseDirHandle)}
+        canEdit={!isDepartmentOnlyUser && permissions.canEditCandidate}
+        hasConnectedLocalFolder={!isDepartmentOnlyUser && Boolean(localBaseDirHandle)}
         onClose={() => setPreviewTarget(null)}
         onOpenCandidateFolder={
           previewTarget?.record
@@ -4884,13 +5724,17 @@ export function CVTrackerModule({
         }
       />
 
-      {/* Hide / Not Suitable Rejection Reason Modal */}
+      {/* Hide / Reject Candidate Reason Modal */}
       {hideModalRecord && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-[#E3E3E3] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-bold text-[#111111]">
-                Mark Not Suitable & Hide Profile
+                {isDepartmentOnlyUser
+                  ? hideModalMode === 'hide'
+                    ? 'Hide Profile'
+                    : 'Reject Candidate'
+                  : 'Mark Not Suitable & Hide Profile'}
               </h3>
               <button
                 type="button"
@@ -4901,17 +5745,38 @@ export function CVTrackerModule({
               </button>
             </div>
             <p className="text-xs text-[#64748B] leading-relaxed">
-              Provide a rejection reason for <strong className="text-[#111111]">{hideModalRecord.candidateName}</strong>. This reason will be recorded in <strong className="text-[#111111]">Final Remarks</strong> and the profile will be hidden from your active list.
+              {isDepartmentOnlyUser && hideModalMode === 'hide' ? (
+                <>
+                  Add required remarks before hiding{' '}
+                  <strong className="text-[#111111]">{hideModalRecord.candidateName}</strong>.
+                  Your remarks will be saved and the profile will be hidden from your active CV Tracker list.
+                </>
+              ) : (
+                <>
+                  Provide required rejection remarks for{' '}
+                  <strong className="text-[#111111]">{hideModalRecord.candidateName}</strong>.{' '}
+                  {isDepartmentOnlyUser
+                    ? 'This rejection will be recorded in Lineup History and the candidate will be removed from your active CV Tracker.'
+                    : 'This reason will be recorded in Final Remarks and the profile will be hidden from your active list.'}
+                </>
+              )}
             </p>
             <div>
               <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                Rejection Reason / Remarks <span className="text-[#DC2626]">*</span>
+                {isDepartmentOnlyUser && hideModalMode === 'hide'
+                  ? 'Remarks (Required)'
+                  : 'Rejection Reason / Remarks'}{' '}
+                <span className="text-[#DC2626]">*</span>
               </label>
               <textarea
                 rows={3}
                 value={hideReasonInput}
                 onChange={(e) => setHideReasonInput(e.target.value)}
-                placeholder="Enter reason for marking not suitable..."
+                placeholder={
+                  isDepartmentOnlyUser && hideModalMode === 'hide'
+                    ? 'Enter remarks explaining why this profile is being hidden...'
+                    : 'Enter reason for rejection...'
+                }
                 className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
               />
             </div>
@@ -4927,10 +5792,338 @@ export function CVTrackerModule({
                 type="button"
                 disabled={hidingRecord || !hideReasonInput.trim()}
                 onClick={() => void handleConfirmHideCandidate()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 ${
+                  isDepartmentOnlyUser && hideModalMode === 'hide'
+                    ? 'bg-[#334155] hover:bg-[#1E293B]'
+                    : 'bg-[#DC2626] hover:bg-[#B91C1C]'
+                }`}
               >
                 {hidingRecord && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm & Hide Profile
+                {isDepartmentOnlyUser
+                  ? hideModalMode === 'hide'
+                    ? 'Save & Hide Profile'
+                    : 'Save & Reject'
+                  : 'Confirm & Hide Profile'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Department Mobilization Approval Request Modal */}
+      {mobilizeRequestRecord && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E3E3E3] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#111111]">
+                Request Mobilization Approval
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMobilizeRequestRecord(null)}
+                className="p-1.5 text-[#64748B] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg flex items-start gap-2.5 text-xs text-[#92400E]">
+              <Clock className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                Submitting a mobilization request for{' '}
+                <strong className="text-[#78350F]">{mobilizeRequestRecord.candidateName}</strong>{' '}
+                notifies Recruitment for approval. The candidate will appear in your{' '}
+                <strong>Underprocess</strong> list once Recruitment approves the mobilization.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                Mobilization Notes / Project Details (Optional)
+              </label>
+              <textarea
+                rows={3}
+                value={mobilizeRequestNotes}
+                onChange={(e) => setMobilizeRequestNotes(e.target.value)}
+                placeholder="e.g. Approved after department interview, target project, expected joining timeline..."
+                className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E3E3E3]">
+              <button
+                type="button"
+                disabled={submittingMobilizeRequest}
+                onClick={() => setMobilizeRequestRecord(null)}
+                className="px-4 py-2 text-xs font-semibold text-[#323233] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingMobilizeRequest}
+                onClick={() => void handleSubmitMobilizeRequest()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {submittingMobilizeRequest ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ArrowRightCircle className="w-3.5 h-3.5" />
+                )}
+                {submittingMobilizeRequest ? 'Submitting...' : 'Submit Mobilization Request'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interview Line-Up Confirmation Modal (Department & Recruitment) */}
+      {interviewLineupRecord && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E3E3E3] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-base font-bold text-[#111111]">
+                  Line Up for Interview
+                </h3>
+                <p className="text-[11px] text-[#64748B] mt-0.5">
+                  {interviewLineupRecord.candidateName}
+                  {interviewLineupRecord.positionApplied
+                    ? ` · ${interviewLineupRecord.positionApplied}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInterviewLineupRecord(null)}
+                className="p-1.5 text-[#64748B] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg flex items-start gap-2.5 text-xs text-[#9A3412]">
+              <Calendar className="w-4 h-4 text-[#C84D00] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                {isDepartmentOnlyUser
+                  ? 'Confirm the interview type, mode, date, and time below. The candidate will move from CV Tracker to Candidate for Interview, and Recruitment will be notified to arrange the session.'
+                  : 'Select Internal or Client Interview and confirm schedule details. The candidate will move out of active CV Tracker into Candidate for Interview while keeping full history.'}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {/* Interview Stage / Type */}
+              <div>
+                <label className="block text-[11px] font-semibold text-[#334155] mb-1.5">
+                  Interview Type <span className="text-[#DC2626]">*</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInterviewLineupType('Internal Interview')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                      interviewLineupType === 'Internal Interview'
+                        ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FF6900] ring-2 ring-[#FF6900]/20'
+                        : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-[#F1F5F9]'
+                    }`}
+                  >
+                    <Calendar className="w-4 h-4" />
+                    Internal Interview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInterviewLineupType('Client Interview')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                      interviewLineupType === 'Client Interview'
+                        ? 'bg-[#1E1E22] text-white border-[#1E1E22] ring-2 ring-[#1E1E22]/20'
+                        : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-[#F1F5F9]'
+                    }`}
+                  >
+                    <Building2 className="w-4 h-4" />
+                    Client Interview
+                  </button>
+                </div>
+              </div>
+
+              {/* Client Name (for Client Interview) */}
+              {interviewLineupType === 'Client Interview' && (
+                <div>
+                  <label
+                    htmlFor="dept-interview-client"
+                    className="block text-[11px] font-semibold text-[#334155] mb-1"
+                  >
+                    Client / Project Name
+                  </label>
+                  <ClientProjectSelectInput
+                    id="dept-interview-client"
+                    value={interviewLineupClientName}
+                    options={clientProjectOptions}
+                    onChange={setInterviewLineupClientName}
+                    placeholder="Select Client / Project..."
+                    disabled={submittingInterviewLineup}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#334155] mb-1.5">
+                  Interview Mode <span className="text-[#DC2626]">*</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInterviewLineupMode('Online')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                      interviewLineupMode === 'Online'
+                        ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#3B82F6] ring-2 ring-[#3B82F6]/20'
+                        : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-[#F1F5F9]'
+                    }`}
+                  >
+                    <Video className="w-4 h-4" />
+                    Online Interview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInterviewLineupMode('Face-to-Face')}
+                    className={`flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                      interviewLineupMode === 'Face-to-Face'
+                        ? 'bg-[#F0FDF4] text-[#15803D] border-[#22C55E] ring-2 ring-[#22C55E]/20'
+                        : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-[#F1F5F9]'
+                    }`}
+                  >
+                    <MapPin className="w-4 h-4" />
+                    Face-to-Face
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="dept-interview-date"
+                  className="block text-[11px] font-semibold text-[#334155] mb-1"
+                >
+                  Interview Date <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  id="dept-interview-date"
+                  type="date"
+                  value={interviewLineupDate}
+                  onChange={(e) => setInterviewLineupDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="dept-interview-start"
+                    className="block text-[11px] font-semibold text-[#334155] mb-1"
+                  >
+                    Start Time <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    id="dept-interview-start"
+                    type="time"
+                    value={interviewLineupTimeStart}
+                    onChange={(e) => setInterviewLineupTimeStart(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="dept-interview-end"
+                    className="block text-[11px] font-semibold text-[#334155] mb-1"
+                  >
+                    End Time (Optional)
+                  </label>
+                  <input
+                    id="dept-interview-end"
+                    type="time"
+                    value={interviewLineupTimeEnd}
+                    onChange={(e) => setInterviewLineupTimeEnd(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                  />
+                </div>
+              </div>
+
+              {!isDepartmentOnlyUser && (
+                <div>
+                  <label
+                    htmlFor="rec-interview-link-venue"
+                    className="block text-[11px] font-semibold text-[#334155] mb-1"
+                  >
+                    {interviewLineupMode === 'Online'
+                      ? 'Meeting Link (Optional — fills Confirmed status immediately)'
+                      : 'Interview Venue / Room (Optional — fills Confirmed status immediately)'}
+                  </label>
+                  <input
+                    id="rec-interview-link-venue"
+                    type="text"
+                    value={interviewLineupLinkOrVenue}
+                    onChange={(e) => setInterviewLineupLinkOrVenue(e.target.value)}
+                    placeholder={
+                      interviewLineupMode === 'Online'
+                        ? 'https://teams.microsoft.com/l/meetup-join/...'
+                        : 'e.g. Khobar HQ — Conference Room B'
+                    }
+                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="dept-interview-notes"
+                  className="block text-[11px] font-semibold text-[#334155] mb-1"
+                >
+                  Interviewer / Meeting Details (Optional)
+                </label>
+                <textarea
+                  id="dept-interview-notes"
+                  rows={2}
+                  value={interviewLineupNotes}
+                  onChange={(e) => setInterviewLineupNotes(e.target.value)}
+                  placeholder={
+                    interviewLineupMode === 'Online'
+                      ? 'e.g. MS Teams interview with Engineering Manager...'
+                      : 'e.g. Main Office Conference Room B, ask for Dept Manager...'
+                  }
+                  className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E3E3E3]">
+              <button
+                type="button"
+                disabled={submittingInterviewLineup}
+                onClick={() => setInterviewLineupRecord(null)}
+                className="px-4 py-2 text-xs font-semibold text-[#323233] border border-[#E3E3E3] hover:bg-[#F6F6F6] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  submittingInterviewLineup ||
+                  !interviewLineupDate.trim() ||
+                  !interviewLineupTimeStart.trim()
+                }
+                onClick={() => void handleSubmitInterviewLineup()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {submittingInterviewLineup ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Calendar className="w-3.5 h-3.5" />
+                )}
+                {submittingInterviewLineup
+                  ? 'Saving...'
+                  : isDepartmentOnlyUser
+                    ? 'Confirm & Notify Recruitment'
+                    : interviewLineupLinkOrVenue.trim()
+                      ? 'Confirm & Schedule'
+                      : 'Move to Interview Queue'}
               </button>
             </div>
           </div>

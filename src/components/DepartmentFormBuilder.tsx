@@ -27,6 +27,7 @@ import {
   type EmployeeRequestType,
   type RequestFormFieldDef,
   type RequestFormFieldType,
+  type RequestFormRoutingFlow,
   type RequestFormTemplateRecord,
 } from '../types/mobilization';
 
@@ -118,6 +119,7 @@ export function DepartmentFormBuilder({
   const [formCode, setFormCode] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<EmployeeRequestType>('Custom');
+  const [routingFlow, setRoutingFlow] = useState<RequestFormRoutingFlow>('standard');
   const [active, setActive] = useState(true);
   const [fields, setFields] = useState<EditableField[]>([]);
 
@@ -214,6 +216,7 @@ export function DepartmentFormBuilder({
     setFormCode('');
     setDescription('');
     setCategory('Custom');
+    setRoutingFlow('standard');
     setActive(true);
     setFields([
       {
@@ -266,6 +269,7 @@ export function DepartmentFormBuilder({
     setFormCode(tpl.formCode);
     setDescription(tpl.description);
     setCategory(tpl.category);
+    setRoutingFlow(tpl.routingFlow === 'internal' ? 'internal' : 'standard');
     setActive(tpl.active);
     setFields(
       tpl.fields.map((f) => ({
@@ -385,6 +389,7 @@ export function DepartmentFormBuilder({
           description: description.trim(),
           ownerDepartment: resolvedDept,
           category,
+          routingFlow,
           active,
           fields: cleanedFields,
         },
@@ -392,7 +397,7 @@ export function DepartmentFormBuilder({
       );
       notify(
         'success',
-        `${resolvedDept} form "${title.trim()}" saved — its dedicated live table is ready in Form Tables${
+        `${resolvedDept} form "${title.trim()}" saved — its dedicated live table is ready${
           active ? ' and published to Employee Portal' : ' (hidden from portal)'
         }.`
       );
@@ -415,6 +420,7 @@ export function DepartmentFormBuilder({
           description: tpl.description,
           ownerDepartment: tpl.ownerDepartment,
           category: tpl.category,
+          routingFlow: tpl.routingFlow || 'standard',
           active: !tpl.active,
           fields: tpl.fields,
         },
@@ -905,6 +911,73 @@ export function DepartmentFormBuilder({
                           />
                           Publish on Employee Portal
                         </label>
+                      </div>
+
+                      {/* Department Routing Flow Option */}
+                      <div className="md:col-span-2 lg:col-span-3 pt-2 border-t border-[#EFEFEF]">
+                        <label className="block text-xs font-semibold text-[#323233] mb-2">
+                          Department Routing Flow <span className="text-[#FF6900]">*</span>
+                        </label>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setRoutingFlow('internal')}
+                            className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                              routingFlow === 'internal'
+                                ? 'bg-[#FFF8F2] border-[#FF6900] ring-1 ring-[#FF6900]/20'
+                                : 'bg-white border-[#E3E3E3] hover:bg-[#FAFAFA]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#1E1E22]">
+                                Internal — Direct to Employee&apos;s Department
+                              </span>
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
+                                  routingFlow === 'internal'
+                                    ? 'border-[#FF6900] bg-[#FF6900]'
+                                    : 'border-[#CBD5E1]'
+                                }`}
+                              />
+                            </div>
+                            <p className="text-[11px] text-[#616164] mt-1 leading-relaxed">
+                              Once an employee applies, the request goes directly to his own
+                              department for direct review, approval, and completion (no forwarding
+                              to another department).
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setRoutingFlow('standard')}
+                            className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                              routingFlow === 'standard'
+                                ? 'bg-[#FFF8F2] border-[#FF6900] ring-1 ring-[#FF6900]/20'
+                                : 'bg-white border-[#E3E3E3] hover:bg-[#FAFAFA]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#1E1E22]">
+                                Cross-Department — Forward to Concerned Dept
+                              </span>
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
+                                  routingFlow === 'standard'
+                                    ? 'border-[#FF6900] bg-[#FF6900]'
+                                    : 'border-[#CBD5E1]'
+                                }`}
+                              />
+                            </div>
+                            <p className="text-[11px] text-[#616164] mt-1 leading-relaxed">
+                              Employee submits to their department first → Department approves and
+                              forwards to{' '}
+                              <strong className="text-[#1E1E22]">
+                                {ownerDepartment || 'Concerned Department'}
+                              </strong>{' '}
+                              for processing.
+                            </p>
+                          </button>
+                        </div>
                       </div>
                     </div>
 

@@ -44,10 +44,8 @@ import {
   type EmployeeRequestType,
 } from '../types/mobilization';
 import { matchesDepartmentScope } from '../utils/textFormat';
-import { DepartmentFormBuilder } from './DepartmentFormBuilder';
 import { DepartmentFormTables } from './DepartmentFormTables';
 import { DepartmentStatusTracker } from './DepartmentStatusTracker';
-import { EmployeeRequestPortal } from './EmployeeRequestPortal';
 
 interface RequestFormModuleProps {
   initialSelectedId?: string | null;
@@ -55,7 +53,7 @@ interface RequestFormModuleProps {
   onOpenStandalonePortal?: () => void;
 }
 
-type ActiveViewTab = 'queue' | 'tables' | 'dept_status' | 'builder' | 'portal';
+type ActiveViewTab = 'queue' | 'tables' | 'dept_status';
 
 function formatDateTimeShort(iso: string): string {
   if (!iso) return '—';
@@ -268,11 +266,6 @@ export function RequestFormModule({
   const userDept = (profile?.department || '').trim();
 
   const [activeTab, setActiveTab] = useState<ActiveViewTab>('queue');
-  const [tableTarget, setTableTarget] = useState<{
-    dept?: string;
-    templateId?: string;
-  } | null>(null);
-  const [builderCreateDept, setBuilderCreateDept] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'ALL' | EmployeeRequestType>('ALL');
   const [stageFilter, setStageFilter] = useState<'ALL' | EmployeeRequestStatus>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -582,6 +575,56 @@ export function RequestFormModule({
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to approve request.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Internal Direct Approval & Completion (for forms with Internal routing flow)
+  const handleInternalApproveComplete = async () => {
+    if (!profile || !selectedRequest) return;
+    setActionBusy(true);
+    try {
+      const reviewer = reviewerName.trim() || profile.displayName;
+      const deptName = selectedRequest.employeeDepartment || profile.department || 'Department';
+      const nowIso = new Date().toISOString();
+      const remarkText =
+        deptRemarks.trim() || `Approved & completed directly by ${reviewer} (${deptName}).`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        reviewer,
+        deptName,
+        'Completed',
+        remarkText
+      );
+      await updateEmployeeRequest(
+        profile,
+        selectedRequest,
+        {
+          status: 'Completed',
+          departmentReviewerName: reviewer,
+          departmentReviewedAt: nowIso,
+          departmentRemarks: deptRemarks.trim(),
+          concernedDepartment: deptName,
+          assignedTo: reviewer,
+          concernedDeptStartedAt: nowIso,
+          concernedDeptCompletedAt: nowIso,
+          deptAcknowledgedBy: reviewer,
+          deptAcknowledgedAt: nowIso,
+          deptAcknowledgmentNotes: deptRemarks.trim(),
+          rejectionReason: '',
+          revisionNotes: '',
+          statusComments,
+        },
+        'Internal Request Approved & Completed',
+        `Approved & completed directly inside ${deptName} by ${reviewer}`
+      );
+      notify(
+        'success',
+        `${selectedRequest.requestCode} approved and completed directly by ${deptName}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to complete internal request.');
     } finally {
       setActionBusy(false);
     }
@@ -1106,23 +1149,16 @@ export function RequestFormModule({
   return (
     <div className="space-y-5">
       {/* Top Page Header */}
-      <div className="sample-print-hide flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="font-display text-xl font-bold text-[#1E1E22] tracking-tight">
-              {isDepartmentOnlyUser && userDept ? `${userDept} Request Form` : 'Request Form'}
-            </h2>
-            <span className="text-xs font-medium text-[#746661]">
-              {isDepartmentOnlyUser && userDept
-                ? `· ${userDept} Forms & Requests Only`
-                : '· Department Form Builder · Live Status & Follow-Up'}
-            </span>
-          </div>
-          <p className="text-xs text-[#616164] mt-1">
+      <div className="sample-print-hide flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <h2 className="font-display text-xl font-bold text-[#1E1E22] tracking-tight">
+            {isDepartmentOnlyUser && userDept ? `${userDept} Request Form` : 'Request Form'}
+          </h2>
+          <span className="text-xs font-medium text-[#746661]">
             {isDepartmentOnlyUser && userDept
-              ? `Showing only forms created by ${userDept} and requests belonging to ${userDept}. Create your own forms in Form Builder and track submissions live.`
-              : 'Departments build their own forms (HR, Admin, IT, etc.) → Employee selects service form & submits to their Department → Department submits to Concerned Dept & tracks status with follow-up.'}
-          </p>
+              ? `· ${userDept} Forms & Requests Only`
+              : '· Department Form Builder · Live Status & Follow-Up'}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1148,7 +1184,7 @@ export function RequestFormModule({
                   : 'text-[#555558] hover:text-[#1E1E22]'
               }`}
             >
-              Form Tables
+              Forms &amp; Tables ({scopedTemplates.length})
             </button>
             <button
               type="button"
@@ -1161,50 +1197,28 @@ export function RequestFormModule({
             >
               Department Status
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('builder')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'builder'
-                  ? 'bg-[#1E1E22] text-white'
-                  : 'text-[#555558] hover:text-[#1E1E22]'
-              }`}
-            >
-              Form Builder ({scopedTemplates.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('portal')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'portal'
-                  ? 'bg-[#1E1E22] text-white'
-                  : 'text-[#555558] hover:text-[#1E1E22]'
-              }`}
-            >
-              Employee Portal
-            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleCopyPortalLink}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] text-[#1E1E22] rounded-lg transition-colors cursor-pointer"
-            title="Copy standalone employee request page link"
-          >
-            <Copy className="w-3.5 h-3.5 text-[#746661]" />
-            Copy Link
-          </button>
 
           {onOpenStandalonePortal && (
             <button
               type="button"
               onClick={onOpenStandalonePortal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Employee Web Page
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleCopyPortalLink}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] text-[#1E1E22] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title="Copy standalone employee request page link"
+          >
+            <Copy className="w-3.5 h-3.5 text-[#746661]" />
+            Copy Link
+          </button>
         </div>
       </div>
 
@@ -1326,11 +1340,11 @@ export function RequestFormModule({
       {/* =================================================================== */}
       {activeTab === 'queue' && (
         <div className="sample-print-hide bg-white border border-[#E3E3E3] rounded-xl overflow-hidden">
-          {/* Toolbar */}
-          <div className="p-4 border-b border-[#E3E3E3] space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Toolbar (Responsive Single-Line Bar) */}
+          <div className="px-3.5 py-2.5 border-b border-[#E3E3E3]">
+            <div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto pb-0.5">
               {/* Stage Filter Tabs */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-nowrap items-center gap-1 shrink-0">
                 {(
                   [
                     { key: 'ALL', label: `All (${metrics.total})` },
@@ -1359,7 +1373,7 @@ export function RequestFormModule({
                     key={tab.key}
                     type="button"
                     onClick={() => setStageFilter(tab.key)}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                    className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       stageFilter === tab.key
                         ? 'bg-[#1E1E22] text-white'
                         : 'bg-[#F6F6F6] text-[#454548] hover:bg-[#EAEAEA]'
@@ -1371,15 +1385,15 @@ export function RequestFormModule({
               </div>
 
               {/* Search, Form Type, and Department Filters */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+                <div className="relative shrink-0">
                   <Search className="w-3.5 h-3.5 text-[#746661] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search ref #, name, email..."
-                    className="pl-8 pr-3 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900] w-52"
+                    className="pl-7 pr-2.5 py-1 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-md focus:outline-none focus:bg-white focus:border-[#FF6900] w-40 xl:w-48"
                   />
                 </div>
 
@@ -1389,7 +1403,7 @@ export function RequestFormModule({
                     setTypeFilter(e.target.value as 'ALL' | EmployeeRequestType)
                   }
                   aria-label="Filter by Request Type"
-                  className="px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900]"
+                  className="px-2 py-1 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-md focus:outline-none focus:bg-white focus:border-[#FF6900] whitespace-nowrap shrink-0"
                 >
                   <option value="ALL">All Forms</option>
                   {EMPLOYEE_REQUEST_TYPES.map((t) => (
@@ -1404,7 +1418,7 @@ export function RequestFormModule({
                     value={deptFilter}
                     onChange={(e) => setDeptFilter(e.target.value)}
                     aria-label="Filter by Employee Department"
-                    className="px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:bg-white focus:border-[#FF6900]"
+                    className="px-2 py-1 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-md focus:outline-none focus:bg-white focus:border-[#FF6900] max-w-[140px] whitespace-nowrap shrink-0"
                   >
                     <option value="ALL">All Departments</option>
                     {departmentOptions.map((d) => (
@@ -1434,7 +1448,7 @@ export function RequestFormModule({
               <p className="text-xs text-[#616164] max-w-md mx-auto mt-1.5">
                 {scopedRequests.length === 0
                   ? isDepartmentOnlyUser && userDept
-                    ? `Create a ${userDept} form in Form Builder or submit requests from the Employee Portal to see them here.`
+                    ? `Create a ${userDept} form in Forms & Tables or submit requests from the Employee Portal to see them here.`
                     : 'Employees can verify their department and email in the Online Request Portal, choose Vacation, Accommodation, or Vehicle Form, and submit directly to their department.'
                   : 'Try clearing the search query or switching to another workflow stage or form type.'}
               </p>
@@ -1453,14 +1467,16 @@ export function RequestFormModule({
                     Clear Filters
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('portal')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  Open Online Request Portal
-                </button>
+                {onOpenStandalonePortal && (
+                  <button
+                    type="button"
+                    onClick={onOpenStandalonePortal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg cursor-pointer"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Open Employee Web Page
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1708,20 +1724,14 @@ export function RequestFormModule({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: DEPARTMENT & FORM-SPECIFIC LIVE TABLES                       */}
+      {/* TAB 2: UNIFIED FORMS & TABLES (CREATE/EDIT + LIVE TABLES)           */}
       {/* =================================================================== */}
       {activeTab === 'tables' && (
         <div className="sample-print-hide">
           <DepartmentFormTables
-            initialDepartment={tableTarget?.dept}
-            initialTemplateId={tableTarget?.templateId}
             onSelectRequest={(id) => setSelectedRequestId(id)}
             onFollowUpRequest={(id) => openQuickFollowUp(id)}
-            onCreateFormForDepartment={(dept) => {
-              setBuilderCreateDept(dept);
-              setActiveTab('builder');
-            }}
-            onOpenPortal={() => setActiveTab('portal')}
+            onOpenPortal={onOpenStandalonePortal}
           />
         </div>
       )}
@@ -1732,36 +1742,6 @@ export function RequestFormModule({
       {activeTab === 'dept_status' && (
         <div className="sample-print-hide">
           <DepartmentStatusTracker onSelectRequest={(id) => setSelectedRequestId(id)} />
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 4: DEPARTMENT FORM BUILDER                                      */}
-      {/* =================================================================== */}
-      {activeTab === 'builder' && (
-        <div className="sample-print-hide">
-          <DepartmentFormBuilder
-            initialCreateDept={builderCreateDept}
-            onClearInitialCreateDept={() => setBuilderCreateDept(null)}
-            onOpenFormTable={(ownerDept, templateId) => {
-              setTableTarget({ dept: ownerDept, templateId });
-              setActiveTab('tables');
-            }}
-          />
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 4: EMBEDDED EMPLOYEE ONLINE REQUEST PORTAL                      */}
-      {/* =================================================================== */}
-      {activeTab === 'portal' && (
-        <div className="sample-print-hide">
-          <EmployeeRequestPortal
-            onTrackRequest={(id) => {
-              setSelectedRequestId(id);
-              setActiveTab('dept_status');
-            }}
-          />
         </div>
       )}
 
@@ -2524,19 +2504,61 @@ export function RequestFormModule({
                               Revise the Request
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            disabled={actionBusy || !targetConcernedDept}
-                            onClick={handleDepartmentApprove}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] disabled:opacity-50 text-white rounded-lg cursor-pointer"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            {actionBusy
-                              ? 'Forwarding...'
-                              : targetConcernedDept
-                              ? `Approve & Send to ${targetConcernedDept}`
-                              : 'Select Destination Dept to Approve'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(() => {
+                              const matchedTpl = requestFormTemplates.find(
+                                (t) =>
+                                  (selectedRequest.formTemplateId &&
+                                    t.id === selectedRequest.formTemplateId) ||
+                                  (selectedRequest.formTitle &&
+                                    t.title.trim().toLowerCase() ===
+                                      selectedRequest.formTitle.trim().toLowerCase())
+                              );
+                              const isInternalRequest =
+                                matchedTpl?.routingFlow === 'internal' ||
+                                Boolean(
+                                  selectedRequest.requestedServiceDepartment &&
+                                    matchesDepartmentScope(
+                                      selectedRequest.requestedServiceDepartment,
+                                      selectedRequest.employeeDepartment
+                                    )
+                                );
+                              return (
+                                <>
+                                  {isInternalRequest && (
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy}
+                                      onClick={handleInternalApproveComplete}
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      {actionBusy
+                                        ? 'Completing...'
+                                        : `Approve & Complete (${selectedRequest.employeeDepartment} Internal)`}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={actionBusy || !targetConcernedDept}
+                                    onClick={handleDepartmentApprove}
+                                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer ${
+                                      isInternalRequest
+                                        ? 'bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] text-[#1E1E22]'
+                                        : 'bg-[#FF6900] hover:bg-[#E05A00] text-white'
+                                    }`}
+                                  >
+                                    <Send className="w-3.5 h-3.5" />
+                                    {actionBusy
+                                      ? 'Forwarding...'
+                                      : targetConcernedDept
+                                      ? `Approve & Send to ${targetConcernedDept}`
+                                      : 'Select Destination Dept to Forward'}
+                                  </button>
+                                </>
+                              );
+                            })()}
+                          </div>
                         </div>
                       )}
                     </div>

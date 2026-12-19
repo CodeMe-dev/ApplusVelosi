@@ -5,29 +5,43 @@ import {
   Building2,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  Pencil,
   Plus,
+  Save,
   Search,
   Table2,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
-import type {
-  EmployeeRequestRecord,
-  EmployeeRequestStatus,
-  RequestFormFieldDef,
-  RequestFormTemplateRecord,
+import {
+  deleteRequestFormTemplate,
+  saveRequestFormTemplate,
+  updateEmployeeRequest,
+} from '../services/firestoreService';
+import {
+  REQUEST_URGENCIES,
+  type EmployeeRequestCustomFieldEntry,
+  type EmployeeRequestRecord,
+  type EmployeeRequestStatus,
+  type RequestFormFieldDef,
+  type RequestFormTemplateRecord,
+  type RequestUrgency,
 } from '../types/mobilization';
 import { matchesDepartmentScope } from '../utils/textFormat';
+import { DepartmentFormEditorModal } from './DepartmentFormEditorModal';
 
 interface DepartmentFormTablesProps {
   initialDepartment?: string;
   initialTemplateId?: string;
   onSelectRequest: (requestId: string) => void;
   onFollowUpRequest?: (requestId: string) => void;
-  onCreateFormForDepartment?: (department: string) => void;
   onOpenPortal?: () => void;
 }
 
@@ -194,6 +208,79 @@ function resolveFieldValue(
   return '—';
 }
 
+/**
+ * Resolves the raw editable value (unformatted dates, empty string instead of '—')
+ * for populating the Edit Table Row modal.
+ */
+function resolveRawFieldValue(
+  req: EmployeeRequestRecord,
+  field: RequestFormFieldDef
+): string {
+  const lowerLabel = field.label.trim().toLowerCase();
+  if (req.customFields && req.customFields.length > 0) {
+    const byLabel = req.customFields.find(
+      (cf) => cf.label.trim().toLowerCase() === lowerLabel
+    );
+    if (byLabel && byLabel.value && byLabel.value !== '—') {
+      return byLabel.value;
+    }
+  }
+  const idLower = field.id.toLowerCase();
+  if (idLower.includes('leave') || lowerLabel.includes('leave type')) return req.leaveType || '';
+  if (idLower === 'startdate' || idLower === 'start_date' || lowerLabel.includes('start date')) {
+    return req.startDate || '';
+  }
+  if (idLower === 'enddate' || idLower === 'end_date' || lowerLabel.includes('end date')) {
+    return req.endDate || '';
+  }
+  if (idLower.includes('return') || lowerLabel.includes('return')) {
+    return req.returnToWorkDate || '';
+  }
+  if (idLower.includes('totaldays') || lowerLabel.includes('total days')) {
+    return req.totalDays ? String(req.totalDays) : '';
+  }
+  if (idLower.includes('flight') || lowerLabel.includes('flight')) {
+    return req.flightTicketRequired || '';
+  }
+  if (idLower.includes('destination') || lowerLabel.includes('destination')) {
+    return req.destinationCountry || '';
+  }
+  if (idLower.includes('reliever') || lowerLabel.includes('reliever')) {
+    return req.relieverName || '';
+  }
+  if (idLower.includes('acc_type') || idLower === 'accommodationtype' || lowerLabel.includes('accommodation type')) {
+    return req.accommodationType || '';
+  }
+  if (idLower.includes('location') || lowerLabel.includes('preferred location')) {
+    return req.preferredLocation || '';
+  }
+  if (idLower.includes('checkin') || idLower.includes('check_in') || lowerLabel.includes('check-in')) {
+    return req.checkInDate || '';
+  }
+  if (idLower.includes('checkout') || idLower.includes('check_out') || lowerLabel.includes('check-out')) {
+    return req.checkOutDate || '';
+  }
+  if (idLower.includes('occupants') || lowerLabel.includes('occupant')) {
+    return req.occupantsCount ? String(req.occupantsCount) : '';
+  }
+  if (idLower.includes('veh_type') || idLower === 'vehicletype' || lowerLabel.includes('vehicle type')) {
+    return req.vehicleType || '';
+  }
+  if (idLower.includes('driver') || lowerLabel.includes('driver')) {
+    return req.driverRequired || '';
+  }
+  if (idLower.includes('pickup') || lowerLabel.includes('pickup')) {
+    return req.pickupLocation || '';
+  }
+  if (idLower.includes('dropoff') || idLower.includes('drop_off') || lowerLabel.includes('drop')) {
+    return req.dropOffLocation || '';
+  }
+  if (idLower.includes('license') || lowerLabel.includes('license')) {
+    return req.drivingLicenseNo || '';
+  }
+  return '';
+}
+
 function summarizeRequestHighlights(req: EmployeeRequestRecord): string {
   if (req.customFields && req.customFields.length > 0) {
     const filled = req.customFields.filter((cf) => cf.value && cf.value !== '—');
@@ -242,7 +329,6 @@ export function DepartmentFormTables({
   initialTemplateId,
   onSelectRequest,
   onFollowUpRequest,
-  onCreateFormForDepartment,
   onOpenPortal,
 }: DepartmentFormTablesProps) {
   const {
@@ -287,6 +373,38 @@ export function DepartmentFormTables({
   const [selectedFormKey, setSelectedFormKey] = useState<string>(initialTemplateId || 'ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | EmployeeRequestStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Integrated Form Builder modal & quick management state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<RequestFormTemplateRecord | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  // Inline Table Row Editor modal state
+  const [editingRow, setEditingRow] = useState<EmployeeRequestRecord | null>(null);
+  const [rowTemplateFields, setRowTemplateFields] = useState<RequestFormFieldDef[]>([]);
+  const [rowExtraCustomFields, setRowExtraCustomFields] = useState<{ key: string; label: string }[]>([]);
+  const [rowCoreForm, setRowCoreForm] = useState<{
+    employeeName: string;
+    badgeNo: string;
+    position: string;
+    projectName: string;
+    urgency: RequestUrgency;
+    accommodationAssigned: string;
+    departmentRemarks: string;
+    reason: string;
+  }>({
+    employeeName: '',
+    badgeNo: '',
+    position: '',
+    projectName: '',
+    urgency: 'Normal',
+    accommodationAssigned: '',
+    departmentRemarks: '',
+    reason: '',
+  });
+  const [rowCustomValues, setRowCustomValues] = useState<Record<string, string>>({});
+  const [savingRow, setSavingRow] = useState(false);
 
   const effectiveSelectedDept = isDepartmentOnlyUser && userDept ? userDept : selectedDept;
 
@@ -595,6 +713,166 @@ export function DepartmentFormTables({
     setSelectedFormKey('ALL');
   };
 
+  const openCreateFormModal = () => {
+    setEditingTemplate(null);
+    setEditorOpen(true);
+  };
+
+  const openEditFormModal = (tpl: RequestFormTemplateRecord) => {
+    if (isDepartmentOnlyUser && userDept && !matchesDepartmentScope(tpl.ownerDepartment, userDept)) {
+      notify('error', `You can only edit forms created by ${userDept}.`);
+      return;
+    }
+    setEditingTemplate(tpl);
+    setEditorOpen(true);
+  };
+
+  const handleToggleFormActive = async (tpl: RequestFormTemplateRecord) => {
+    if (!profile) return;
+    setTogglingId(tpl.id);
+    try {
+      await saveRequestFormTemplate(
+        profile,
+        {
+          formCode: tpl.formCode,
+          title: tpl.title,
+          description: tpl.description,
+          ownerDepartment: tpl.ownerDepartment,
+          category: tpl.category,
+          routingFlow: tpl.routingFlow || 'standard',
+          active: !tpl.active,
+          fields: tpl.fields,
+        },
+        tpl.id
+      );
+      notify(
+        'success',
+        `"${tpl.title}" is now ${!tpl.active ? 'published on Employee Portal' : 'hidden from employees'}.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to update form visibility.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const canEditTemplate = (tpl: RequestFormTemplateRecord): boolean => {
+    if (!permissions.canEditCandidate) return false;
+    if (!isDepartmentOnlyUser || !userDept) return true;
+    return matchesDepartmentScope(tpl.ownerDepartment, userDept);
+  };
+
+  const canEditRow = (req: EmployeeRequestRecord): boolean => {
+    if (!permissions.canEditCandidate) return false;
+    if (!isDepartmentOnlyUser || !userDept) return true;
+    return (
+      matchesDepartmentScope(req.employeeDepartment, userDept) ||
+      matchesDepartmentScope(req.requestedServiceDepartment, userDept) ||
+      matchesDepartmentScope(req.concernedDepartment, userDept)
+    );
+  };
+
+  const openEditRowModal = (req: EmployeeRequestRecord) => {
+    if (!canEditRow(req)) {
+      notify('error', `You can only edit rows belonging to ${userDept || 'your department'}.`);
+      return;
+    }
+    const matchedTemplate =
+      requestFormTemplates.find((tpl) => requestMatchesTemplate(req, tpl)) || null;
+    const tplFields = matchedTemplate?.fields || [];
+    const tplLabelsLower = new Set(tplFields.map((f) => f.label.trim().toLowerCase()));
+
+    const nextValues: Record<string, string> = {};
+    tplFields.forEach((f) => {
+      nextValues[f.id] = resolveRawFieldValue(req, f);
+    });
+
+    const extraFields: { key: string; label: string }[] = [];
+    (req.customFields || []).forEach((cf, idx) => {
+      const lower = cf.label.trim().toLowerCase();
+      if (!tplLabelsLower.has(lower)) {
+        const key = `extra_${idx}`;
+        extraFields.push({ key, label: cf.label });
+        nextValues[key] = cf.value === '—' ? '' : cf.value;
+      }
+    });
+
+    setRowTemplateFields(tplFields);
+    setRowExtraCustomFields(extraFields);
+    setRowCustomValues(nextValues);
+    setRowCoreForm({
+      employeeName: req.employeeName || '',
+      badgeNo: req.badgeNo || '',
+      position: req.position || '',
+      projectName: req.projectName || '',
+      urgency: req.urgency || 'Normal',
+      accommodationAssigned: req.accommodationAssigned || '',
+      departmentRemarks: req.departmentRemarks || '',
+      reason: req.reason || '',
+    });
+    setEditingRow(req);
+  };
+
+  const handleSaveRowEdit = async () => {
+    if (!profile || !editingRow) return;
+    if (!rowCoreForm.employeeName.trim()) {
+      notify('error', 'Employee name cannot be empty.');
+      return;
+    }
+
+    const updatedCustomFields: EmployeeRequestCustomFieldEntry[] = [
+      ...rowTemplateFields.map((f) => ({
+        label: f.label,
+        value: (rowCustomValues[f.id] ?? '').trim() || '—',
+      })),
+      ...rowExtraCustomFields.map((cf) => ({
+        label: cf.label,
+        value: (rowCustomValues[cf.key] ?? '').trim() || '—',
+      })),
+    ];
+
+    setSavingRow(true);
+    try {
+      await updateEmployeeRequest(
+        profile,
+        editingRow,
+        {
+          employeeName: rowCoreForm.employeeName.trim(),
+          badgeNo: rowCoreForm.badgeNo.trim(),
+          position: rowCoreForm.position.trim(),
+          projectName: rowCoreForm.projectName.trim(),
+          urgency: rowCoreForm.urgency,
+          accommodationAssigned: rowCoreForm.accommodationAssigned.trim(),
+          departmentRemarks: rowCoreForm.departmentRemarks.trim(),
+          reason: rowCoreForm.reason.trim(),
+          customFields: updatedCustomFields,
+        },
+        'Table Row Edited',
+        `Updated table entry for ${editingRow.requestCode}`
+      );
+      notify('success', `Updated ${editingRow.requestCode} in table.`);
+      setEditingRow(null);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to save row changes.');
+    } finally {
+      setSavingRow(false);
+    }
+  };
+
+  const handleDeleteForm = async (tpl: RequestFormTemplateRecord) => {
+    if (!profile) return;
+    try {
+      await deleteRequestFormTemplate(profile, tpl);
+      setConfirmDeleteId(null);
+      if (selectedFormKey === tpl.id) {
+        setSelectedFormKey('ALL');
+      }
+      notify('success', `"${tpl.title}" removed.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to delete form.');
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Top Department Workspace Strip */}
@@ -604,35 +882,31 @@ export function DepartmentFormTables({
             <div className="flex items-center gap-2">
               <h3 className="font-display text-base font-bold text-[#1E1E22]">
                 {isDepartmentOnlyUser && userDept
-                  ? `${userDept} Form Tables`
-                  : 'Department & Form Tables'}
+                  ? `${userDept} Forms & Tables`
+                  : 'Department Forms & Tables'}
               </h3>
               <span className="text-xs text-[#746661]">
                 {isDepartmentOnlyUser && userDept
-                  ? `· ${userDept} Department · Auto-generated from Form Builder`
-                  : '· Recruitment Full Access · Auto-generated from Form Builder'}
+                  ? `· ${userDept} Department · Build Forms & View Live Tables`
+                  : '· Recruitment Full Access · Build Forms & View Live Tables'}
               </span>
             </div>
             <p className="text-xs text-[#616164] mt-0.5">
               {isDepartmentOnlyUser && userDept
-                ? `Only forms created by ${userDept} generate live tables here. Switch to ${userDept} Member Requests to review requests submitted by your team.`
-                : "Every form created by a department automatically gets its own live table with exact form columns. Switch between Department Form Tables and Member Requests to filter your team's Vacation, Accommodation, Vehicle, or custom requests."}
+                ? `Create, edit, publish, and view live response tables for ${userDept} forms in one place. Select any form below to manage its fields or inspect submissions.`
+                : 'Create and manage department request forms and inspect each form’s auto-generated live submission table in one unified workspace.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onCreateFormForDepartment && (
+            {permissions.canEditCandidate && (
               <button
                 type="button"
-                onClick={() =>
-                  onCreateFormForDepartment(
-                    effectiveSelectedDept === 'ALL' ? '' : effectiveSelectedDept
-                  )
-                }
+                onClick={openCreateFormModal}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {isDepartmentOnlyUser && userDept ? `New ${userDept} Form` : 'New Department Form'}
+                {isDepartmentOnlyUser && userDept ? `Create ${userDept} Form` : 'Create Department Form'}
               </button>
             )}
             <button
@@ -762,30 +1036,187 @@ export function DepartmentFormTables({
 
             {formFilterItems.map((item) => {
               const isActive = activeFormItem?.key === item.key;
+              const isInternal = item.template?.routingFlow === 'internal';
+              const isHidden = item.template ? !item.template.active : false;
+              const editableTpl =
+                scopeMode === 'dept_forms' && item.template && canEditTemplate(item.template)
+                  ? item.template
+                  : null;
               return (
-                <button
+                <div
                   key={item.key}
-                  type="button"
-                  onClick={() => setSelectedFormKey(item.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-stretch rounded-lg border overflow-hidden transition-colors shrink-0 ${
                     isActive
                       ? 'bg-[#FF6900] text-white border-[#FF6900]'
+                      : isHidden
+                      ? 'bg-[#F6F6F6] text-[#746661] border-dashed border-[#D4D4D8] hover:border-[#BDBDBD]'
                       : 'bg-white text-[#323233] border-[#E3E3E3] hover:border-[#BDBDBD]'
                   }`}
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 opacity-80" />
-                  <span>{item.label}</span>
-                  <span
-                    className={`font-mono tabular-nums text-[11px] ${
-                      isActive ? 'text-white/90' : 'text-[#746661]'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedFormKey(item.key);
+                      setConfirmDeleteId(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
-                    ({item.count})
-                  </span>
-                </button>
+                    <FileSpreadsheet className="w-3.5 h-3.5 opacity-80" />
+                    <span>{item.label}</span>
+                    {isInternal && (
+                      <span
+                        className={`text-[10px] font-bold uppercase ${
+                          isActive ? 'text-white/90' : 'text-[#C24E00]'
+                        }`}
+                      >
+                        · Internal
+                      </span>
+                    )}
+                    {isHidden && (
+                      <span
+                        className={`text-[10px] italic ${
+                          isActive ? 'text-white/80' : 'text-[#746661]'
+                        }`}
+                      >
+                        (Hidden)
+                      </span>
+                    )}
+                    <span
+                      className={`font-mono tabular-nums text-[11px] ${
+                        isActive ? 'text-white/90' : 'text-[#746661]'
+                      }`}
+                    >
+                      ({item.count})
+                    </span>
+                  </button>
+                  {editableTpl && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditFormModal(editableTpl);
+                      }}
+                      title={`Edit "${item.label}" table columns & settings`}
+                      aria-label={`Edit ${item.label} table`}
+                      className={`inline-flex items-center justify-center px-2 border-l transition-colors cursor-pointer ${
+                        isActive
+                          ? 'border-white/25 text-white hover:bg-black/15'
+                          : 'border-[#E3E3E3] text-[#746661] hover:text-[#1E1E22] hover:bg-[#F3F3F3]'
+                      }`}
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
+
+          {/* Inline Selected Form Management Bar (Edit / Hide-Publish / Delete) */}
+          {scopeMode === 'dept_forms' && activeFormItem?.template && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 bg-white border border-[#E3E3E3] rounded-lg">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                <span className="font-mono font-bold text-[#FF6900]">
+                  {activeFormItem.template.formCode}
+                </span>
+                <span className="text-[#BDBDBD]">·</span>
+                <span className="font-semibold text-[#1E1E22]">
+                  {activeFormItem.template.ownerDepartment}
+                </span>
+                <span className="text-[#BDBDBD]">·</span>
+                <span
+                  className={`font-semibold ${
+                    activeFormItem.template.routingFlow === 'internal'
+                      ? 'text-[#C24E00]'
+                      : 'text-[#555558]'
+                  }`}
+                >
+                  {activeFormItem.template.routingFlow === 'internal'
+                    ? 'Internal (Direct to Employee Dept)'
+                    : 'Cross-Department Routing'}
+                </span>
+                <span className="text-[#BDBDBD]">·</span>
+                <span
+                  className={`inline-flex items-center gap-1 font-semibold ${
+                    activeFormItem.template.active ? 'text-emerald-700' : 'text-[#746661]'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      activeFormItem.template.active ? 'bg-emerald-500' : 'bg-[#BDBDBD]'
+                    }`}
+                  />
+                  {activeFormItem.template.active ? 'Published' : 'Hidden'}
+                </span>
+              </div>
+
+              {permissions.canEditCandidate &&
+                (!isDepartmentOnlyUser ||
+                  !userDept ||
+                  matchesDepartmentScope(activeFormItem.template.ownerDepartment, userDept)) && (
+                  <div className="flex items-center gap-1.5">
+                    {confirmDeleteId === activeFormItem.template.id ? (
+                      <div className="inline-flex items-center gap-1.5 text-xs">
+                        <span className="text-red-700 font-semibold">
+                          {activeFormItem.template.isBuiltIn ? 'Hide built-in form?' : 'Delete form?'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteForm(activeFormItem.template!)}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-red-600 hover:bg-red-700 text-white rounded-md cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 text-[11px] text-[#555558] hover:text-[#1E1E22] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditFormModal(activeFormItem.template!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[#1E1E22] hover:bg-[#323233] text-white rounded-md cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          Edit Table &amp; Fields
+                        </button>
+                        <button
+                          type="button"
+                          disabled={togglingId === activeFormItem.template.id}
+                          onClick={() => void handleToggleFormActive(activeFormItem.template!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border border-[#E3E3E3] text-[#323233] hover:bg-[#F6F6F6] rounded-md cursor-pointer disabled:opacity-50"
+                        >
+                          {activeFormItem.template.active ? (
+                            <>
+                              <EyeOff className="w-3 h-3" />
+                              Hide
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3" />
+                              Publish
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(activeFormItem.template!.id)}
+                          aria-label={`Delete ${activeFormItem.template.title}`}
+                          className="p-1.5 text-[#746661] hover:text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+            </div>
+          )}
 
           {/* Search, Status Filter, and Live Column Metadata */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-2 border-t border-[#EAEAEA]">
@@ -860,10 +1291,10 @@ export function DepartmentFormTables({
               Requirement or Service Request form) and its dedicated live table will be generated
               here automatically with all your form fields as columns.
             </p>
-            {onCreateFormForDepartment && (
+            {permissions.canEditCandidate && (
               <button
                 type="button"
-                onClick={() => onCreateFormForDepartment(effectiveSelectedDept)}
+                onClick={openCreateFormModal}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1073,6 +1504,20 @@ export function DepartmentFormTables({
 
                         <td className="py-3 px-3.5 align-top text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {canEditRow(req) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openEditRowModal(req);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border border-[#E3E3E3] text-[#323233] hover:border-[#1E1E22] hover:bg-[#F6F6F6] rounded-lg transition-colors cursor-pointer"
+                                title="Edit this table row"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            )}
                             {canFollowUp && onFollowUpRequest && (
                               <button
                                 type="button"
@@ -1107,6 +1552,330 @@ export function DepartmentFormTables({
           </div>
         )}
       </div>
+
+      {/* Inline Table Row Editor Modal */}
+      {editingRow && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => !savingRow && setEditingRow(null)}
+        >
+          <div
+            className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E3E3E3] bg-[#FAFAFA]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-[#FF6900]">
+                    {editingRow.requestCode}
+                  </span>
+                  <h4 className="font-display text-sm font-bold text-[#1E1E22]">
+                    Edit Table Row
+                  </h4>
+                </div>
+                <p className="text-xs text-[#616164] mt-0.5">
+                  {editingRow.formTitle || editingRow.requestType} · {editingRow.employeeDepartment}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingRow}
+                onClick={() => setEditingRow(null)}
+                className="p-1.5 text-[#746661] hover:text-[#1E1E22] rounded-lg cursor-pointer"
+                aria-label="Close edit row modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {/* Employee & Request Details */}
+              <div className="space-y-3">
+                <h5 className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
+                  Employee &amp; Request Details
+                </h5>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Employee Name *
+                    </label>
+                    <input
+                      type="text"
+                      value={rowCoreForm.employeeName}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, employeeName: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Badge No.
+                    </label>
+                    <input
+                      type="text"
+                      value={rowCoreForm.badgeNo}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, badgeNo: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Position
+                    </label>
+                    <input
+                      type="text"
+                      value={rowCoreForm.position}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, position: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Project / Site
+                    </label>
+                    <input
+                      type="text"
+                      value={rowCoreForm.projectName}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, projectName: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Urgency
+                    </label>
+                    <select
+                      value={rowCoreForm.urgency}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({
+                          ...prev,
+                          urgency: e.target.value as RequestUrgency,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    >
+                      {REQUEST_URGENCIES.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Fulfillment / Reference
+                    </label>
+                    <input
+                      type="text"
+                      value={rowCoreForm.accommodationAssigned}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({
+                          ...prev,
+                          accommodationAssigned: e.target.value,
+                        }))
+                      }
+                      placeholder="Ref #, room, plate, ticket..."
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Dynamic Form Table Columns */}
+              {(rowTemplateFields.length > 0 || rowExtraCustomFields.length > 0) && (
+                <div className="space-y-3 pt-3 border-t border-[#EFEFEF]">
+                  <h5 className="text-[11px] font-bold uppercase tracking-wider text-[#746661]">
+                    Form Table Columns
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {rowTemplateFields.map((field) => {
+                      const val = rowCustomValues[field.id] ?? '';
+                      const isFullWidth = field.type === 'textarea';
+                      return (
+                        <div key={field.id} className={isFullWidth ? 'sm:col-span-2' : ''}>
+                          <label className="block text-xs font-semibold text-[#323233] mb-1">
+                            {field.label}
+                            {field.required && <span className="text-[#FF6900] ml-0.5">*</span>}
+                          </label>
+                          {field.type === 'textarea' ? (
+                            <textarea
+                              rows={2}
+                              value={val}
+                              onChange={(e) =>
+                                setRowCustomValues((prev) => ({
+                                  ...prev,
+                                  [field.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            />
+                          ) : field.type === 'select' && (field.options || []).length > 0 ? (
+                            <select
+                              value={val}
+                              onChange={(e) =>
+                                setRowCustomValues((prev) => ({
+                                  ...prev,
+                                  [field.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            >
+                              <option value="">Select...</option>
+                              {val && !(field.options || []).includes(val) && (
+                                <option value={val}>{val}</option>
+                              )}
+                              {(field.options || []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : field.type === 'checkbox' ? (
+                            <select
+                              value={val}
+                              onChange={(e) =>
+                                setRowCustomValues((prev) => ({
+                                  ...prev,
+                                  [field.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            >
+                              <option value="">—</option>
+                              <option value="Yes">Yes</option>
+                              <option value="No">No</option>
+                            </select>
+                          ) : (
+                            <input
+                              type={
+                                field.type === 'date'
+                                  ? 'date'
+                                  : field.type === 'number'
+                                  ? 'number'
+                                  : 'text'
+                              }
+                              value={val}
+                              onChange={(e) =>
+                                setRowCustomValues((prev) => ({
+                                  ...prev,
+                                  [field.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {rowExtraCustomFields.map((cf) => (
+                      <div key={cf.key}>
+                        <label className="block text-xs font-semibold text-[#323233] mb-1">
+                          {cf.label}
+                        </label>
+                        <input
+                          type="text"
+                          value={rowCustomValues[cf.key] ?? ''}
+                          onChange={(e) =>
+                            setRowCustomValues((prev) => ({
+                              ...prev,
+                              [cf.key]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Notes & Department Remarks */}
+              <div className="space-y-3 pt-3 border-t border-[#EFEFEF]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Reason / Notes
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={rowCoreForm.reason}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, reason: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#323233] mb-1">
+                      Department Remarks
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={rowCoreForm.departmentRemarks}
+                      onChange={(e) =>
+                        setRowCoreForm((prev) => ({ ...prev, departmentRemarks: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[#E3E3E3] bg-[#FAFAFA]">
+              <button
+                type="button"
+                disabled={savingRow}
+                onClick={() => setEditingRow(null)}
+                className="px-3.5 py-2 text-xs font-semibold border border-[#E3E3E3] text-[#323233] hover:bg-[#F3F3F3] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingRow}
+                onClick={() => void handleSaveRowEdit()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] disabled:opacity-50 text-white rounded-lg cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingRow ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Integrated Create / Edit Department Request Form Modal */}
+      <DepartmentFormEditorModal
+        open={editorOpen}
+        editingTemplate={editingTemplate}
+        presetDepartment={effectiveSelectedDept === 'ALL' ? '' : effectiveSelectedDept}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditingTemplate(null);
+        }}
+        onSaved={(savedId, savedOwnerDept) => {
+          if (!isDepartmentOnlyUser && savedOwnerDept) {
+            setSelectedDept(savedOwnerDept);
+          }
+          setScopeMode('dept_forms');
+          setSelectedFormKey(savedId);
+        }}
+        onDeleted={(deletedId) => {
+          if (selectedFormKey === deletedId) {
+            setSelectedFormKey('ALL');
+          }
+          setConfirmDeleteId(null);
+        }}
+      />
     </div>
   );
 }

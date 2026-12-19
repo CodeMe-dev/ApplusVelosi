@@ -189,6 +189,7 @@ service cloud.firestore {
         && data.get('oecClearance', '') is string
         && data.get('immigrationClearance', '') is string
         && data.get('passportDispatchDate', '') is string
+        && data.get('ticketStatus', '') is string && data.get('ticketStatus', '').size() <= 80
         && data.get('tentativeTravelDate', '') is string
         && data.get('eLearningSentDate', '') is string
         && data.get('eLearningDone', '') is string
@@ -211,7 +212,7 @@ service cloud.firestore {
           'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
           'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
           'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
-          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'immigrationClearance', 'passportDispatchDate', 'ticketStatus', 'tentativeTravelDate', 'finalRemarks',
           'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
           'currentStage', 'status', 'finalStatus', 'recordStatus', 'criticalPositionId',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
@@ -228,7 +229,7 @@ service cloud.firestore {
           'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
           'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
           'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
-          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'immigrationClearance', 'passportDispatchDate', 'ticketStatus', 'tentativeTravelDate', 'finalRemarks',
           'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
           'currentStage', 'status', 'finalStatus', 'outstandingDocs', 'transferredBy',
           'transferredByName', 'transferredAt', 'criticalPositionId',
@@ -250,7 +251,7 @@ service cloud.firestore {
           'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
           'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
           'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
-          'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+          'immigrationClearance', 'passportDispatchDate', 'ticketStatus', 'tentativeTravelDate', 'finalRemarks',
           'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
           'currentStage', 'status', 'finalStatus', 'closureReason', 'closedBy', 'closedByName',
           'closedAt', 'isReopened', 'reopenedAt', 'reopenedBy', 'criticalPositionId',
@@ -402,59 +403,32 @@ service cloud.firestore {
           'jobOfferIssuedDate', 'offerStatus', 'offerFeedback', 'proceedToMobilization',
           'processingAgent', 'processDate', 'candidateFinalStatus', 'finalStatusDate',
           'basicSalary', 'housing', 'transportation', 'food', 'otherAllowance',
-          'mobilizedCandidateId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+          'mobilizedCandidateId',
+          'interviewQueueStatus', 'interviewType', 'interviewMode', 'interviewLinkOrVenue',
+          'interviewClientName', 'interviewArrangedBy', 'interviewArrangedAt',
+          'interviewRequestedBy', 'interviewNotes',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
-        && data.get('srNo', 0) is number && data.get('srNo', 0) >= 0 && data.get('srNo', 0) <= 1000000
+        && (!('srNo' in data) || (data.srNo is number && data.srNo >= 0 && data.srNo <= 1000000))
         && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 160
-        && data.get('positionApplied', '') is string && data.get('positionApplied', '').size() <= 160
-        && data.get('departments', '') is string && data.get('departments', '').size() <= 500
-        && data.get('age', '') is string && data.get('age', '').size() <= 20
-        && data.get('totalYearsExperience', '') is string && data.get('totalYearsExperience', '').size() <= 60
-        && data.get('education', '') is string && data.get('education', '').size() <= 240
-        && data.get('email', '') is string && data.get('email', '').size() <= 160
-        && data.get('contactNumber', '') is string && data.get('contactNumber', '').size() <= 200
-        && data.get('coordinator', '') is string && data.get('coordinator', '').size() <= 600
-        && data.get('recruitmentCvReviewRemarks', '') is string && data.get('recruitmentCvReviewRemarks', '').size() <= 1000
-        && data.get('recruitmentInterviewRemarks', '') is string && data.get('recruitmentInterviewRemarks', '').size() <= 1000
-        && data.get('offerFeedback', '') is string && data.get('offerFeedback', '').size() <= 1000
-        && data.get('mobilizedCandidateId', '') is string && data.get('mobilizedCandidateId', '').size() <= 128
-        && data.get('submissionDate', '') is string
-        && data.get('saltNumber', '') is string
-        && data.get('positionLevel', '') is string
-        && data.get('priority', '') is string
-        && data.get('nationality', '') is string
-        && data.get('driverLicense', '') is string
-        && data.get('recruiter', '') is string
-        && data.get('sourceAgent', '') is string
-        && data.get('recruitmentCvReviewResult', '') is string
-        && data.get('offerAcceptance', '') is string
-        && data.get('statusOfHiringProcess', '') is string
-        && data.get('eta', '') is string
-        && data.get('recruitmentInterviewResult', '') is string
-        && data.get('recruitmentInterviewSendCvTo', '') is string
-        && data.get('departmentEvaluationResult', '') is string
-        && data.get('departmentShortlistingDate', '') is string
-        && data.get('deptInterviewDate', '') is string
-        && data.get('timeStart', '') is string
-        && data.get('timeEnd', '') is string
-        && data.get('interviewStatusDept', '') is string
-        && data.get('interviewResultDateDept', '') is string
-        && data.get('interviewScheduledDate', '') is string
-        && data.get('interviewStatusClient', '') is string
-        && data.get('interviewFeedbackDate', '') is string
-        && data.get('candidateResultProvidedDate', '') is string
-        && data.get('jobOfferIssuedDate', '') is string
-        && data.get('offerStatus', '') is string
-        && data.get('proceedToMobilization', '') is string
-        && data.get('processingAgent', '') is string
-        && data.get('processDate', '') is string
-        && data.get('candidateFinalStatus', '') is string
-        && data.get('finalStatusDate', '') is string
-        && data.get('basicSalary', '') is string
-        && data.get('housing', '') is string
-        && data.get('transportation', '') is string
-        && data.get('food', '') is string
-        && data.get('otherAllowance', '') is string
+        && (!('positionApplied' in data) || (data.positionApplied is string && data.positionApplied.size() <= 160))
+        && (!('departments' in data) || (data.departments is string && data.departments.size() <= 500))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 200))
+        && (!('coordinator' in data) || (data.coordinator is string && data.coordinator.size() <= 600))
+        && (!('recruitmentCvReviewRemarks' in data) || (data.recruitmentCvReviewRemarks is string && data.recruitmentCvReviewRemarks.size() <= 1000))
+        && (!('recruitmentInterviewRemarks' in data) || (data.recruitmentInterviewRemarks is string && data.recruitmentInterviewRemarks.size() <= 1000))
+        && (!('offerFeedback' in data) || (data.offerFeedback is string && data.offerFeedback.size() <= 1000))
+        && (!('mobilizedCandidateId' in data) || (data.mobilizedCandidateId is string && data.mobilizedCandidateId.size() <= 128))
+        && (!('interviewQueueStatus' in data) || data.interviewQueueStatus in ['', 'Pending Arrangement', 'Confirmed', 'Completed'])
+        && (!('interviewType' in data) || data.interviewType in ['', 'Internal Interview', 'Client Interview'])
+        && (!('interviewMode' in data) || data.interviewMode in ['', 'Online', 'Face-to-Face'])
+        && (!('interviewLinkOrVenue' in data) || (data.interviewLinkOrVenue is string && data.interviewLinkOrVenue.size() <= 400))
+        && (!('interviewClientName' in data) || (data.interviewClientName is string && data.interviewClientName.size() <= 160))
+        && (!('interviewArrangedBy' in data) || (data.interviewArrangedBy is string && data.interviewArrangedBy.size() <= 120))
+        && (!('interviewArrangedAt' in data) || (data.interviewArrangedAt is string && data.interviewArrangedAt.size() <= 60))
+        && (!('interviewRequestedBy' in data) || (data.interviewRequestedBy is string && data.interviewRequestedBy.size() <= 120))
+        && (!('interviewNotes' in data) || (data.interviewNotes is string && data.interviewNotes.size() <= 1000))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.createdAt is timestamp
@@ -845,7 +819,7 @@ service cloud.firestore {
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'active', 'fields',
+          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'routingFlow', 'active', 'fields',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqString(data, 'formCode', 2, 40)
@@ -853,10 +827,54 @@ service cloud.firestore {
         && isOptString(data, 'description', 500)
         && isReqString(data, 'ownerDepartment', 1, 120)
         && data.category in ['Vacation', 'Accommodation', 'Vehicle', 'Custom']
+        && (!('routingFlow' in data) || data.routingFlow in ['standard', 'internal'])
         && data.active is bool
         && data.fields is list
         && data.fields.size() <= 25
         && (data.fields.size() == 0 || data.fields[0] is map)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidManpowerRequest(data) {
+      return data.keys().hasAll([
+          'requestCode', 'department', 'position', 'nationality', 'project',
+          'numberOfOpenings', 'saltNumber', 'requestedByName',
+          'approvalStatus', 'recruitmentStatus',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestCode', 'department', 'position', 'nationality', 'project',
+          'numberOfOpenings', 'saltNumber',
+          'saltFileName', 'saltFileMimeType', 'saltFileSize', 'saltFileBase64',
+          'remarks', 'requestedByName',
+          'approvalStatus', 'recruitmentStatus',
+          'reviewedByName', 'reviewedAt', 'reviewNotes', 'rejectionReason',
+          'linkedCriticalPositionId',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'requestCode', 3, 40)
+        && isReqString(data, 'department', 1, 120)
+        && isReqString(data, 'position', 1, 160)
+        && isReqString(data, 'nationality', 1, 100)
+        && isReqString(data, 'project', 1, 160)
+        && isReqNumber(data, 'numberOfOpenings', 1, 500)
+        && isReqString(data, 'saltNumber', 1, 120)
+        && isOptString(data, 'saltFileName', 200)
+        && isOptString(data, 'saltFileMimeType', 120)
+        && isOptNumber(data, 'saltFileSize', 0, 700000)
+        && isOptString(data, 'saltFileBase64', 900000)
+        && isOptString(data, 'remarks', 1000)
+        && isReqString(data, 'requestedByName', 1, 120)
+        && data.approvalStatus in ['Pending Review', 'Approved', 'Rejected']
+        && data.recruitmentStatus in ['Pending Approval', 'Ongoing', 'Completed', 'Rejected']
+        && isOptString(data, 'reviewedByName', 120)
+        && isOptString(data, 'reviewedAt', 60)
+        && isOptString(data, 'reviewNotes', 1000)
+        && isOptString(data, 'rejectionReason', 1000)
+        && isOptString(data, 'linkedCriticalPositionId', 128)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -935,7 +953,11 @@ service cloud.firestore {
             'jobOfferIssuedDate', 'offerStatus', 'offerFeedback', 'proceedToMobilization',
             'processingAgent', 'processDate', 'candidateFinalStatus', 'finalStatusDate',
             'basicSalary', 'housing', 'transportation', 'food', 'otherAllowance',
-            'mobilizedCandidateId', 'updatedBy', 'updatedAt'
+            'mobilizedCandidateId',
+            'interviewQueueStatus', 'interviewType', 'interviewMode', 'interviewLinkOrVenue',
+            'interviewClientName', 'interviewArrangedBy', 'interviewArrangedAt',
+            'interviewRequestedBy', 'interviewNotes',
+            'updatedBy', 'updatedAt'
           ])
         );
 
@@ -1034,7 +1056,7 @@ service cloud.firestore {
               'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
               'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
               'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
-              'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+              'immigrationClearance', 'passportDispatchDate', 'ticketStatus', 'tentativeTravelDate', 'finalRemarks',
               'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
               'currentStage', 'status', 'finalStatus', 'criticalPositionId', 'updatedBy', 'updatedAt'
             ])) ||
@@ -1091,7 +1113,7 @@ service cloud.firestore {
             'daysPassed', 'biStatus', 'biDatePaid', 'medicalTestDate', 'medicalStatus', 'medicalResult',
             'jobOfferAttestation', 'degreeAttestation', 'biometric', 'biometricDate', 'biometricDone',
             'skillTest', 'passportSubmittedConsulate', 'visaStatus', 'visaStampedDate', 'oecClearance',
-            'immigrationClearance', 'passportDispatchDate', 'tentativeTravelDate', 'finalRemarks',
+            'immigrationClearance', 'passportDispatchDate', 'ticketStatus', 'tentativeTravelDate', 'finalRemarks',
             'eLearningSentDate', 'eLearningDone', 'joinedDate', 'drivingLicense', 'projectProposed',
             'status', 'finalStatus', 'outstandingDocs', 'criticalPositionId', 'updatedBy', 'updatedAt'
           ])
@@ -1192,7 +1214,8 @@ service cloud.firestore {
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(projectId) && isValidReferenceEntity(incoming()) && isAdmin()
+      allow create: if isValidId(projectId) && isValidReferenceEntity(incoming())
+        && (isAdmin() || (isActiveUser() && incoming().active == true))
         && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(projectId) && isValidReferenceEntity(incoming()) && isAdmin()
         && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
@@ -1214,7 +1237,8 @@ service cloud.firestore {
     match /master_data/{itemId} {
       allow get: if isValidId(itemId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(itemId) && isValidMasterData(incoming()) && isAdmin()
+      allow create: if isValidId(itemId) && isValidMasterData(incoming())
+        && (isAdmin() || (isActiveUser() && incoming().category == 'projects' && incoming().active == true))
         && matchesActor(incoming().createdBy) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(itemId) && isValidMasterData(incoming()) && isAdmin()
         && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
@@ -1548,11 +1572,53 @@ service cloud.firestore {
         && matchesActor(incoming().updatedBy)
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'active', 'fields',
+          'formCode', 'title', 'description', 'ownerDepartment', 'category', 'routingFlow', 'active', 'fields',
           'updatedBy', 'updatedAt'
         ]);
 
       allow delete: if isValidId(templateId) && canManageCandidates();
+    }
+
+    match /manpower_requests/{requestId} {
+      allow get: if isValidId(requestId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(requestId)
+        && isValidManpowerRequest(incoming())
+        && isActiveUser()
+        && incoming().approvalStatus == 'Pending Review'
+        && incoming().recruitmentStatus == 'Pending Approval'
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isValidManpowerRequest(incoming())
+        && canManageCandidates()
+        && incoming().requestCode == existing().requestCode
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && (
+          incoming().approvalStatus != 'Approved'
+          || !('linkedCriticalPositionId' in incoming())
+          || incoming().linkedCriticalPositionId == ''
+          || existsAfter(/databases/$(database)/documents/critical_positions/$(incoming().linkedCriticalPositionId))
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'department', 'position', 'nationality', 'project',
+          'numberOfOpenings', 'saltNumber',
+          'saltFileName', 'saltFileMimeType', 'saltFileSize', 'saltFileBase64',
+          'remarks',
+          'approvalStatus', 'recruitmentStatus',
+          'reviewedByName', 'reviewedAt', 'reviewNotes', 'rejectionReason',
+          'linkedCriticalPositionId',
+          'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(requestId) && canManageCandidates();
     }
 
     match /test/connection {

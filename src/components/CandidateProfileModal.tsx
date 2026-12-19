@@ -22,14 +22,23 @@ import {
   updateCandidate,
 } from '../services/firestoreService';
 import {
+  buildPositionAppliedLookup,
+  computeBaselineEta,
   computeDaysPassed,
+  computeHiringProgress,
+  computeRemainingSuggestedEta,
   deriveMobilizationStage,
   EMPTY_CANDIDATE_FIELDS,
+  ETA_REVISION_REASON_PRESETS,
   getCandidateOverdueActionItems,
+  getEtaHealthStatus,
+  getMissingRecruitmentProfileFields,
   getMissingTransferMandatoryFields,
   getTransferMandatoryChecklist,
   isLocalTransferCandidate,
   MOBILIZATION_STAGES,
+  RECRUITMENT_REQUIRED_PROFILE_FIELDS,
+  resolveCandidatePositionApplied,
   type CandidateBaseFields,
   type CandidateHistoryEntry,
   type CandidateModalTabKey,
@@ -99,6 +108,8 @@ export function CandidateProfileModal({
   const [form, setForm] = useState<CandidateBaseFields>(
     candidate ? { ...EMPTY_CANDIDATE_FIELDS, ...candidate } : { ...EMPTY_CANDIDATE_FIELDS }
   );
+  const [etaManuallyEdited, setEtaManuallyEdited] = useState<boolean>(false);
+  const [etaChangeReason, setEtaChangeReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -179,6 +190,8 @@ export function CandidateProfileModal({
   useEffect(() => {
     setActiveTab(initialTab ?? 'basic');
     setActiveHighlightFields(highlightFields ?? []);
+    setEtaManuallyEdited(false);
+    setEtaChangeReason('');
   }, [candidate?.id, initialTab, highlightFields]);
 
   useEffect(() => {
@@ -196,14 +209,57 @@ export function CandidateProfileModal({
     return () => window.clearTimeout(timer);
   }, [activeTab, activeHighlightFields]);
 
+  const MILESTONE_ETA_KEYS = new Set<keyof CandidateBaseFields>([
+    'processMethod',
+    'biStatus',
+    'medicalStatus',
+    'medicalResult',
+    'visaStatus',
+    'visaStampedDate',
+    'ticketStatus',
+    'eLearningDone',
+  ]);
+
   function updateField<K extends keyof CandidateBaseFields>(
     key: K,
     value: CandidateBaseFields[K]
   ) {
+    if (key === 'tentativeTravelDate') {
+      setEtaManuallyEdited(true);
+    }
     setForm((prev) => {
       const next = { ...prev, [key]: value };
       if (key === 'interviewResultSentDate') {
         next.daysPassed = computeDaysPassed(String(value), prev.daysPassed);
+      }
+      if (key === 'joinedDate' && String(value).trim() && !next.tentativeTravelDate.trim()) {
+        next.tentativeTravelDate = String(value).trim();
+      }
+      if (
+        MILESTONE_ETA_KEYS.has(key) &&
+        !etaManuallyEdited &&
+        String(next.processMethod || '').trim()
+      ) {
+        const nextRem = computeRemainingSuggestedEta({
+          ...next,
+          recordStatus: candidate?.recordStatus,
+        });
+        if (!nextRem.isCompleted) {
+          const prevRem = computeRemainingSuggestedEta({
+            ...prev,
+            recordStatus: candidate?.recordStatus,
+          });
+          // Only recalculate when remaining weeks/mode actually changed or ETA is blank
+          // (protects an already-confirmed Report in Office date when editing unrelated values)
+          const progressShifted =
+            key === 'processMethod' ||
+            prevRem.remainingWeeks !== nextRem.remainingWeeks ||
+            prevRem.isReportInOfficeReady !== nextRem.isReportInOfficeReady ||
+            !prev.tentativeTravelDate.trim();
+          if (progressShifted) {
+            next.tentativeTravelDate = nextRem.suggestedDate;
+          }
+        }
       }
       if (key !== 'currentStage') {
         next.currentStage = deriveMobilizationStage(next);
@@ -213,6 +269,60 @@ export function CandidateProfileModal({
   }
 
   const isLocalTransfer = useMemo(() => isLocalTransferCandidate(form), [form]);
+
+  const hiringProgress = useMemo(
+    () => computeHiringProgress({ ...form, recordStatus: candidate?.recordStatus }),
+    [form, candidate?.recordStatus]
+  );
+
+  const baselineEta = useMemo(
+    () => computeBaselineEta(form),
+    [form.processMethod, form.interviewResultSentDate]
+  );
+
+  const remainingEta = useMemo(
+    () => computeRemainingSuggestedEta({ ...form, recordStatus: candidate?.recordStatus }),
+    [form, candidate?.recordStatus]
+  );
+
+  const etaHealth = useMemo(
+    () => getEtaHealthStatus({ ...form, recordStatus: candidate?.recordStatus }),
+    [form, candidate?.recordStatus]
+  );
+
+  const hasEtaChangedFromSaved = Boolean(
+    isEditing &&
+      candidate?.tentativeTravelDate &&
+      form.tentativeTravelDate &&
+      form.tentativeTravelDate !== candidate.tentativeTravelDate
+  );
+
+  useEffect(() => {
+    if (!canEdit) return;
+    if (!etaManuallyEdited && !form.tentativeTravelDate.trim() && form.processMethod.trim()) {
+      setForm((prev) =>
+        prev.tentativeTravelDate.trim()
+          ? prev
+          : {
+              ...prev,
+              tentativeTravelDate: computeRemainingSuggestedEta({
+                ...prev,
+                recordStatus: candidate?.recordStatus,
+              }).suggestedDate,
+            }
+      );
+    }
+  }, [canEdit, etaManuallyEdited, form.tentativeTravelDate, form.processMethod, candidate?.recordStatus]);
+
+  const missingProfileFields = useMemo(
+    () => getMissingRecruitmentProfileFields(form),
+    [form]
+  );
+
+  const recruitmentRequiredFieldSet = useMemo(
+    () => new Set<keyof CandidateBaseFields>(RECRUITMENT_REQUIRED_PROFILE_FIELDS.map((f) => f.field)),
+    []
+  );
 
   const transferChecklist = useMemo(
     () => getTransferMandatoryChecklist(form),
@@ -242,6 +352,33 @@ export function CandidateProfileModal({
       form.name.trim().toLowerCase() === candidate.name.trim().toLowerCase();
     return sameOriginal ? candidate.salt : '';
   }, [resolveAssignedSalt, form.name, candidate]);
+
+  const positionAppliedLookup = useMemo(
+    () => buildPositionAppliedLookup(cvTracker),
+    [cvTracker]
+  );
+
+  const matchedCvPositionApplied = useMemo(() => {
+    const resolved = resolveCandidatePositionApplied(
+      {
+        id: candidate?.id,
+        name: form.name,
+        department: form.department,
+        positionDisc: '',
+      },
+      positionAppliedLookup
+    );
+    return resolved;
+  }, [candidate?.id, form.name, form.department, positionAppliedLookup]);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    if (!form.positionDisc.trim() && matchedCvPositionApplied) {
+      setForm((prev) =>
+        prev.positionDisc.trim() ? prev : { ...prev, positionDisc: matchedCvPositionApplied }
+      );
+    }
+  }, [canEdit, form.positionDisc, matchedCvPositionApplied]);
 
   const dynamicFieldOptions = useMemo(() => {
     const collect = (
@@ -278,22 +415,23 @@ export function CandidateProfileModal({
       ),
       currentLocation: collect('currentLocation'),
       source: collect('source', 'sources', cvTracker.map((r) => r.sourceAgent)),
-      processMethod: collect('processMethod', 'process_methods', ['Local Transfer']),
+      processMethod: collect('processMethod', 'process_methods', ['Overseas', 'Local Transfer']),
       processingAgent: collect(
         'processingAgent',
         'processing_agents',
         cvTracker.map((r) => r.processingAgent)
       ),
       biStatus: collect('biStatus', 'bi_status', ['Cleared', 'Completed']),
-      medicalStatus: collect('medicalStatus', 'medical_status', ['Medically Fit']),
-      medicalResult: collect('medicalResult', 'medical_result'),
+      medicalStatus: collect('medicalStatus', 'medical_status', ['Fit to Work', 'Medically Fit']),
+      medicalResult: collect('medicalResult', 'medical_result', ['Fit to Work', 'Fit']),
       jobOfferAttestation: collect('jobOfferAttestation', 'job_offer_attestation'),
       degreeAttestation: collect('degreeAttestation', 'apostille_status'),
       biometric: collect('biometric', 'biometric_status'),
       biometricDone: collect('biometricDone', 'biometric_status'),
       skillTest: collect('skillTest', 'skill_test'),
       passportSubmittedConsulate: collect('passportSubmittedConsulate'),
-      visaStatus: collect('visaStatus', 'visa_status'),
+      visaStatus: collect('visaStatus', 'visa_status', ['Visa Stamped']),
+      ticketStatus: collect('ticketStatus', 'ticket_status', ['Ticket Issued', 'Pending']),
       oecClearance: collect('oecClearance', 'oec_clearance'),
       immigrationClearance: collect('immigrationClearance', 'immigration_clearance'),
       eLearningDone: collect('eLearningDone', 'elearning_status', ['Completed']),
@@ -326,6 +464,7 @@ export function CandidateProfileModal({
       skillTest: cap(src.skillTest),
       passportSubmittedConsulate: cap(src.passportSubmittedConsulate),
       visaStatus: cap(src.visaStatus),
+      ticketStatus: cap(src.ticketStatus),
       oecClearance: cap(src.oecClearance),
       immigrationClearance: cap(src.immigrationClearance),
       eLearningDone: cap(src.eLearningDone),
@@ -344,14 +483,16 @@ export function CandidateProfileModal({
       ...capitalizeCandidateForm(form),
       salt: resolvedFormSalt,
     };
-    if (!normalizedForm.name.trim()) {
-      setError('Candidate Name is required.');
-      setActiveTab('basic');
-      return;
-    }
-    if (!isEditing && !normalizedForm.department.trim()) {
-      setError('Department is required.');
-      setActiveTab('basic');
+    const missingProfile = getMissingRecruitmentProfileFields(normalizedForm);
+    if (missingProfile.length > 0) {
+      const firstMissing = missingProfile[0];
+      setError(
+        `Mandatory Recruitment fields must be updated before saving: ${missingProfile
+          .map((m) => m.label)
+          .join(', ')}.`
+      );
+      setActiveTab(firstMissing.tab);
+      setActiveHighlightFields(missingProfile.map((m) => m.field));
       return;
     }
 
@@ -360,15 +501,16 @@ export function CandidateProfileModal({
       nextFinalLower === 'joined' ||
       nextFinalLower === 'hired' ||
       nextFinalLower === 'completed';
-    if (isCompletingHiring && isLocalTransfer && missingTransferFields.length > 0) {
-      const firstMissing = missingTransferFields[0];
+    const nextMissingTransfer = getMissingTransferMandatoryFields(normalizedForm);
+    if (isCompletingHiring && nextMissingTransfer.length > 0) {
+      const firstMissing = nextMissingTransfer[0];
       setError(
-        `Cannot complete hiring for Local Transfer candidate until BI Status is finished, Medical Status is "Medically Fit", and E-Learning Done is "Completed". Incomplete: ${missingTransferFields
+        `Cannot complete hiring (${hiringProgress.mode}) until all required milestones are satisfied: ${nextMissingTransfer
           .map((m) => (m.requirementText ? `${m.label} (${m.requirementText})` : m.label))
           .join(', ')}.`
       );
       setActiveTab(firstMissing.tab);
-      setActiveHighlightFields(missingTransferFields.map((m) => m.field));
+      setActiveHighlightFields(nextMissingTransfer.map((m) => m.field));
       return;
     }
 
@@ -376,7 +518,9 @@ export function CandidateProfileModal({
     setSaving(true);
     try {
       if (isEditing && candidate) {
-        await updateCandidate(profile, candidate, normalizedForm);
+        await updateCandidate(profile, candidate, normalizedForm, {
+          etaChangeReason: hasEtaChangedFromSaved ? etaChangeReason : undefined,
+        });
         notify('success', `Updated candidate record for ${normalizedForm.name}.`);
       } else {
         await createCandidate(profile, normalizedForm);
@@ -558,8 +702,16 @@ export function CandidateProfileModal({
               </span>
             )}
             {isHighlighted && (
-              <span className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded border border-[#FFD2B3]">
-                Pending (Optional)
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  required || recruitmentRequiredFieldSet.has(field) || mandatoryItem
+                    ? 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                    : 'text-[#C84D00] bg-[#FFF4ED] border-[#FFD2B3]'
+                }`}
+              >
+                {required || recruitmentRequiredFieldSet.has(field) || mandatoryItem
+                  ? 'Required'
+                  : 'Pending (Optional)'}
               </span>
             )}
           </div>
@@ -626,8 +778,16 @@ export function CandidateProfileModal({
               </span>
             )}
             {isHighlighted && (
-              <span className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] px-1.5 py-0.5 rounded border border-[#FFD2B3]">
-                Pending (Optional)
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  required || recruitmentRequiredFieldSet.has(field) || mandatoryItem
+                    ? 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                    : 'text-[#C84D00] bg-[#FFF4ED] border-[#FFD2B3]'
+                }`}
+              >
+                {required || recruitmentRequiredFieldSet.has(field) || mandatoryItem
+                  ? 'Required'
+                  : 'Pending (Optional)'}
               </span>
             )}
           </div>
@@ -694,6 +854,140 @@ export function CandidateProfileModal({
     );
   }
 
+  function renderEtaField(label: string) {
+    const isHighlighted = activeHighlightFields.includes('tentativeTravelDate');
+    const isMatchesRemaining = form.tentativeTravelDate === remainingEta.suggestedDate;
+    const isMatchesBaseline = form.tentativeTravelDate === baselineEta.etaDate;
+    const dynamicLabel = remainingEta.isCompleted
+      ? 'ETA (Completed)'
+      : remainingEta.isReportInOfficeReady
+        ? 'Report in Office (ETA)'
+        : label;
+    const showRemainingBtn =
+      canEdit &&
+      !remainingEta.isCompleted &&
+      form.processMethod.trim() &&
+      !isMatchesRemaining;
+    const showBaselineBtn =
+      canEdit &&
+      !remainingEta.isCompleted &&
+      !remainingEta.isReportInOfficeReady &&
+      form.processMethod.trim() &&
+      !isMatchesBaseline &&
+      baselineEta.etaDate !== remainingEta.suggestedDate;
+
+    return (
+      <div
+        data-field="tentativeTravelDate"
+        className={
+          isHighlighted
+            ? 'p-2.5 -m-2.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3]'
+            : undefined
+        }
+      >
+        <div className="flex items-center justify-between gap-1.5 mb-1">
+          <label className="block text-[11px] font-semibold text-[#334155]">
+            {dynamicLabel} <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="flex items-center gap-1 shrink-0">
+            {remainingEta.isCompleted ? (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border text-[#15803D] bg-[#F0FDF4] border-[#BBF7D0]">
+                Completed
+              </span>
+            ) : remainingEta.isReportInOfficeReady ? (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border text-[#1D4ED8] bg-[#EFF6FF] border-[#BFDBFE]">
+                Report in Office
+              </span>
+            ) : etaHealth.state === 'overdue' ? (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]">
+                {etaHealth.label}
+              </span>
+            ) : form.tentativeTravelDate ? (
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  !isMatchesRemaining
+                    ? 'text-[#1D4ED8] bg-[#EFF6FF] border-[#BFDBFE]'
+                    : 'text-[#15803D] bg-[#F0FDF4] border-[#BBF7D0]'
+                }`}
+              >
+                {!isMatchesRemaining
+                  ? 'Manual'
+                  : `Auto · ${remainingEta.remainingWeeks} wk${remainingEta.remainingWeeks === 1 ? '' : 's'}`}
+              </span>
+            ) : isHighlighted ? (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]">
+                Required
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <input
+          type="date"
+          disabled={!canEdit}
+          required
+          value={form.tentativeTravelDate}
+          onChange={(e) => updateField('tentativeTravelDate', e.target.value)}
+          className={`w-full px-3 py-2 text-xs bg-white border rounded-lg focus:outline-none disabled:bg-[#F6F6F6] tabular-nums ${
+            isHighlighted
+              ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20 focus:border-[#FF6900]'
+              : remainingEta.isCompleted
+                ? 'border-[#86EFAC] bg-[#F0FDF4]/50'
+                : etaHealth.state === 'overdue'
+                  ? 'border-[#F59E0B] focus:border-[#D97706]'
+                  : 'border-[#CBD5E1] focus:border-[#FF6900]'
+          }`}
+        />
+        <div className="mt-1 space-y-1">
+          <p className="text-[10px] text-[#64748B]">
+            {remainingEta.isCompleted
+              ? `Candidate joined${form.joinedDate ? ` on ${form.joinedDate}` : ''} — completed.`
+              : !form.processMethod.trim()
+                ? 'Select Mode of Hiring to auto-calculate ETA.'
+                : remainingEta.isReportInOfficeReady
+                  ? remainingEta.mode === 'Overseas'
+                    ? 'Ticket issued — update with exact Report in Office / Joining date.'
+                    : 'BI, Medical & E-Learning done — update with exact Report in Office / Joining date.'
+                  : `${remainingEta.remainingWeeks} wk${remainingEta.remainingWeeks === 1 ? '' : 's'} left: ${remainingEta.remainingSteps
+                      .map((s) => `${s.label} (${s.weeks}w)`)
+                      .join(' · ')}`}
+          </p>
+          {(showRemainingBtn || showBaselineBtn) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {showRemainingBtn && (
+                <button
+                  type="button"
+                  title={`Recalculate based on remaining steps: ${remainingEta.pendingLabels.join(', ')}`}
+                  onClick={() => {
+                    setEtaManuallyEdited(false);
+                    setForm((prev) => ({
+                      ...prev,
+                      tentativeTravelDate: remainingEta.suggestedDate,
+                    }));
+                  }}
+                  className="text-[10px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] px-1.5 py-0.5 rounded cursor-pointer"
+                >
+                  Apply {remainingEta.remainingWeeks}w Est. ({remainingEta.suggestedDate})
+                </button>
+              )}
+              {showBaselineBtn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEtaManuallyEdited(true);
+                    setForm((prev) => ({ ...prev, tentativeTravelDate: baselineEta.etaDate }));
+                  }}
+                  className="text-[10px] font-semibold text-[#475569] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#CBD5E1] px-1.5 py-0.5 rounded cursor-pointer"
+                >
+                  Full Baseline ({baselineEta.etaDate})
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const overdueActions = isEditing
     ? getCandidateOverdueActionItems(form, settings.overdueDaysThreshold)
     : [];
@@ -729,6 +1023,92 @@ export function CandidateProfileModal({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Live Hiring Progress & Mandatory Update Strip */}
+        <div className="px-6 py-3 bg-[#F8FAFC] border-b border-[#E3E3E3] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold rounded border ${
+                  hiringProgress.mode === 'Local Transfer'
+                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+                    : 'bg-[#FFF4ED] text-[#C84D00] border-[#FFD2B3]'
+                }`}
+              >
+                {hiringProgress.mode}
+              </span>
+              <span className="text-xs font-bold text-[#111111]">
+                Hiring Status:
+              </span>
+              <div className="w-28 h-2 bg-[#E2E8F0] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    hiringProgress.isCompleted ? 'bg-[#16A34A]' : 'bg-[#FF6900]'
+                  }`}
+                  style={{ width: `${hiringProgress.percent}%` }}
+                />
+              </div>
+              <span
+                className={`text-xs font-bold tabular-nums ${
+                  hiringProgress.isCompleted ? 'text-[#15803D]' : 'text-[#111111]'
+                }`}
+              >
+                {hiringProgress.isCompleted ? '100% Completed' : `${hiringProgress.percent}%`}
+              </span>
+              <span className="text-[11px] text-[#64748B] tabular-nums">
+                ({hiringProgress.completedCount}/{hiringProgress.totalCount} milestones)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hiringProgress.steps.map((step) => (
+                <button
+                  key={step.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(step.tab);
+                    setActiveHighlightFields([step.field]);
+                  }}
+                  title={`${step.label}: ${step.currentValue} (Requires: ${step.requirementText})`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border cursor-pointer transition-colors ${
+                    step.satisfied
+                      ? 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]'
+                      : 'bg-white hover:bg-[#FFF4ED] text-[#64748B] border-[#CBD5E1]'
+                  }`}
+                >
+                  {step.satisfied ? (
+                    <Check className="w-3 h-3 text-[#16A34A]" />
+                  ) : (
+                    <Clock className="w-3 h-3 text-[#94A3B8]" />
+                  )}
+                  {step.shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {canEdit && missingProfileFields.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E2E8F0] text-[11px]">
+              <span className="font-semibold text-[#991B1B] inline-flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#DC2626]" />
+                Mandatory Department fields to update:
+              </span>
+              {missingProfileFields.map((item) => (
+                <button
+                  key={String(item.field)}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.tab);
+                    setActiveHighlightFields([item.field]);
+                  }}
+                  className="px-2 py-0.5 text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] border border-[#FECACA] rounded cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Alerts Bar */}
@@ -872,11 +1252,9 @@ export function CandidateProfileModal({
                 >
                   {missingTransferFields.length > 0
                     ? isLocalTransfer
-                      ? `Local Transfer candidate cannot complete hiring until all 3 mandatory checks are satisfied (click any incomplete item to jump directly to its field):`
-                      : `Complete all ${transferChecklist.length} mandatory requirements below before moving this candidate to Newly Joined (click any missing item to jump directly to its field):`
-                    : `All ${transferChecklist.length} mandatory checks passed${
-                        isLocalTransfer ? ' (Local Transfer Gate)' : ''
-                      }. This atomic action preserves all existing processing history, prevents duplicate entries, transitions ${form.name || candidate.name} to Newly Joined, and transfers folder to ${buildJoinedCandidateFolderPath(form.department || candidate.department, form.name || candidate.name)}.`}
+                      ? `Local Transfer candidate requires all mandatory profile fields plus BI (not empty), Medical (Fit to Work), and E-Learning (Completed) before transferring to Newly Joined (click any incomplete item to jump directly to its field):`
+                      : `Overseas candidate requires all mandatory profile fields plus BI (not empty), Medical (Fit to Work), Visa Status (Stamped), and Ticket Status (Issued) before transferring to Newly Joined (click any missing item to jump directly to its field):`
+                    : `All ${transferChecklist.length} mandatory checks passed (${hiringProgress.mode} Gate). This atomic action preserves all existing processing history, prevents duplicate entries, transitions ${form.name || candidate.name} to Newly Joined, and transfers folder to ${buildJoinedCandidateFolderPath(form.department || candidate.department, form.name || candidate.name)}.`}
                 </p>
               </div>
 
@@ -1073,31 +1451,101 @@ export function CandidateProfileModal({
               )}
             </div>
           ) : (
-            <form id="candidate-profile-form" onSubmit={handleSubmit} className="space-y-4">
+            <form id="candidate-profile-form" noValidate onSubmit={handleSubmit} className="space-y-4">
               {activeTab === 'basic' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {renderInput('Sr. No', 'srNo', 'number')}
-                  {renderInput('Name', 'name', 'text', true)}
-                  {renderSelectOrText('Nationality', 'nationality', 'nationalities')}
-                  {renderSelectOrText('Discipline', 'discipline', 'disciplines')}
-                  {renderSelectOrText('Department', 'department', 'departments', !isEditing)}
-                  {renderSelectOrText('Position Disc', 'positionDisc', 'positions')}
-                  {renderInput('SALT', 'salt')}
-                  {renderSelectOrText('Source', 'source', 'sources')}
-                  {renderSelectOrText('Process Method', 'processMethod', 'process_methods')}
-                  {renderSelectOrText('Processing Agent', 'processingAgent', 'processing_agents')}
-                  {renderInput(
-                    'Interview Result Sent to the candidate / SRACO',
-                    'interviewResultSentDate',
-                    'date'
-                  )}
-                  {renderInput('No. of Days Passed', 'daysPassed', 'number')}
-                  {renderInput('Current Location', 'currentLocation')}
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-[#FFFBF7] border border-[#FFD2B3] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#C84D00]">
+                        Mandatory Profile &amp; Department Tracking Fields
+                      </p>
+                      <span className="text-[11px] text-[#7C2D12]">
+                        Required by Recruitment so Department Underprocess displays accurate progress &amp; ETA
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      {renderInput('Name', 'name', 'text', true)}
+                      {renderSelectOrText('Department', 'department', 'departments', true)}
+                      <div>
+                        {renderSelectOrText('Position Applied', 'positionDisc', 'positions', true)}
+                        {matchedCvPositionApplied &&
+                          matchedCvPositionApplied.trim().toLowerCase() !==
+                            form.positionDisc.trim().toLowerCase() && (
+                            <p className="mt-1 text-[10px] text-[#7C2D12] flex items-center justify-between gap-1.5">
+                              <span className="truncate">
+                                CV Tracker: <strong>{matchedCvPositionApplied}</strong>
+                              </span>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateField('positionDisc', matchedCvPositionApplied)}
+                                  className="text-[#C84D00] hover:underline font-semibold shrink-0 cursor-pointer"
+                                >
+                                  Use
+                                </button>
+                              )}
+                            </p>
+                          )}
+                      </div>
+                      {renderSelectOrText('Nationality', 'nationality', 'nationalities', true)}
+                      {renderSelectOrText('Project', 'projectProposed', 'projects', true)}
+                      {renderSelectOrText('Driver License', 'drivingLicense', 'driving_license', true)}
+                      {renderSelectOrText('Mode of Hiring', 'processMethod', 'process_methods', true)}
+                      {renderEtaField('ETA (Estimated Arrival / Joining)')}
+                    </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                      Linked Critical Position Requirement
-                    </label>
+                    {canEdit && hasEtaChangedFromSaved && (
+                      <div className="pt-2.5 border-t border-[#FFE0CC] space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[11px] font-semibold text-[#7C2D12]">
+                            ETA Revised ({candidate?.tentativeTravelDate} → {form.tentativeTravelDate}) — Reason (Optional, logged to history)
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {ETA_REVISION_REASON_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setEtaChangeReason(preset)}
+                              className={`px-2 py-0.5 text-[10px] font-semibold rounded border cursor-pointer transition-colors ${
+                                etaChangeReason === preset
+                                  ? 'bg-[#C84D00] text-white border-[#C84D00]'
+                                  : 'bg-white text-[#7C2D12] border-[#FFD2B3] hover:bg-[#FFF4ED]'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={etaChangeReason}
+                          onChange={(e) => setEtaChangeReason(e.target.value)}
+                          placeholder="Optional note on why ETA changed (e.g. candidate notice period, embassy follow-up)..."
+                          className="w-full px-3 py-1.5 text-xs bg-white border border-[#FFD2B3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {renderInput('Sr. No', 'srNo', 'number')}
+                    {renderSelectOrText('Discipline', 'discipline', 'disciplines')}
+                    {renderInput('SALT', 'salt')}
+                    {renderSelectOrText('Source', 'source', 'sources')}
+                    {renderSelectOrText('Processing Agent', 'processingAgent', 'processing_agents')}
+                    {renderInput(
+                      'Interview Result Sent to the candidate / SRACO',
+                      'interviewResultSentDate',
+                      'date'
+                    )}
+                    {renderInput('No. of Days Passed', 'daysPassed', 'number')}
+                    {renderInput('Current Location', 'currentLocation')}
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                        Linked Critical Position Requirement
+                      </label>
                     <select
                       disabled={!canEdit}
                       value={form.criticalPositionId}
@@ -1112,6 +1560,7 @@ export function CandidateProfileModal({
                         </option>
                       ))}
                     </select>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1165,8 +1614,9 @@ export function CandidateProfileModal({
 
               {activeTab === 'elearning_tentative' && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {renderInput('Tentative date of travel', 'tentativeTravelDate', 'date')}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {renderEtaField('ETA / Tentative Date of Travel')}
+                    {renderSelectOrText('Ticket Status', 'ticketStatus', 'ticket_status')}
                     {renderInput('E-Learning Sent Date', 'eLearningSentDate', 'date')}
                     {renderSelectOrText('E-Learning Done', 'eLearningDone', 'elearning_status')}
                   </div>
