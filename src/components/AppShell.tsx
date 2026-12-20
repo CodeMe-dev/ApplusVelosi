@@ -17,6 +17,7 @@ import {
   IdCard,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Search,
   Settings,
@@ -55,6 +56,7 @@ import {
   PENDING_RECRUITMENT_MOBILIZATION_STATUS,
   isPendingDeptInterviewArrangement,
 } from '../services/firestoreService';
+import { computeProbationAlerts } from '../utils/probationReminders';
 import { ApplusLogo, ApplusMark } from './ApplusLogo';
 
 interface AppShellProps {
@@ -176,6 +178,24 @@ export function AppShell({
     }
     return items;
   }, [cvTracker, isDepartmentOnlyUser]);
+
+  const probationAlerts = useMemo(() => {
+    if (isDepartmentOnlyUser) return [];
+    const empSource =
+      masterHrEmployees.length > 0
+        ? masterHrEmployees
+        : MASTER_HR_EMPLOYEES_SEED.map((row) => ({
+            ...row,
+            id: `mhemp_${String(row.rowOrder).padStart(5, '0')}`,
+            createdBy: 'baseline',
+            updatedBy: 'baseline',
+            createdAt: '',
+            updatedAt: '',
+          }));
+    return computeProbationAlerts(empSource).due;
+  }, [masterHrEmployees, isDepartmentOnlyUser]);
+
+  const totalNotificationCount = recruitmentNotifications.length + probationAlerts.length;
 
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
@@ -328,7 +348,8 @@ export function AppShell({
             !isCVTrackerAvailableForDepartmentPipeline(
               cv,
               pipelineExclusionSets,
-              allLineupsRejected ? rowLineups : undefined
+              allLineupsRejected ? rowLineups : undefined,
+              { skipCvReviewGate: true }
             )
           ) {
             continue;
@@ -1011,17 +1032,17 @@ export function AppShell({
                     setProfileMenuOpen(false);
                   }}
                   aria-label="Recruitment Notifications"
-                  title="Department Interview Line-Up & Mobilization Requests"
+                  title="Department Requests & 15-Day Probation Alerts"
                   className={`relative p-2 rounded-lg border transition-colors cursor-pointer ${
-                    recruitmentNotifications.length > 0
+                    totalNotificationCount > 0
                       ? 'bg-[#FFF4ED] border-[#FFD2B3] text-[#C84D00] hover:bg-[#FFE6D5]'
                       : 'bg-white border-[#E3E3E3] text-[#646469] hover:bg-[#F6F6F6]'
                   }`}
                 >
                   <Bell className="w-4 h-4" />
-                  {recruitmentNotifications.length > 0 && (
+                  {totalNotificationCount > 0 && (
                     <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
-                      {recruitmentNotifications.length}
+                      {totalNotificationCount}
                     </span>
                   )}
                 </button>
@@ -1030,7 +1051,7 @@ export function AppShell({
                   <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-50 overflow-hidden">
                     <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-[#E3E3E3] flex items-center justify-between">
                       <span className="text-xs font-bold text-[#111111]">
-                        Department Requests ({recruitmentNotifications.length})
+                        Notifications ({totalNotificationCount})
                       </span>
                       <button
                         type="button"
@@ -1043,12 +1064,37 @@ export function AppShell({
                         Open Interviews
                       </button>
                     </div>
-                    {recruitmentNotifications.length === 0 ? (
+                    {totalNotificationCount === 0 ? (
                       <p className="px-4 py-6 text-xs text-center text-[#64748B]">
-                        No pending interview line-up or mobilization requests.
+                        No pending interview requests or 15-day probation alerts.
                       </p>
                     ) : (
                       <div className="divide-y divide-[#F1F5F9] max-h-80 overflow-y-auto">
+                        {probationAlerts.map((alert) => (
+                          <button
+                            key={`prob-${alert.record.id}`}
+                            type="button"
+                            onClick={() => {
+                              setNotifMenuOpen(false);
+                              onQuickSelectCandidate('master_hr_record', '__probation_alerts__');
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 bg-[#FFFBF7] hover:bg-[#FFF4ED] transition-colors flex items-start gap-2.5 cursor-pointer"
+                          >
+                            <Mail className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#111111] truncate">
+                                {alert.record.name}{' '}
+                                <span className="font-semibold text-[#C84D00]">
+                                  ({alert.normalizedDept})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-[#7C2D12] mt-0.5">
+                                {alert.normalizedAgent} probation ends {alert.probationEndFormatted} ·{' '}
+                                <strong>{alert.daysLeft}d left</strong> (draft email)
+                              </p>
+                            </div>
+                          </button>
+                        ))}
                         {recruitmentNotifications.map((item) => (
                           <button
                             key={`${item.kind}-${item.id}`}

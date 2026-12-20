@@ -1,5 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightCircle,
   Ban,
   Briefcase,
@@ -15,16 +16,24 @@ import {
   Globe,
   GraduationCap,
   History,
+  Loader2,
   Mail,
   Pencil,
   Phone,
   ShieldCheck,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import type { CVLineupHistoryEntry, CVTrackerRecord } from '../types/mobilization';
+import {
+  isRecruitmentCvReviewPending,
+  type CVLineupHistoryEntry,
+  type CVTrackerEditSection,
+  type CVTrackerRecord,
+} from '../types/mobilization';
 import type { CandidateDocSummary } from '../utils/localCandidateDocs';
 import { parseDepartmentList } from '../utils/textFormat';
+import { SmartDroplistControl } from './SmartDroplistControl';
 
 interface CVTrackerCandidateModalProps {
   record: CVTrackerRecord | null;
@@ -33,12 +42,21 @@ interface CVTrackerCandidateModalProps {
   isDepartmentOnlyUser: boolean;
   canEdit: boolean;
   canTransfer: boolean;
+  canDelete?: boolean;
   canManageLineups?: boolean;
   isSubModalOpen?: boolean;
+  cvReviewOptions?: string[];
+  coordinatorOptions?: string[];
+  onQuickUpdateCvReviewStatus?: (
+    record: CVTrackerRecord,
+    nextStatus: string,
+    nextCoordinator?: string
+  ) => Promise<void>;
   onClose: () => void;
   onViewResume: (record: CVTrackerRecord) => void;
   onOpenFolder: (record: CVTrackerRecord) => void;
-  onEdit: (record: CVTrackerRecord, section?: 'Edit Candidate Info' | 'Lineup History' | 'Mobilization Status') => void;
+  onEdit: (record: CVTrackerRecord, section?: CVTrackerEditSection | 'Lineup History') => void;
+  onDelete?: (record: CVTrackerRecord) => Promise<void> | void;
   onManageLineups?: (record: CVTrackerRecord) => void;
   onHideProfile?: (record: CVTrackerRecord) => void;
   onReject?: (record: CVTrackerRecord) => void;
@@ -156,28 +174,52 @@ export function CVTrackerCandidateModal({
   isDepartmentOnlyUser,
   canEdit,
   canTransfer,
+  canDelete = false,
   canManageLineups = false,
   isSubModalOpen = false,
+  cvReviewOptions = ['CV is Suitable', 'Shortlisted', 'Suitable', 'Pending Review', 'On Hold', 'Rejected', 'CV Not Suitable'],
+  coordinatorOptions = [],
+  onQuickUpdateCvReviewStatus,
   onClose,
   onViewResume,
   onOpenFolder,
   onEdit,
+  onDelete,
   onManageLineups,
   onHideProfile,
   onReject,
   onRequestMobilize,
   onNavigateToUnderprocess,
 }: CVTrackerCandidateModalProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [quickReviewStatus, setQuickReviewStatus] = useState('CV is Suitable');
+  const [quickCoordinator, setQuickCoordinator] = useState('');
+  const [savingQuickReview, setSavingQuickReview] = useState(false);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+    setDeleting(false);
+    setSavingQuickReview(false);
+    const current = (record?.recruitmentCvReviewResult || '').trim();
+    setQuickReviewStatus(
+      current && !isRecruitmentCvReviewPending({ recruitmentCvReviewResult: current })
+        ? current
+        : 'CV is Suitable'
+    );
+    setQuickCoordinator((record?.coordinator || '').trim());
+  }, [record?.id, record?.recruitmentCvReviewResult, record?.coordinator]);
+
   useEffect(() => {
     if (!record || isSubModalOpen) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !deleting) {
         onClose();
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [record, isSubModalOpen, onClose]);
+  }, [record, isSubModalOpen, deleting, onClose]);
 
   const departments = useMemo(
     () => (record ? parseDepartmentList(record.departments) : []),
@@ -205,6 +247,10 @@ export function CVTrackerCandidateModal({
   const isPendingMobilizationApproval =
     !record.mobilizedCandidateId &&
     (record.proceedToMobilization || '').trim().toLowerCase() === 'pending recruitment approval';
+  const needsCvReviewStatus =
+    !isDepartmentOnlyUser &&
+    !record.mobilizedCandidateId &&
+    isRecruitmentCvReviewPending(record);
   const deptTimeWindow = [record.timeStart, record.timeEnd].filter(Boolean).join(' – ');
   const primaryStatus = isDepartmentOnlyUser
     ? record.statusOfHiringProcess || record.departmentEvaluationResult || ''
@@ -313,6 +359,103 @@ export function CVTrackerCandidateModal({
 
         {/* Scrollable Overview Body */}
         <div className="flex-1 overflow-y-auto bg-[#F8FAFC] p-5 sm:p-6 space-y-5">
+          {needsCvReviewStatus && (
+            <div className="bg-[#FFFBEB] border-2 border-[#F59E0B] rounded-xl p-4 space-y-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#92400E]">
+                    CV Review Status Not Set — Hidden from Department CV Tracker
+                    {departments.length > 0 ? ` (${departments.join(', ')})` : ''}
+                  </p>
+                  <p className="text-[11px] text-[#B45309] mt-0.5">
+                    Update Recruitment CV review result and Coordinator below to complete screening and release this candidate to the assigned department(s).
+                  </p>
+                </div>
+              </div>
+
+              {canEdit && (
+                <div className="flex flex-wrap items-end gap-2.5">
+                  {onQuickUpdateCvReviewStatus && (
+                    <>
+                      <div className="min-w-[170px] flex-1 sm:flex-initial">
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-[#92400E] mb-1">
+                          CV Review Result
+                        </label>
+                        <select
+                          value={quickReviewStatus}
+                          disabled={savingQuickReview}
+                          onChange={(e) => setQuickReviewStatus(e.target.value)}
+                          aria-label="Select Recruitment CV review result"
+                          className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#F59E0B] rounded-lg text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#F59E0B]/30"
+                        >
+                          {cvReviewOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="min-w-[190px] flex-1 sm:flex-initial">
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-[#92400E] mb-1">
+                          Coordinator {!quickCoordinator.trim() && <span className="text-[#DC2626]">(Missing)</span>}
+                        </label>
+                        <SmartDroplistControl
+                          disabled={savingQuickReview}
+                          value={quickCoordinator}
+                          options={coordinatorOptions}
+                          onChange={setQuickCoordinator}
+                          placeholder="Select Coordinator..."
+                          customPlaceholder="Enter coordinator..."
+                          allowSingleDropdown
+                          allowCustom
+                          inputClassName={`px-2.5 py-1.5 text-xs ${
+                            quickCoordinator.trim()
+                              ? 'bg-white border-[#F59E0B]'
+                              : 'bg-[#FFFDF5] border-[#DC2626]/60'
+                          }`}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={savingQuickReview || !quickReviewStatus.trim()}
+                        onClick={async () => {
+                          setSavingQuickReview(true);
+                          try {
+                            await onQuickUpdateCvReviewStatus(
+                              record,
+                              quickReviewStatus.trim(),
+                              quickCoordinator.trim()
+                            );
+                          } finally {
+                            setSavingQuickReview(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#18181B] bg-[#F59E0B] hover:bg-[#D97706] rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        {savingQuickReview ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        {savingQuickReview ? 'Updating...' : 'Update & Finish'}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onEdit(record, 'CV Review Status')}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-[#92400E] bg-white hover:bg-[#FEF3C7] border border-[#FCD34D] rounded-lg cursor-pointer"
+                  >
+                    Open CV Review Tab
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Top 4 Quick Snapshot Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white border border-[#E2E8F0] rounded-xl p-3.5">
@@ -377,6 +520,21 @@ export function CVTrackerCandidateModal({
                 )}
             </div>
           </div>
+
+          {/* Candidate Summary: CV Review Remarks (Auto-Summary) */}
+          {record.recruitmentCvReviewRemarks && (
+            <div className="bg-white border border-[#E2E8F0] border-l-4 border-l-[#FF6900] rounded-xl px-4 py-3.5 space-y-1">
+              <div className="flex items-center gap-2">
+                <FileText className="w-3.5 h-3.5 text-[#FF6900] shrink-0" />
+                <h4 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
+                  CV Review Remarks (Auto-Summary)
+                </h4>
+              </div>
+              <p className="text-xs leading-relaxed text-[#334155] whitespace-pre-wrap">
+                {record.recruitmentCvReviewRemarks}
+              </p>
+            </div>
+          )}
 
           {/* Dedicated View Resume Callout Banner */}
           {(!isDepartmentOnlyUser || hasResume) && (
@@ -504,7 +662,58 @@ export function CVTrackerCandidateModal({
 
                 <InfoRow label="Submission Date" value={record.submissionDate} mono />
                 <InfoRow label="Recruiter" value={record.recruiter} />
-                <InfoRow label="Coordinator" value={record.coordinator} />
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    Coordinator
+                  </span>
+                  {record.coordinator?.trim() ? (
+                    <span className="text-xs font-semibold text-[#0F172A] break-words">
+                      {record.coordinator}
+                    </span>
+                  ) : !isDepartmentOnlyUser && !record.mobilizedCandidateId ? (
+                    <div className="space-y-1.5">
+                      <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B] rounded">
+                        Not Set — Missing
+                      </span>
+                      {canEdit && onQuickUpdateCvReviewStatus && !needsCvReviewStatus && (
+                        <div className="flex items-center gap-1.5">
+                          <SmartDroplistControl
+                            disabled={savingQuickReview}
+                            value={quickCoordinator}
+                            options={coordinatorOptions}
+                            onChange={setQuickCoordinator}
+                            placeholder="Assign coordinator..."
+                            customPlaceholder="Enter coordinator..."
+                            allowSingleDropdown
+                            allowCustom
+                            inputClassName="px-2 py-1 text-[11px] bg-white border-[#F59E0B]"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingQuickReview || !quickCoordinator.trim()}
+                            onClick={async () => {
+                              setSavingQuickReview(true);
+                              try {
+                                await onQuickUpdateCvReviewStatus(
+                                  record,
+                                  record.recruitmentCvReviewResult || '',
+                                  quickCoordinator.trim()
+                                );
+                              } finally {
+                                setSavingQuickReview(false);
+                              }
+                            }}
+                            className="px-2 py-1 text-[11px] font-bold text-[#18181B] bg-[#F59E0B] hover:bg-[#D97706] rounded cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-[#94A3B8]">—</span>
+                  )}
+                </div>
                 <InfoRow label="Source / Agent" value={record.sourceAgent} />
               </div>
             </div>
@@ -521,12 +730,33 @@ export function CVTrackerCandidateModal({
               <div className="space-y-3.5">
                 <div className="grid grid-cols-2 gap-3">
                   {!isDepartmentOnlyUser && (
-                    <InfoRow label="CV Review Result" value={record.recruitmentCvReviewResult} badge />
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
+                        CV Review Result
+                      </span>
+                      <div>
+                        {needsCvReviewStatus ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B] rounded">
+                            {record.recruitmentCvReviewResult?.trim() || 'Not Set — Required'}
+                          </span>
+                        ) : record.recruitmentCvReviewResult?.trim() ? (
+                          <span
+                            className={`inline-block px-2 py-0.5 text-[11px] font-semibold border rounded ${getStatusBadgeClass(
+                              record.recruitmentCvReviewResult
+                            )}`}
+                          >
+                            {record.recruitmentCvReviewResult}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#94A3B8]">—</span>
+                        )}
+                      </div>
+                    </div>
                   )}
                   <InfoRow label="Recruitment Interview" value={record.recruitmentInterviewResult} badge />
                 </div>
 
-                {(record.recruitmentInterviewSendCvTo || record.recruitmentCvReviewRemarks || record.recruitmentInterviewRemarks) && (
+                {(record.recruitmentInterviewSendCvTo || record.recruitmentInterviewRemarks) && (
                   <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3 space-y-2 text-xs">
                     {record.recruitmentInterviewSendCvTo && (
                       <div>
@@ -536,14 +766,6 @@ export function CVTrackerCandidateModal({
                         <span className="font-semibold text-[#0F172A]">
                           {record.recruitmentInterviewSendCvTo}
                         </span>
-                      </div>
-                    )}
-                    {record.recruitmentCvReviewRemarks && (
-                      <div>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-                          CV Review Remarks:{' '}
-                        </span>
-                        <span className="text-[#334155]">{record.recruitmentCvReviewRemarks}</span>
                       </div>
                     )}
                     {record.recruitmentInterviewRemarks && (
@@ -848,18 +1070,69 @@ export function CVTrackerCandidateModal({
             {(!isDepartmentOnlyUser || hasResume) && (
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => onViewResume(record)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
               >
                 <Eye className="w-3.5 h-3.5" />
                 View Resume
               </button>
             )}
 
+            {canDelete && onDelete && (
+              confirmDelete ? (
+                <div className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#FEF2F2] border border-[#FECACA] rounded-lg">
+                  <span className="text-[11px] font-semibold text-[#991B1B] px-1">
+                    Delete profile?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={async () => {
+                      setDeleting(true);
+                      try {
+                        await onDelete(record);
+                      } finally {
+                        setDeleting(false);
+                        setConfirmDelete(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-md cursor-pointer disabled:opacity-60"
+                  >
+                    {deleting ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3 h-3" />
+                    )}
+                    {deleting ? 'Deleting...' : 'Confirm'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-2 py-1 text-[11px] font-semibold text-[#475569] hover:text-[#0F172A] bg-white border border-[#E2E8F0] rounded-md cursor-pointer disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg cursor-pointer"
+                  title="Permanently delete this candidate profile (Super Admin only)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              )
+            )}
+
             <button
               type="button"
+              disabled={deleting}
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-semibold text-[#475569] hover:text-[#0F172A] bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-[#475569] hover:text-[#0F172A] bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-pointer disabled:opacity-50"
             >
               Close
             </button>

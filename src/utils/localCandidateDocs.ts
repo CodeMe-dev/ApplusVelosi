@@ -418,6 +418,30 @@ export async function ensureDirPermission(
   }
 }
 
+export function isEmbeddedInIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isCrossOriginPickerError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /cross[\s-]*origin|sub[\s-]*frames?|not allowed to show a file picker/i.test(msg);
+}
+
+export function triggerBrowserFileDownload(file: Blob, fileName: string): void {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = sanitizeLocalFileName(fileName);
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 export async function copyCandidateLocalFiles(
   sourceCandidateId: string,
   targetCandidateId: string,
@@ -564,12 +588,37 @@ export async function writeCVPipelineDocsToLocalDir(params: {
   let targetHandle: LocalDirHandleLike = baseHandle;
   const pathSegments: string[] = [baseHandle.name];
 
+  // Resolve to "...\CV Pipeline" regardless of whether user picked ApplusGlobal, Recruitment Team - Documents, or CV Pipeline
+  const lowerBaseName = baseHandle.name.trim().toLowerCase();
+  const isSharePointDocsRoot =
+    lowerBaseName === 'recruitment team - documents' ||
+    lowerBaseName === 'recruitment team - documentos compartidos' ||
+    lowerBaseName === 'documentos compartidos';
+  if (lowerBaseName === 'applusglobal') {
+    try {
+      targetHandle = await targetHandle.getDirectoryHandle('Recruitment Team - Documents', {
+        create: false,
+      });
+      pathSegments.push('Recruitment Team - Documents');
+    } catch {
+      targetHandle = await targetHandle.getDirectoryHandle('Recruitment Team - Documentos compartidos', {
+        create: false,
+      });
+      pathSegments.push('Recruitment Team - Documentos compartidos');
+    }
+    targetHandle = await targetHandle.getDirectoryHandle('CV Pipeline', { create: true });
+    pathSegments.push('CV Pipeline');
+  } else if (isSharePointDocsRoot) {
+    targetHandle = await targetHandle.getDirectoryHandle('CV Pipeline', { create: true });
+    pathSegments.push('CV Pipeline');
+  }
+
   if (organizeSubfolders) {
     const deptSeg = sanitizeFolderSegment(department || '');
     const candSeg = sanitizeFolderSegment(candidateName || '');
 
-    // If department folder is not available inside 28. CV Pipeline, create it; otherwise open existing
-    if (deptSeg && baseHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
+    // If department folder is not available inside CV Pipeline, create it; otherwise open existing
+    if (deptSeg && targetHandle.name.toLowerCase() !== deptSeg.toLowerCase()) {
       try {
         targetHandle = await targetHandle.getDirectoryHandle(deptSeg, { create: false });
       } catch {
@@ -622,7 +671,7 @@ export async function resolveStageDirFromHandle(
   const lowerName = baseHandle.name.trim().toLowerCase();
   const stageFolderName =
     stage === 'cv_pipeline'
-      ? '28. CV Pipeline'
+      ? 'CV Pipeline'
       : stage === 'underprocess'
         ? '4. Mobilization'
         : stage === 'newly_joined'
@@ -634,6 +683,27 @@ export async function resolveStageDirFromHandle(
   }
 
   try {
+    if (lowerName === 'applusglobal') {
+      if (stage !== 'cv_pipeline') return null;
+      const docsDir = await baseHandle.getDirectoryHandle('Recruitment Team - Documents', {
+        create: createMissingStageFolders,
+      });
+      return await docsDir.getDirectoryHandle('CV Pipeline', {
+        create: createMissingStageFolders,
+      });
+    }
+
+    if (
+      lowerName === 'recruitment team - documents' ||
+      lowerName === 'recruitment team - documentos compartidos' ||
+      lowerName === 'documentos compartidos'
+    ) {
+      if (stage !== 'cv_pipeline') return null;
+      return await baseHandle.getDirectoryHandle('CV Pipeline', {
+        create: createMissingStageFolders,
+      });
+    }
+
     if (lowerName === '16. hr file - new hire') {
       if (stage === 'cv_pipeline') return null;
       return await baseHandle.getDirectoryHandle(stageFolderName, {
@@ -643,9 +713,7 @@ export async function resolveStageDirFromHandle(
 
     if (lowerName === 'recruitment ook') {
       if (stage === 'cv_pipeline') {
-        return await baseHandle.getDirectoryHandle('28. CV Pipeline', {
-          create: createMissingStageFolders,
-        });
+        return null;
       }
       const hrNewHire = await baseHandle.getDirectoryHandle('16. HR File - New hire', {
         create: createMissingStageFolders,

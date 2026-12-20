@@ -1286,12 +1286,60 @@ export function resolveCandidateInterviewMode(
   return combined.includes('face') ? 'Face-to-Face' : 'Online';
 }
 
+export function isRecruitmentCvReviewPending(
+  r: Pick<CVTrackerRecord, 'recruitmentCvReviewResult'>
+): boolean {
+  const val = (r.recruitmentCvReviewResult || '').trim().toLowerCase();
+  if (!val) return true;
+  return (
+    val === 'pending' ||
+    val === 'pending review' ||
+    val === 'on hold' ||
+    val === 'hold' ||
+    val === 'not set' ||
+    val === 'tbd' ||
+    val === 'n/a' ||
+    val === 'na' ||
+    val.startsWith('pending ')
+  );
+}
+
+export function isRecruitmentCvReviewRejected(
+  r: Pick<CVTrackerRecord, 'recruitmentCvReviewResult'>
+): boolean {
+  const val = (r.recruitmentCvReviewResult || '').trim().toLowerCase();
+  if (!val) return false;
+  return (
+    val.includes('reject') ||
+    val.includes('not suitable') ||
+    val.includes('unsuitable') ||
+    val.includes('not selected') ||
+    val.includes('failed') ||
+    val.includes('disqualif') ||
+    val.includes('unfit') ||
+    val.includes('declin') ||
+    val.includes('cancel')
+  );
+}
+
+export function hasClearedRecruitmentCvReview(
+  r: Pick<CVTrackerRecord, 'recruitmentCvReviewResult'>
+): boolean {
+  return !isRecruitmentCvReviewPending(r) && !isRecruitmentCvReviewRejected(r);
+}
+
 export function isCVTrackerAvailableForDepartmentPipeline(
   r: CVTrackerRecord,
   exclusionSets: DepartmentPipelineExclusionSets,
-  deptLineups?: Array<Pick<CVLineupHistoryEntry, 'outcome'>>
+  deptLineups?: Array<Pick<CVLineupHistoryEntry, 'outcome'>>,
+  options?: { skipCvReviewGate?: boolean }
 ): boolean {
-  // 0. Exclude anyone actively queued in Candidate for Interview
+  // 0a. Hide candidates from department pipelines until Recruitment completes CV Review Status
+  if (!options?.skipCvReviewGate && !hasClearedRecruitmentCvReview(r)) {
+    return false;
+  }
+
+  // 0b. Exclude anyone actively queued in Candidate for Interview
   if (isCandidateInInterviewQueue(r)) return false;
 
   // 1. Exclude anyone mobilized to Underprocess or present in Underprocess / Newly Joined / Closed Applicants
@@ -1606,6 +1654,7 @@ export interface CVTrackerBaseFields {
   departments: string;
   priority: string;
   nationality: string;
+  birthday: string;
   age: string;
   totalYearsExperience: string;
   education: string;
@@ -1677,6 +1726,7 @@ export const EMPTY_CV_TRACKER_FIELDS: CVTrackerBaseFields = {
   departments: '',
   priority: '',
   nationality: '',
+  birthday: '',
   age: '',
   totalYearsExperience: '',
   education: '',
@@ -1768,6 +1818,7 @@ export const CV_TRACKER_COLUMNS: Array<{
   { key: 'departments', header: 'Departments', section: 'Edit Candidate Info', defaultVisible: true },
   { key: 'priority', header: 'Priority', section: 'Edit Candidate Info', defaultVisible: true },
   { key: 'nationality', header: 'Nationality', section: 'Edit Candidate Info', defaultVisible: true },
+  { key: 'birthday', header: 'Birthday', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'age', header: 'Age', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'totalYearsExperience', header: 'Total Years Experience', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'education', header: 'Education', section: 'Edit Candidate Info', defaultVisible: false },
@@ -1777,7 +1828,7 @@ export const CV_TRACKER_COLUMNS: Array<{
   { key: 'recruiter', header: 'Recruiter', section: 'Edit Candidate Info', defaultVisible: true },
   { key: 'sourceAgent', header: 'Source/ Agent', section: 'Edit Candidate Info', defaultVisible: false },
   { key: 'recruitmentCvReviewResult', header: 'Recruitment CV review result', section: 'CV Review Status', defaultVisible: true },
-  { key: 'coordinator', header: 'Coordinator', section: 'CV Review Status', defaultVisible: false },
+  { key: 'coordinator', header: 'Coordinator', section: 'CV Review Status', defaultVisible: true },
   { key: 'recruitmentCvReviewRemarks', header: 'Recruitment CV Review Remarks', section: 'CV Review Status', defaultVisible: false },
   { key: 'offerAcceptance', header: 'Offer acceptance', section: 'Offer Acceptance', defaultVisible: false },
   { key: 'statusOfHiringProcess', header: 'Status of Hiring Process', section: 'Offer Acceptance', defaultVisible: true },
@@ -1934,6 +1985,9 @@ export interface MasterHREmployeeBaseFields {
   address: string;
   shortAddress: string;
   remarks: string;
+  probationRenewed?: string;
+  probation15DaySentAt?: string;
+  probation15DaySentBy?: string;
 }
 
 export interface MasterHREmployeeRecord extends MasterHREmployeeBaseFields {
@@ -1975,6 +2029,9 @@ export const EMPTY_MASTER_HR_EMPLOYEE_FIELDS: MasterHREmployeeBaseFields = {
   address: '',
   shortAddress: '',
   remarks: '',
+  probationRenewed: '',
+  probation15DaySentAt: '',
+  probation15DaySentBy: '',
 };
 
 export interface MasterHRTempIdBaseFields {

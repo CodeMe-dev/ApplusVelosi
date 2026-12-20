@@ -22,7 +22,7 @@ const MIRRORED_CATEGORIES = new Set<MasterDataCategory>([
 ]);
 
 export function MasterDataModule() {
-  const { masterData, profile, permissions, notify } = useAppData();
+  const { masterData, getDropdownOptions, profile, permissions, notify } = useAppData();
 
   const [selectedCategory, setSelectedCategory] = useState<MasterDataCategory>('departments');
   const [search, setSearch] = useState('');
@@ -215,14 +215,16 @@ export function MasterDataModule() {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Option
-            </button>
+            {selectedCategory !== 'departments' && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Option
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -255,7 +257,9 @@ export function MasterDataModule() {
                 >
                   <span className="truncate">{cat.label}</span>
                   <span className="font-mono text-[11px] tabular-nums text-[#646469]">
-                    {counts.active}/{counts.total}
+                    {cat.key === 'departments'
+                      ? `${getDropdownOptions('departments').length} synced`
+                      : `${counts.active}/${counts.total}`}
                   </span>
                 </button>
               );
@@ -270,9 +274,11 @@ export function MasterDataModule() {
                 {activeCategoryMeta.label}
               </h3>
               <p className="text-[11px] text-[#646469] mt-0.5">
-                {MIRRORED_CATEGORIES.has(selectedCategory)
-                  ? `Synced automatically to the normalized "${selectedCategory}" Firestore collection.`
-                  : 'Stored in centralized master_data collection for dropdown validation.'}
+                {selectedCategory === 'departments'
+                  ? 'Synced live from the Departments nav. Add or update departments there so changes apply everywhere across the system.'
+                  : MIRRORED_CATEGORIES.has(selectedCategory)
+                    ? `Synced automatically to the normalized "${selectedCategory}" Firestore collection.`
+                    : 'Stored in centralized master_data collection for dropdown validation.'}
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -298,6 +304,26 @@ export function MasterDataModule() {
             </div>
           </div>
 
+          {selectedCategory === 'departments' ? (
+            <div className="p-5 space-y-3">
+              <div className="px-3.5 py-2.5 rounded-lg bg-[#FFF4ED] border border-[#FFD2B3] text-xs text-[#7C2D12]">
+                Departments are managed exclusively in the <strong>Departments</strong> navigation tab so every dropdown across the app stays in sync.
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {getDropdownOptions('departments')
+                  .filter((name) => !search.trim() || name.toLowerCase().includes(search.trim().toLowerCase()))
+                  .map((deptName, idx) => (
+                    <div
+                      key={deptName}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] text-xs"
+                    >
+                      <span className="font-semibold text-[#111111] truncate">{deptName}</span>
+                      <span className="font-mono text-[10px] text-[#646469]">#{idx + 1}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ) : (
           <ScrollableTableWrapper
             watchKey={`${selectedCategory}-${currentItems.length}`}
             ariaLabel="Master data table horizontal scrollbar"
@@ -341,7 +367,7 @@ export function MasterDataModule() {
                       <td className="py-2.5 px-4">
                         <span
                           className={`font-semibold ${
-                            item.active ? 'text-[#15803D]' : 'text-[#64748B]'
+                            item.active ? 'text-[#15803D]' : 'text-[#64648B]'
                           }`}
                         >
                           {item.active ? 'Active' : 'Inactive'}
@@ -379,6 +405,7 @@ export function MasterDataModule() {
               </tbody>
             </table>
           </ScrollableTableWrapper>
+          )}
         </div>
       </div>
 

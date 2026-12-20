@@ -66,7 +66,6 @@ export function DepartmentDirectoryModule({
 }: DepartmentDirectoryModuleProps) {
   const {
     departmentDirectory,
-    getDropdownOptions,
     profile,
     permissions,
     notify,
@@ -126,12 +125,8 @@ export function DepartmentDirectoryModule({
   }, [activeRows]);
 
   const departmentSuggestions = useMemo(
-    () =>
-      mergeUniqueDropdownOptions(
-        departmentSummary.map((d) => d.name),
-        getDropdownOptions('departments')
-      ),
-    [departmentSummary, getDropdownOptions]
+    () => mergeUniqueDropdownOptions(departmentSummary.map((d) => d.name)),
+    [departmentSummary]
   );
 
   const kpis = useMemo(() => {

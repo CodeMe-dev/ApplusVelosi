@@ -229,11 +229,8 @@ export function RecruitmentPlanModule({
   const departmentOptions = useMemo(() => {
     const dirRows =
       departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
-    return mergeUniqueDropdownOptions(
-      enrichedRows.map((r) => r.effectiveDept),
-      dirRows.map((d) => d.department)
-    );
-  }, [enrichedRows, departmentDirectory]);
+    return mergeUniqueDropdownOptions(dirRows.map((d) => d.department));
+  }, [departmentDirectory]);
 
   const statusOptions = useMemo(
     () =>
@@ -1393,9 +1390,9 @@ export function RecruitmentPlanModule({
                             setFormState((s) => ({ ...s, department: nextVal }))
                           }
                           placeholder="Select Department..."
-                          customPlaceholder="Enter new department..."
                           required
                           allowSingleDropdown
+                          allowCustom={false}
                           inputClassName="px-3 py-2 text-xs"
                         />
                       </>
@@ -1583,9 +1580,9 @@ export function RecruitmentPlanModule({
                             setFormState((s) => ({ ...s, department: nextVal }))
                           }
                           placeholder="Select Department..."
-                          customPlaceholder="Enter new department..."
                           required
                           allowSingleDropdown
+                          allowCustom={false}
                           inputClassName="px-3 py-2 text-xs"
                         />
                       </>

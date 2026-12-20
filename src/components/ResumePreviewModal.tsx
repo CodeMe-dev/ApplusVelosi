@@ -8,9 +8,12 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
+import { CVFitEvaluatorModal } from './CVFitEvaluatorModal';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface ResumePreviewModalProps {
   isOpen: boolean;
@@ -28,6 +31,7 @@ interface ResumePreviewModalProps {
   onAttachOrReplaceFile?: (file: File) => Promise<void> | void;
   onScanLocalFolder?: () => Promise<void> | void;
   onOpenCandidateFolder?: () => void;
+  onEvaluateFit?: () => void;
 }
 
 type PreviewKind = 'none' | 'pdf' | 'image' | 'docx' | 'text' | 'unsupported';
@@ -75,6 +79,7 @@ export function ResumePreviewModal({
   onAttachOrReplaceFile,
   onScanLocalFolder,
   onOpenCandidateFolder,
+  onEvaluateFit,
 }: ResumePreviewModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -84,6 +89,7 @@ export function ResumePreviewModal({
   const [attaching, setAttaching] = useState(false);
   const [scanningFolder, setScanningFolder] = useState(false);
   const [imageZoomActual, setImageZoomActual] = useState(false);
+  const [internalEvaluatorOpen, setInternalEvaluatorOpen] = useState(false);
 
   const kind = useMemo(() => detectPreviewKind(file, fileName), [file, fileName]);
 
@@ -238,6 +244,24 @@ export function ResumePreviewModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {file && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onEvaluateFit) {
+                    onEvaluateFit();
+                  } else {
+                    setInternalEvaluatorOpen(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#FF6900]/20 hover:bg-[#FF6900]/30 border border-[#FF6900]/50 rounded-lg cursor-pointer"
+                title="Evaluate CV strength against saved role criteria and AI"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#FF6900]" />
+                Evaluate Fit
+              </button>
+            )}
+
             {onOpenCandidateFolder && (
               <button
                 type="button"
@@ -262,7 +286,7 @@ export function ResumePreviewModal({
               </button>
             )}
 
-            {file && (kind === 'pdf' || kind === 'image') && objectUrl && (
+            {file && kind === 'image' && objectUrl && (
               <button
                 type="button"
                 onClick={handleOpenNewTab}
@@ -358,11 +382,11 @@ export function ResumePreviewModal({
                 </div>
               </div>
             </div>
-          ) : kind === 'pdf' && objectUrl ? (
-            <iframe
-              src={objectUrl}
-              title={fileName || 'Resume Preview'}
-              className="w-full flex-1 min-h-0 rounded-xl border border-[#E3E3E3] bg-white"
+          ) : kind === 'pdf' && file ? (
+            <PdfCanvasViewer
+              file={file}
+              fileName={fileName || 'Resume Preview'}
+              onDownload={handleDownload}
             />
           ) : kind === 'image' && objectUrl ? (
             <div className="flex-1 flex flex-col items-center gap-3 overflow-auto">
@@ -461,6 +485,19 @@ export function ResumePreviewModal({
           )}
         </div>
       </div>
+
+      {internalEvaluatorOpen && (
+        <CVFitEvaluatorModal
+          isOpen={internalEvaluatorOpen}
+          initialTab="evaluate"
+          initialFile={file}
+          initialFileName={fileName}
+          candidateName={candidateName}
+          positionApplied={positionApplied}
+          department={department}
+          onClose={() => setInternalEvaluatorOpen(false)}
+        />
+      )}
     </div>
   );
 }

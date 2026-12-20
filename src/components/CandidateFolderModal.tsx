@@ -16,12 +16,16 @@ import {
 } from 'lucide-react';
 import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
+  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
   buildCVPipelineFolderPath,
+  buildCVPipelineSharePointUrl,
   buildCandidateFolderProtocolUrl,
   buildCandidateStageFolderPath,
+  buildMoveDownloadsToCVPipelineCommand,
   type CandidateFolderStage,
 } from '../utils/candidateFolder';
 import type { StoredCandidateDoc } from '../utils/localCandidateDocs';
+import { copyTextReliably } from '../utils/requestPrintAndEmail';
 
 interface CandidateFolderModalProps {
   isOpen: boolean;
@@ -72,6 +76,9 @@ export function CandidateFolderModal({
 }: CandidateFolderModalProps) {
   const addDocsRef = useRef<HTMLInputElement>(null);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [copiedSetup, setCopiedSetup] = useState(false);
+  const [copiedMoveCmd, setCopiedMoveCmd] = useState(false);
+  const [explorerTip, setExplorerTip] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [scanning, setScanning] = useState(false);
 
@@ -93,6 +100,21 @@ export function CandidateFolderModal({
     resolvedStage === 'cv_pipeline'
       ? buildCVPipelineFolderPath(department, candidateName)
       : buildCandidateStageFolderPath(resolvedStage, department, candidateName);
+  const sharePointUrl =
+    resolvedStage === 'cv_pipeline'
+      ? buildCVPipelineSharePointUrl(department, candidateName)
+      : '';
+  const moveDownloadsCmd =
+    resolvedStage === 'cv_pipeline' && docs.length > 0
+      ? buildMoveDownloadsToCVPipelineCommand(
+          docs.map((d) => ({
+            department,
+            candidateName,
+            fileName: d.fileName,
+            role: d.role,
+          }))
+        )
+      : '';
   const protocolUrl = buildCandidateFolderProtocolUrl(uncPath);
 
   function handleDownloadSingle(doc: StoredCandidateDoc) {
@@ -189,8 +211,12 @@ export function CandidateFolderModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <a
                   href={protocolUrl}
+                  target="_top"
+                  onClick={() => {
+                    setExplorerTip(true);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg"
-                  title="Open this candidate folder in Windows File Explorer"
+                  title="Open this candidate folder in Windows File Explorer (auto-creates CV Pipeline & subfolders if missing)"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Open in Explorer
@@ -198,9 +224,11 @@ export function CandidateFolderModal({
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(uncPath).then(() => {
-                      setCopiedPath(true);
-                      setTimeout(() => setCopiedPath(false), 2000);
+                    void copyTextReliably(uncPath).then((ok) => {
+                      if (ok) {
+                        setCopiedPath(true);
+                        setTimeout(() => setCopiedPath(false), 2000);
+                      }
                     });
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
@@ -212,15 +240,80 @@ export function CandidateFolderModal({
                   )}
                   {copiedPath ? 'Copied' : 'Copy Path'}
                 </button>
+                {resolvedStage === 'cv_pipeline' && sharePointUrl && (
+                  <a
+                    href={sharePointUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] bg-white hover:bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg"
+                    title="Open this SharePoint Document Library folder in browser (RecruitmentTeam416)"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#0284C7]" />
+                    Open SharePoint
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyTextReliably(WINDOWS_FOLDER_OPENER_SETUP_COMMAND).then((ok) => {
+                      if (ok) {
+                        setCopiedSetup(true);
+                        setExplorerTip(true);
+                        setTimeout(() => setCopiedSetup(false), 3000);
+                      }
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
+                  title="Copy 1-time PowerShell command to enable/update 1-click Explorer opening & auto-creating CV Pipeline"
+                >
+                  {copiedSetup ? (
+                    <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup'}
+                </button>
               </div>
             </div>
             <code className="block px-2.5 py-1.5 bg-white border border-[#E3E3E3] rounded-lg font-mono text-[11px] text-[#111111] break-all">
               {uncPath}
             </code>
-            {resolvedStage === 'cv_pipeline' && (
-              <p className="text-[11px] text-[#646469]">
-                Folder layout: Resume file saved in <code className="font-mono text-[#111111]">{candidateName || '<Candidate Name>'}</code> · Supporting files saved in <code className="font-mono text-[#111111]">\Documents</code>
+            {explorerTip && (
+              <p className="text-[11px] text-[#9A3412] bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                <strong>Didn&apos;t open?</strong> Click <strong>Copy 1-Time Setup</strong> above, press <strong>Win + X → Terminal / PowerShell</strong>, right-click to paste, and press <strong>Enter</strong> once. That updates your PC to auto-create and open{' '}
+                <code className="font-mono">CV Pipeline</code> under your synced SharePoint folder.
               </p>
+            )}
+            {resolvedStage === 'cv_pipeline' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#646469]">
+                <p>
+                  Synced with SharePoint library (<code className="font-mono text-[#111111]">RecruitmentTeam416 / Documentos compartidos</code>) · Resume in{' '}
+                  <code className="font-mono text-[#111111]">{candidateName || '<Candidate Name>'}</code> · Docs in{' '}
+                  <code className="font-mono text-[#111111]">\Documents</code>
+                </p>
+                {moveDownloadsCmd && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void copyTextReliably(moveDownloadsCmd).then((ok) => {
+                        if (ok) {
+                          setCopiedMoveCmd(true);
+                          setTimeout(() => setCopiedMoveCmd(false), 3000);
+                        }
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] rounded-md cursor-pointer shrink-0"
+                    title="Download files first, then paste this command in PowerShell to auto-create CV Pipeline and move them straight in"
+                  >
+                    {copiedMoveCmd ? (
+                      <Check className="w-3 h-3" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    {copiedMoveCmd ? 'Copied! Paste in PowerShell' : 'Copy Move-to-Pipeline Cmd'}
+                  </button>
+                )}
+              </div>
             )}
             {resolvedStage === 'underprocess' && (
               <p className="text-[11px] text-[#646469]">

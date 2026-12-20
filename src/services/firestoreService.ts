@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  auth,
   BOOTSTRAP_SUPER_ADMIN_EMAIL,
   db,
   handleFirestoreError,
@@ -1784,6 +1785,7 @@ function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBa
     departments: clampStr(m.departments, 500),
     priority: clampStr(m.priority, 60),
     nationality: clampStr(m.nationality, 80),
+    birthday: clampStr(m.birthday, 40),
     age: clampStr(m.age, 20),
     totalYearsExperience: clampStr(m.totalYearsExperience, 60),
     education: clampStr(m.education, 240),
@@ -1948,7 +1950,7 @@ export async function deleteCVTrackerRecord(
       recordId: record.id,
       recordRef: `${record.candidateName}${record.saltNumber ? ` (${record.saltNumber})` : ''}`,
       previousValue: `Dept: ${record.departments}, Position: ${record.positionApplied}`,
-      updatedValue: 'Deleted by Administrator',
+      updatedValue: `Deleted by ${actor.role || 'Super Admin'}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `cv_tracker/${record.id}`);
@@ -3531,6 +3533,9 @@ function sanitizeMasterHREmployeeBase(
     address: clampStr(m.address, 300),
     shortAddress: clampStr(m.shortAddress, 120),
     remarks: clampStr(m.remarks, 500),
+    probationRenewed: clampStr(m.probationRenewed, 120),
+    probation15DaySentAt: clampStr(m.probation15DaySentAt, 60),
+    probation15DaySentBy: clampStr(m.probation15DaySentBy, 160),
   };
 }
 
@@ -3647,6 +3652,93 @@ export async function deleteMasterHREmployeeRecord(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `master_hr_employees/${record.id}`);
+  }
+}
+
+export async function markMasterHRProbationSentBatch(
+  actor: UserProfile,
+  records: MasterHREmployeeRecord[],
+  meta: {
+    departmentLabel: string;
+    toAddr: string;
+    ccAddr?: string;
+    channelLabel: string;
+  }
+): Promise<string> {
+  if (records.length === 0) return '';
+  const sentAtIso = new Date().toISOString();
+  const sentBy = clampStr(actor.email || actor.displayName || actor.uid, 160);
+  try {
+    for (let i = 0; i < records.length; i += 200) {
+      const slice = records.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const rec of slice) {
+        batch.update(doc(db, 'master_hr_employees', rec.id), {
+          probation15DaySentAt: clampStr(sentAtIso, 60),
+          probation15DaySentBy: sentBy,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await recordActivityLog(actor, {
+      action: 'Probation 15-Day Reminder Sent',
+      module: 'Master HR Record',
+      recordId: records.length === 1 ? records[0].id : 'probation_batch',
+      recordRef: clampStr(
+        `${meta.departmentLabel} (${records.length} employee${records.length === 1 ? '' : 's'})`,
+        160
+      ),
+      previousValue: 'Pending 15-Day Alert',
+      updatedValue: clampStr(
+        `${meta.channelLabel} | To: ${meta.toAddr || '—'}${meta.ccAddr ? ` | CC: ${meta.ccAddr}` : ''} | Employees: ${records
+          .map((r) => r.name || r.badgeNo || r.srNo)
+          .slice(0, 12)
+          .join(', ')}`,
+        1000
+      ),
+    });
+
+    return sentAtIso;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'master_hr_employees');
+  }
+}
+
+export async function updateMasterHRProbationRenewed(
+  actor: UserProfile,
+  record: MasterHREmployeeRecord,
+  renewedStatus: string
+): Promise<void> {
+  const cleanStatus = clampStr(renewedStatus, 120);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'master_hr_employees', record.id), {
+      probationRenewed: cleanStatus,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: cleanStatus ? 'Probation Marked Renewed' : 'Probation Renewal Cleared',
+      module: 'Master HR Record',
+      recordId: record.id,
+      recordRef: clampStr(
+        record.name || record.badgeNo || `Emp #${record.srNo || record.rowOrder}`,
+        160
+      ),
+      previousValue: clampStr(record.probationRenewed || 'Pending', 1000),
+      updatedValue: clampStr(cleanStatus || 'Pending', 1000),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `master_hr_employees/${record.id}`);
   }
 }
 
@@ -4672,6 +4764,7 @@ const VALID_VEHICLE_TYPES: VehicleRequestType[] = [
 const VALID_DRIVER_REQS: DriverRequirement[] = ['', 'Self-Drive', 'With Company Driver'];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const APPLUS_EMAIL_PATTERN = /^[^\s@]+@([a-z0-9-]+\.)*applus(global)?\.(com|[a-z]{2})$/i;
 
 export function mapEmployeeRequestDoc(
   id: string,
@@ -4806,6 +4899,11 @@ export async function createEmployeeRequest(
   if (!email || !EMAIL_PATTERN.test(email)) {
     throw new Error('A valid Employee Email Address is mandatory before submitting.');
   }
+  if (!APPLUS_EMAIL_PATTERN.test(email)) {
+    throw new Error(
+      'Only official Applus email addresses (@applus.com, @e.applus.com, or @applusglobal.com) are accepted.'
+    );
+  }
   if (!fields.emailVerified) {
     throw new Error('Employee Email must be confirmed before submitting.');
   }
@@ -4821,6 +4919,9 @@ export async function createEmployeeRequest(
       throw new Error('Required Date is required for Vehicle requests.');
     }
   }
+
+  const actorUid = clampStr(auth.currentUser?.uid || actor.uid || 'employee_portal', 128) || 'employee_portal';
+  const actorDisplayName = clampStr(actor.displayName || employeeName, 120) || 'Employee';
 
   const payload = {
     requestCode,
@@ -4905,8 +5006,8 @@ export async function createEmployeeRequest(
     rejectionReason: '',
     revisionNotes: '',
     statusComments: [],
-    createdBy: actor.uid,
-    updatedBy: actor.uid,
+    createdBy: actorUid,
+    updatedBy: actorUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -4915,14 +5016,14 @@ export async function createEmployeeRequest(
     const batch = writeBatch(db);
     batch.set(doc(db, 'employee_requests', id), payload);
     batch.set(doc(db, 'activity_logs', generateDocId('log')), {
-      userId: actor.uid,
-      userName: clampStr(actor.displayName, 120),
-      userEmail: clampStr(actor.email, 160),
+      userId: actorUid,
+      userName: actorDisplayName,
+      userEmail: clampStr(actor.email || email, 160),
       userRole: clampStr(actor.role, 60),
-      action: clampStr(`${payload.formTitle} Submitted`, 120),
+      action: clampStr(`${payload.formTitle} Submitted`, 80) || 'Request Submitted',
       module: 'Request Form',
       recordId: id,
-      recordRef: clampStr(`${requestCode} · ${employeeName}`, 160),
+      recordRef: clampStr(`${requestCode} · ${employeeName}`, 160) || requestCode,
       previousValue: '',
       updatedValue: clampStr(
         `Verified email (${email}) · Sent to ${employeeDepartment} for approval${
@@ -5061,7 +5162,7 @@ export async function updateEmployeeRequest(
     rejectionReason: clampStr(patch.rejectionReason ?? existing.rejectionReason, 1000),
     revisionNotes: clampStr(patch.revisionNotes ?? existing.revisionNotes, 1000),
     statusComments: sanitizeStatusComments(patch.statusComments ?? existing.statusComments),
-    updatedBy: actor.uid,
+    updatedBy: clampStr(auth.currentUser?.uid || actor.uid || 'open_super_admin', 128) || 'open_super_admin',
     updatedAt: serverTimestamp(),
   };
 
@@ -5069,14 +5170,14 @@ export async function updateEmployeeRequest(
     const batch = writeBatch(db);
     batch.update(doc(db, 'employee_requests', existing.id), updatePayload);
     batch.set(doc(db, 'activity_logs', generateDocId('log')), {
-      userId: actor.uid,
-      userName: clampStr(actor.displayName, 120),
+      userId: clampStr(auth.currentUser?.uid || actor.uid || 'open_super_admin', 128) || 'open_super_admin',
+      userName: clampStr(actor.displayName, 120) || 'Department User',
       userEmail: clampStr(actor.email, 160),
       userRole: clampStr(actor.role, 60),
-      action: clampStr(auditAction, 120),
+      action: clampStr(auditAction, 80) || 'Request Updated',
       module: 'Request Form',
       recordId: existing.id,
-      recordRef: clampStr(`${existing.requestCode} · ${existing.employeeName}`, 160),
+      recordRef: clampStr(`${existing.requestCode} · ${existing.employeeName}`, 160) || existing.requestCode,
       previousValue: clampStr(existing.status, 1000),
       updatedValue: clampStr(auditNote || mergedStatus, 1000),
       createdAt: serverTimestamp(),

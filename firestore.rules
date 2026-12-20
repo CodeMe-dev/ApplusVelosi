@@ -100,7 +100,9 @@ service cloud.firestore {
     }
 
     function matchesActor(actorId) {
-      return isSignedIn() ? actorId == request.auth.uid : isValidId(actorId);
+      return openAccessEnabled()
+        ? isValidId(actorId)
+        : (isSignedIn() && actorId == request.auth.uid);
     }
 
     function isOptString(data, key, maxLen) {
@@ -392,7 +394,7 @@ service cloud.firestore {
       return data.keys().hasAll(['candidateName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'srNo', 'submissionDate', 'saltNumber', 'candidateName', 'positionApplied', 'positionLevel',
-          'departments', 'priority', 'nationality', 'age', 'totalYearsExperience', 'education',
+          'departments', 'priority', 'nationality', 'birthday', 'age', 'totalYearsExperience', 'education',
           'email', 'contactNumber', 'driverLicense',
           'recruiter', 'sourceAgent', 'recruitmentCvReviewResult', 'coordinator', 'recruitmentCvReviewRemarks',
           'offerAcceptance', 'statusOfHiringProcess', 'eta', 'recruitmentInterviewResult',
@@ -413,6 +415,7 @@ service cloud.firestore {
         && data.candidateName is string && data.candidateName.size() >= 1 && data.candidateName.size() <= 160
         && (!('positionApplied' in data) || (data.positionApplied is string && data.positionApplied.size() <= 160))
         && (!('departments' in data) || (data.departments is string && data.departments.size() <= 500))
+        && (!('birthday' in data) || (data.birthday is string && data.birthday.size() <= 40))
         && (!('email' in data) || (data.email is string && data.email.size() <= 160))
         && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 200))
         && (!('coordinator' in data) || (data.coordinator is string && data.coordinator.size() <= 600))
@@ -513,6 +516,7 @@ service cloud.firestore {
           'contractor', 'contractorDesc', 'mobileNumber', 'countryNumber', 'ksaNumber', 'email', 'companyEmail', 'temporaryPassword', 'manager',
           'costCenter', 'managerEmail', 'iqamaNumber', 'iqamaProfession',
           'iqamaExpiryDate', 'address', 'shortAddress', 'remarks',
+          'probationRenewed', 'probation15DaySentAt', 'probation15DaySentBy',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isReqNumber(data, 'rowOrder', 0, 1000000)
@@ -545,6 +549,9 @@ service cloud.firestore {
         && isOptString(data, 'address', 300)
         && isOptString(data, 'shortAddress', 120)
         && isOptString(data, 'remarks', 500)
+        && isOptString(data, 'probationRenewed', 120)
+        && isOptString(data, 'probation15DaySentAt', 60)
+        && isOptString(data, 'probation15DaySentBy', 160)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -719,89 +726,27 @@ service cloud.firestore {
         && data.urgency in ['Normal', 'Urgent', 'Emergency']
         && isOptBool(data, 'emailVerified')
         && isReqString(data, 'employeeName', 1, 160)
-        && isOptString(data, 'badgeNo', 60)
-        && isOptString(data, 'position', 120)
-        && isOptString(data, 'nationality', 80)
-        && isOptString(data, 'contactNumber', 60)
-        && isOptString(data, 'email', 160)
         && isReqString(data, 'employeeDepartment', 1, 120)
-        && isOptString(data, 'projectName', 160)
-        && (!('accommodationType' in data) || data.accommodationType in [
-          '',
-          'Single Room',
-          'Shared Room',
-          'Camp Accommodation',
-          'Family Unit',
-          'Temporary Hotel'
-        ])
-        && isOptString(data, 'preferredLocation', 160)
-        && isOptString(data, 'checkInDate', 40)
-        && isOptString(data, 'checkOutDate', 40)
-        && isOptString(data, 'durationNotes', 120)
-        && isOptNumber(data, 'occupantsCount', 0, 20)
-        && (!('leaveType' in data) || data.leaveType in [
-          '',
-          'Annual Leave',
-          'Emergency Leave',
-          'Sick Leave',
-          'Unpaid Leave',
-          'Compassionate Leave'
-        ])
-        && isOptString(data, 'startDate', 40)
-        && isOptString(data, 'endDate', 40)
-        && isOptString(data, 'returnToWorkDate', 40)
-        && isOptNumber(data, 'totalDays', 0, 365)
-        && (!('flightTicketRequired' in data) || data.flightTicketRequired in ['', 'Yes', 'No'])
-        && isOptString(data, 'destinationCountry', 120)
-        && isOptString(data, 'relieverName', 160)
-        && isOptString(data, 'emergencyContact', 160)
-        && (!('vehicleType' in data) || data.vehicleType in [
-          '',
-          'Sedan',
-          'SUV / 4x4',
-          'Pickup Truck',
-          'Crew Van / Bus',
-          'Pool Car / Driver Dispatch'
-        ])
-        && isOptString(data, 'pickupLocation', 160)
-        && isOptString(data, 'dropOffLocation', 160)
-        && (!('driverRequired' in data) || data.driverRequired in ['', 'Self-Drive', 'With Company Driver'])
-        && isOptNumber(data, 'passengersCount', 0, 50)
-        && isOptString(data, 'drivingLicenseNo', 80)
+        && isOptString(data, 'email', 160)
         && isOptString(data, 'reason', 1000)
-        && isOptString(data, 'departmentHODName', 160)
-        && isOptString(data, 'departmentHODEmail', 160)
-        && isOptString(data, 'departmentReviewerName', 160)
-        && isOptString(data, 'departmentReviewedAt', 60)
-        && isOptString(data, 'departmentRemarks', 1000)
         && isOptString(data, 'concernedDepartment', 120)
-        && isOptString(data, 'assignedTo', 160)
-        && isOptString(data, 'concernedDeptStartedAt', 60)
-        && isOptString(data, 'concernedDeptCompletedAt', 60)
-        && isOptString(data, 'accommodationAssigned', 240)
-        && isOptString(data, 'concernedDeptRemarks', 1000)
         && isOptString(data, 'formTemplateId', 128)
         && isOptString(data, 'formTitle', 160)
         && isOptString(data, 'requestedServiceDepartment', 120)
+        && isOptNumber(data, 'occupantsCount', 0, 20)
+        && isOptNumber(data, 'totalDays', 0, 365)
+        && isOptNumber(data, 'passengersCount', 0, 50)
+        && isOptNumber(data, 'followUpCount', 0, 50)
         && (!('customFields' in data) || (
           data.customFields is list
           && data.customFields.size() <= 25
           && (data.customFields.size() == 0 || data.customFields[0] is map)
         ))
-        && isOptNumber(data, 'followUpCount', 0, 50)
-        && isOptString(data, 'lastFollowUpAt', 60)
-        && isOptString(data, 'lastFollowUpBy', 160)
-        && isOptString(data, 'lastFollowUpNote', 500)
         && (!('followUpHistory' in data) || (
           data.followUpHistory is list
           && data.followUpHistory.size() <= 20
           && (data.followUpHistory.size() == 0 || data.followUpHistory[0] is map)
         ))
-        && isOptString(data, 'deptAcknowledgedBy', 160)
-        && isOptString(data, 'deptAcknowledgedAt', 60)
-        && isOptString(data, 'deptAcknowledgmentNotes', 1000)
-        && isOptString(data, 'rejectionReason', 1000)
-        && isOptString(data, 'revisionNotes', 1000)
         && (!('statusComments' in data) || (
           data.statusComments is list
           && data.statusComments.size() <= 30
@@ -875,6 +820,38 @@ service cloud.firestore {
         && isOptString(data, 'reviewNotes', 1000)
         && isOptString(data, 'rejectionReason', 1000)
         && isOptString(data, 'linkedCriticalPositionId', 128)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCVFitCriteria(data) {
+      return data.keys().hasAll([
+          'positionTitle', 'mustHaveCerts', 'preferredCerts', 'requiredSkills',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'positionTitle', 'department', 'minYearsExperience',
+          'mustHaveCerts', 'preferredCerts', 'requiredSkills',
+          'education', 'clientApproval', 'jobDescription',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'positionTitle', 2, 160)
+        && isOptString(data, 'department', 120)
+        && isOptString(data, 'minYearsExperience', 60)
+        && data.mustHaveCerts is list
+        && data.mustHaveCerts.size() <= 25
+        && (data.mustHaveCerts.size() == 0 || data.mustHaveCerts[0] is string)
+        && data.preferredCerts is list
+        && data.preferredCerts.size() <= 25
+        && (data.preferredCerts.size() == 0 || data.preferredCerts[0] is string)
+        && data.requiredSkills is list
+        && data.requiredSkills.size() <= 30
+        && (data.requiredSkills.size() == 0 || data.requiredSkills[0] is string)
+        && isOptString(data, 'education', 240)
+        && isOptString(data, 'clientApproval', 240)
+        && isOptString(data, 'jobDescription', 5000)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -1506,7 +1483,7 @@ service cloud.firestore {
         && isActiveUser()
         && incoming().status == 'Pending Department Review'
         && isReqString(incoming(), 'email', 5, 160)
-        && incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && incoming().email.lower().matches('^[^@ ]+@([a-z0-9-]+\\.)*applus(global)?\\.(com|[a-z]{2})$')
         && incoming().emailVerified == true
         && matchesActor(incoming().createdBy)
         && matchesActor(incoming().updatedBy)
@@ -1515,39 +1492,20 @@ service cloud.firestore {
 
       allow update: if isValidId(requestId)
         && isValidEmployeeRequest(incoming())
-        && canManageCandidates()
+        && isActiveUser()
         && incoming().requestCode == existing().requestCode
         && incoming().requestType == existing().requestType
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
+        && !incoming().diff(existing()).affectedKeys().hasAny([
+          'requestCode', 'requestType', 'createdBy', 'createdAt'
+        ])
         && (
           incoming().status in ['Pending Department Review', 'Revise Requested', 'Rejected']
           || isReqString(incoming(), 'concernedDepartment', 1, 120)
         )
         && matchesActor(incoming().updatedBy)
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'urgency', 'emailVerified',
-          'employeeName', 'badgeNo', 'position', 'nationality',
-          'contactNumber', 'email', 'employeeDepartment', 'projectName',
-          'accommodationType', 'preferredLocation', 'checkInDate', 'checkOutDate',
-          'durationNotes', 'occupantsCount',
-          'leaveType', 'startDate', 'endDate', 'returnToWorkDate', 'totalDays',
-          'flightTicketRequired', 'destinationCountry', 'relieverName', 'emergencyContact',
-          'vehicleType', 'pickupLocation', 'dropOffLocation', 'driverRequired',
-          'passengersCount', 'drivingLicenseNo',
-          'reason',
-          'departmentHODName', 'departmentHODEmail', 'departmentReviewerName',
-          'departmentReviewedAt', 'departmentRemarks',
-          'concernedDepartment', 'assignedTo', 'concernedDeptStartedAt',
-          'concernedDeptCompletedAt', 'accommodationAssigned',
-          'concernedDeptRemarks',
-          'formTemplateId', 'formTitle', 'requestedServiceDepartment', 'customFields',
-          'followUpCount', 'lastFollowUpAt', 'lastFollowUpBy', 'lastFollowUpNote', 'followUpHistory',
-          'deptAcknowledgedBy', 'deptAcknowledgedAt', 'deptAcknowledgmentNotes',
-          'rejectionReason', 'revisionNotes', 'statusComments',
-          'updatedBy', 'updatedAt'
-        ]);
+        && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(requestId) && canManageCandidates();
     }
@@ -1619,6 +1577,35 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(requestId) && canManageCandidates();
+    }
+
+    match /cv_fit_criteria/{criteriaId} {
+      allow get: if isValidId(criteriaId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(criteriaId)
+        && isValidCVFitCriteria(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(criteriaId)
+        && isValidCVFitCriteria(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'positionTitle', 'department', 'minYearsExperience',
+          'mustHaveCerts', 'preferredCerts', 'requiredSkills',
+          'education', 'clientApproval', 'jobDescription',
+          'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(criteriaId) && canManageCandidates();
     }
 
     match /test/connection {

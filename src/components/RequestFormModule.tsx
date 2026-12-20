@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BedDouble,
   BellRing,
   Calendar,
   Car,
+  Check,
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   FileCheck2,
   FileText,
+  Mail,
   MailCheck,
   MapPin,
   MessageSquare,
@@ -44,6 +47,15 @@ import {
   type EmployeeRequestType,
 } from '../types/mobilization';
 import { matchesDepartmentScope } from '../utils/textFormat';
+import {
+  buildCompletedRequestEmailHtml,
+  buildOutlookWebComposeUrl,
+  buildSafeMailtoUrl,
+  copyTextReliably,
+  downloadCompletedRequestEml,
+  downloadPrintableRequestHtml,
+  printRequestDocument,
+} from '../utils/requestPrintAndEmail';
 import { DepartmentFormTables } from './DepartmentFormTables';
 import { DepartmentStatusTracker } from './DepartmentStatusTracker';
 
@@ -59,13 +71,12 @@ function formatDateTimeShort(iso: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const hours24 = d.getHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}, ${hours12}:${minutes} ${period}`;
 }
 
 function toLocalDateTimeInputValue(date = new Date()): string {
@@ -264,6 +275,7 @@ export function RequestFormModule({
 
   const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
   const userDept = (profile?.department || '').trim();
+  const canProcessRequests = Boolean(profile);
 
   const [activeTab, setActiveTab] = useState<ActiveViewTab>('queue');
   const [typeFilter, setTypeFilter] = useState<'ALL' | EmployeeRequestType>('ALL');
@@ -329,6 +341,17 @@ export function RequestFormModule({
   const [followUpMessage, setFollowUpMessage] = useState('');
   const [followUpDateTime, setFollowUpDateTime] = useState(() => toLocalDateTimeInputValue());
 
+  // Share completed request info with employee via email state
+  const [shareEmailTo, setShareEmailTo] = useState('');
+  const [shareEmailSubject, setShareEmailSubject] = useState('');
+  const [shareEmailBody, setShareEmailBody] = useState('');
+  const [sharingEmail, setSharingEmail] = useState(false);
+  const [emailShareFeedback, setEmailShareFeedback] = useState('');
+  const [copiedEmailText, setCopiedEmailText] = useState(false);
+  const [printingRequest, setPrintingRequest] = useState(false);
+  const emailShareSectionRef = useRef<HTMLDivElement | null>(null);
+  const scrollToEmailShareRef = useRef(false);
+
   // Quick Follow-Up modal (triggered from Requests Queue or Form Tables row "Follow Up" button)
   const [quickFollowUpRequestId, setQuickFollowUpRequestId] = useState<string | null>(null);
   const [quickFollowUpNote, setQuickFollowUpNote] = useState('');
@@ -373,18 +396,7 @@ export function RequestFormModule({
     return list;
   }, [directoryContacts]);
 
-  const departmentOptions = useMemo(() => {
-    const list = [...referenceDepartments];
-    const seen = new Set(list.map((d) => d.toLowerCase()));
-    employeeRequests.forEach((r) => {
-      const name = r.employeeDepartment.trim();
-      if (name && !seen.has(name.toLowerCase())) {
-        seen.add(name.toLowerCase());
-        list.push(name);
-      }
-    });
-    return list;
-  }, [referenceDepartments, employeeRequests]);
+  const departmentOptions = useMemo(() => [...referenceDepartments], [referenceDepartments]);
 
   const findDepartmentApprovers = (deptName: string) => {
     const target = deptName.trim().toLowerCase();
@@ -394,6 +406,61 @@ export function RequestFormModule({
         c.department.trim().toLowerCase() === target &&
         (c.role === 'HOD' || c.role === 'Manager')
     );
+  };
+
+  const findDepartmentMembers = (deptName: string) => {
+    const target = deptName.trim().toLowerCase();
+    if (!target) return [];
+    return directoryContacts.filter(
+      (c) => c.department.trim().toLowerCase() === target
+    );
+  };
+
+  const buildCompletedEmailDraft = (req: EmployeeRequestRecord, senderName: string) => {
+    const formName = req.formTitle || `${req.requestType} Form`;
+    const subject = `[${req.requestCode}] ${formName} — Completed`;
+    const detailLines: string[] = [];
+    if (req.customFields && req.customFields.length > 0) {
+      req.customFields
+        .filter((cf) => cf.value && cf.value !== '—')
+        .forEach((cf) => detailLines.push(`- ${cf.label}: ${cf.value}`));
+    }
+    const closingNotes =
+      req.deptAcknowledgmentNotes || req.concernedDeptRemarks || req.departmentRemarks || '';
+    const processedByDept = req.concernedDepartment || req.employeeDepartment;
+    const completedAtText = req.deptAcknowledgedAt
+      ? formatDateTimeShort(req.deptAcknowledgedAt)
+      : req.concernedDeptCompletedAt
+      ? formatDateTimeShort(req.concernedDeptCompletedAt)
+      : formatDateTimeShort(req.updatedAt);
+
+    const lines = [
+      `Dear ${req.employeeName},`,
+      '',
+      `Your request (${req.requestCode} — ${formName}) has been completed.`,
+      '',
+      'REQUEST SUMMARY',
+      `- Reference Code: ${req.requestCode}`,
+      `- Form: ${formName}`,
+      `- Employee: ${req.employeeName}${req.badgeNo ? ` (Badge #${req.badgeNo})` : ''}`,
+      `- Department: ${req.employeeDepartment}`,
+      `- Processed By: ${processedByDept}`,
+      `- Status: ${req.status}`,
+      `- Completed On: ${completedAtText}`,
+      ...(req.accommodationAssigned ? [`- Fulfillment / Reference: ${req.accommodationAssigned}`] : []),
+      ...(detailLines.length > 0 ? ['', 'SUBMITTED DETAILS', ...detailLines] : []),
+      ...(closingNotes ? ['', 'DEPARTMENT NOTES / INSTRUCTIONS', closingNotes] : []),
+      '',
+      'Best regards,',
+      senderName || profile?.displayName || req.employeeDepartment,
+      `${req.employeeDepartment} Department · ${settings.organizationName}`,
+    ];
+
+    return {
+      to: (req.email || '').trim(),
+      subject,
+      body: lines.join('\n'),
+    };
   };
 
   const selectedRequest = useMemo(
@@ -407,9 +474,9 @@ export function RequestFormModule({
     const approvers = findDepartmentApprovers(selectedRequest.employeeDepartment);
     const defaultReviewer =
       selectedRequest.departmentReviewerName ||
+      profile?.displayName ||
       selectedRequest.departmentHODName ||
       approvers[0]?.name ||
-      profile?.displayName ||
       '';
     setReviewerName(defaultReviewer);
     setDeptRemarks(selectedRequest.departmentRemarks || '');
@@ -421,9 +488,9 @@ export function RequestFormModule({
     setConcernedRemarks(selectedRequest.concernedDeptRemarks || '');
     setAckByName(
       selectedRequest.deptAcknowledgedBy ||
+        profile?.displayName ||
         selectedRequest.departmentReviewerName ||
         approvers[0]?.name ||
-        profile?.displayName ||
         ''
     );
     setAckNotes(selectedRequest.deptAcknowledgmentNotes || '');
@@ -433,9 +500,21 @@ export function RequestFormModule({
     setNewCommentText('');
     setFollowUpMessage('');
     setFollowUpDateTime(toLocalDateTimeInputValue());
+    const emailDraft = buildCompletedEmailDraft(selectedRequest, defaultReviewer);
+    setShareEmailTo(emailDraft.to);
+    setShareEmailSubject(emailDraft.subject);
+    setShareEmailBody(emailDraft.body);
+    setEmailShareFeedback('');
+    setCopiedEmailText(false);
     setRejectMode(false);
     setReviseMode(false);
     setConfirmDelete(false);
+    if (scrollToEmailShareRef.current) {
+      scrollToEmailShareRef.current = false;
+      window.setTimeout(() => {
+        emailShareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRequest?.id, selectedRequest?.status]);
 
@@ -627,6 +706,146 @@ export function RequestFormModule({
       notify('error', err instanceof Error ? err.message : 'Failed to complete internal request.');
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  // Direct Department Processing (any department member starts processing request immediately)
+  const handleDepartmentProcess = async () => {
+    if (!profile || !selectedRequest) return;
+    setActionBusy(true);
+    try {
+      const processor = reviewerName.trim() || profile.displayName;
+      const handlingDept =
+        targetConcernedDept.trim() ||
+        selectedRequest.requestedServiceDepartment ||
+        selectedRequest.employeeDepartment ||
+        profile.department ||
+        'Department';
+      const nowIso = new Date().toISOString();
+      const remarkText =
+        deptRemarks.trim() || `Started processing by ${processor} (${handlingDept}).`;
+      const statusComments = buildStatusCommentsWithEntry(
+        selectedRequest,
+        processor,
+        handlingDept,
+        'In Progress',
+        remarkText
+      );
+      await updateEmployeeRequest(
+        profile,
+        selectedRequest,
+        {
+          status: 'In Progress',
+          departmentReviewerName: processor,
+          departmentReviewedAt: selectedRequest.departmentReviewedAt || nowIso,
+          departmentRemarks: deptRemarks.trim(),
+          concernedDepartment: handlingDept,
+          assignedTo: processor,
+          concernedDeptStartedAt: selectedRequest.concernedDeptStartedAt || nowIso,
+          rejectionReason: '',
+          revisionNotes: '',
+          statusComments,
+        },
+        'Department Member Started Processing',
+        `Processing started by ${processor} (${handlingDept})`
+      );
+      setRejectMode(false);
+      setReviseMode(false);
+      notify(
+        'success',
+        `${selectedRequest.requestCode} is now On Process (${processor} · ${handlingDept}).`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to process request.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Validate completed email inputs
+  const validateCompletedEmailInputs = (): { recipient: string; subject: string; body: string } | null => {
+    if (!selectedRequest) return null;
+    const recipient = shareEmailTo.trim();
+    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      const msg = 'Please enter a valid employee email address.';
+      setEmailShareFeedback(msg);
+      notify('error', msg);
+      return null;
+    }
+    const subject =
+      shareEmailSubject.trim() ||
+      `[${selectedRequest.requestCode}] ${selectedRequest.formTitle || selectedRequest.requestType} — Completed`;
+    const body = shareEmailBody.trim();
+    return { recipient, subject, body };
+  };
+
+  // Log completed email share in the request timeline
+  const logCompletedEmailShare = async (
+    channelLabel: string,
+    recipient: string,
+    subject: string,
+    feedbackMsg: string
+  ) => {
+    if (!profile || !selectedRequest) return;
+    setEmailShareFeedback(feedbackMsg);
+    setSharingEmail(true);
+    try {
+      const senderDept = userDept || selectedRequest.employeeDepartment || profile.department || 'Department';
+      await addEmployeeRequestComment(
+        profile,
+        selectedRequest,
+        `Shared completed request details with employee via email (${channelLabel} · ${recipient}). Subject: "${subject}"`,
+        selectedRequest.status,
+        senderDept
+      );
+      notify('success', feedbackMsg);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Email prepared, but unable to log share note.');
+    } finally {
+      setSharingEmail(false);
+    }
+  };
+
+  // Download ready-to-send Classic Outlook / Apple Mail .eml draft (works in all browsers & iframes)
+  const handleDownloadCompletedEml = async () => {
+    if (!selectedRequest) return;
+    const validated = validateCompletedEmailInputs();
+    if (!validated) return;
+    const htmlBody = buildCompletedRequestEmailHtml(
+      selectedRequest,
+      settings.organizationName,
+      validated.body
+    );
+    const fileName = downloadCompletedRequestEml({
+      to: validated.recipient,
+      subject: validated.subject,
+      plainBody: validated.body,
+      htmlBody,
+      requestCode: selectedRequest.requestCode,
+    });
+    await copyTextReliably(
+      `To: ${validated.recipient}\nSubject: ${validated.subject}\n\n${validated.body}`
+    );
+    await logCompletedEmailShare(
+      'Outlook Draft .eml',
+      validated.recipient,
+      validated.subject,
+      `Downloaded Outlook email draft "${fileName}" for ${validated.recipient} (double-click to open in Outlook) and copied text.`
+    );
+  };
+
+  const handleCopyCompletedEmail = async () => {
+    if (!selectedRequest) return;
+    const fullText = `To: ${shareEmailTo.trim()}\nSubject: ${shareEmailSubject.trim()}\n\n${shareEmailBody.trim()}`;
+    const ok = await copyTextReliably(fullText);
+    if (ok) {
+      setCopiedEmailText(true);
+      setEmailShareFeedback(`Copied email message for ${shareEmailTo.trim() || selectedRequest.employeeName} to clipboard.`);
+      notify('success', `Copied completed email message for ${selectedRequest.employeeName}.`);
+      window.setTimeout(() => setCopiedEmailText(false), 2500);
+    } else {
+      setEmailShareFeedback('Select and copy the text from the message box above.');
+      notify('info', 'Select and copy the email text from the message box.');
     }
   };
 
@@ -1132,16 +1351,45 @@ export function RequestFormModule({
     }
   };
 
-  const handlePrintRequest = () => {
-    document.body.classList.add('printing-sample-doc');
-    window.print();
-    setTimeout(() => {
-      document.body.classList.remove('printing-sample-doc');
-    }, 300);
+  const handlePrintRequest = async () => {
+    if (!selectedRequest || printingRequest) return;
+    setPrintingRequest(true);
+    try {
+      const result = await printRequestDocument(selectedRequest, settings.organizationName);
+      if (!result.ok) {
+        const fileName = downloadPrintableRequestHtml(selectedRequest, settings.organizationName);
+        notify(
+          'info',
+          `Print dialog was blocked by browser preview. Downloaded "${fileName}" — open it to print or save as PDF.`
+        );
+      } else if (result.inIframe) {
+        notify(
+          'info',
+          `Print triggered for ${selectedRequest.requestCode}. If your browser preview blocks the print popup, click "Download Printable Copy".`
+        );
+      }
+    } finally {
+      setPrintingRequest(false);
+    }
+  };
+
+  const handleDownloadPrintableRequest = () => {
+    if (!selectedRequest) return;
+    const fileName = downloadPrintableRequestHtml(selectedRequest, settings.organizationName);
+    notify(
+      'success',
+      `Downloaded printable sheet "${fileName}". Open it in your browser to print or Save as PDF.`
+    );
   };
 
   const selectedApprovers = useMemo(
     () => (selectedRequest ? findDepartmentApprovers(selectedRequest.employeeDepartment) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedRequest?.employeeDepartment, directoryContacts]
+  );
+
+  const selectedDeptMembers = useMemo(
+    () => (selectedRequest ? findDepartmentMembers(selectedRequest.employeeDepartment) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedRequest?.employeeDepartment, directoryContacts]
   );
@@ -1499,7 +1747,7 @@ export function RequestFormModule({
                     const visual = getStatusVisual(req.status);
                     const summary = getFormTypeSummary(req);
                     const canFollowUp =
-                      permissions.canEditCandidate &&
+                      canProcessRequests &&
                       req.status !== 'Completed' &&
                       req.status !== 'Rejected';
                     const nextActionLabel =
@@ -1690,6 +1938,21 @@ export function RequestFormModule({
                                 Follow Up
                               </button>
                             )}
+                            {canProcessRequests && req.status === 'Completed' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  scrollToEmailShareRef.current = true;
+                                  setSelectedRequestId(req.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                                title="Share completed info with employee via email"
+                              >
+                                <Mail className="w-3.5 h-3.5" />
+                                Email Employee
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1810,33 +2073,42 @@ export function RequestFormModule({
 
               {/* 4-Step Closed-Loop Routing Stepper */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {/* Step 1 */}
-                <div className="p-3 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA]">
+                {/* Step 1: Employee Filed */}
+                <div className="p-3 rounded-lg border border-sky-200 bg-sky-50">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold uppercase text-[#746661]">
+                    <span className="text-[10px] font-mono font-bold uppercase text-sky-800">
                       1 · Employee
                     </span>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
                   </div>
-                  <div className="text-xs font-bold text-[#1E1E22] mt-1">Verified &amp; Filed</div>
-                  <div className="text-[11px] text-[#616164] mt-0.5 tabular-nums">
+                  <div className="text-xs font-bold text-sky-950 mt-1">Verified &amp; Filed</div>
+                  <div className="text-[11px] text-sky-800/80 mt-0.5 tabular-nums">
                     {formatDateOnly(selectedRequest.createdAt)}
                   </div>
                 </div>
 
-                {/* Step 2 */}
+                {/* Step 2: Department Review */}
                 <div
                   className={`p-3 rounded-lg border ${
                     selectedRequest.status === 'Pending Department Review'
-                      ? 'border-amber-400 bg-amber-50/50'
+                      ? 'border-amber-300 bg-amber-50'
                       : selectedRequest.status === 'Rejected' &&
                         !selectedRequest.concernedDeptStartedAt
-                      ? 'border-red-300 bg-red-50/50'
-                      : 'border-[#E3E3E3] bg-[#FAFAFA]'
+                      ? 'border-red-300 bg-red-50'
+                      : 'border-indigo-200 bg-indigo-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold uppercase text-[#746661] truncate pr-1">
+                    <span
+                      className={`text-[10px] font-mono font-bold uppercase truncate pr-1 ${
+                        selectedRequest.status === 'Pending Department Review'
+                          ? 'text-amber-800'
+                          : selectedRequest.status === 'Rejected' &&
+                            !selectedRequest.concernedDeptStartedAt
+                          ? 'text-red-800'
+                          : 'text-indigo-800'
+                      }`}
+                    >
                       2 · {selectedRequest.employeeDepartment}
                     </span>
                     {selectedRequest.status === 'Pending Department Review' ? (
@@ -1845,43 +2117,83 @@ export function RequestFormModule({
                       !selectedRequest.concernedDeptStartedAt ? (
                       <XCircle className="w-4 h-4 text-red-600 shrink-0" />
                     ) : (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
                     )}
                   </div>
-                  <div className="text-xs font-bold text-[#1E1E22] mt-1">
+                  <div
+                    className={`text-xs font-bold mt-1 ${
+                      selectedRequest.status === 'Pending Department Review'
+                        ? 'text-amber-950'
+                        : selectedRequest.status === 'Rejected' &&
+                          !selectedRequest.concernedDeptStartedAt
+                        ? 'text-red-950'
+                        : 'text-indigo-950'
+                    }`}
+                  >
                     {selectedRequest.status === 'Pending Department Review'
                       ? 'Pending Review'
                       : selectedRequest.departmentReviewerName || 'Approved'}
                   </div>
-                  <div className="text-[11px] text-[#616164] mt-0.5 tabular-nums">
+                  <div
+                    className={`text-[11px] mt-0.5 tabular-nums ${
+                      selectedRequest.status === 'Pending Department Review'
+                        ? 'text-amber-800/80'
+                        : selectedRequest.status === 'Rejected' &&
+                          !selectedRequest.concernedDeptStartedAt
+                        ? 'text-red-800/80'
+                        : 'text-indigo-800/80'
+                    }`}
+                  >
                     {selectedRequest.departmentReviewedAt
                       ? formatDateOnly(selectedRequest.departmentReviewedAt)
                       : 'Awaiting approval'}
                   </div>
                 </div>
 
-                {/* Step 3 */}
+                {/* Step 3: Concerned Dept Processing */}
                 <div
                   className={`p-3 rounded-lg border ${
                     selectedRequest.status === 'Sent to Concerned Department'
-                      ? 'border-[#FF6900] bg-[#FFF8F2]'
+                      ? 'border-[#FF9B52] bg-[#FFF3E8]'
                       : selectedRequest.status === 'In Progress'
-                      ? 'border-blue-400 bg-blue-50/50'
+                      ? 'border-blue-300 bg-blue-50'
                       : selectedRequest.status === 'Revise Requested'
-                      ? 'border-orange-400 bg-orange-50/60'
+                      ? 'border-orange-300 bg-orange-50'
+                      : selectedRequest.status === 'Rejected' &&
+                        selectedRequest.concernedDeptStartedAt
+                      ? 'border-red-300 bg-red-50'
                       : selectedRequest.status === 'Returned to Department (Done)' ||
                         selectedRequest.status === 'Completed'
-                      ? 'border-emerald-300 bg-emerald-50/40'
-                      : 'border-[#E3E3E3] bg-[#FAFAFA]'
+                      ? 'border-teal-200 bg-teal-50'
+                      : 'border-slate-200 bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold uppercase text-[#746661] truncate pr-1">
+                    <span
+                      className={`text-[10px] font-mono font-bold uppercase truncate pr-1 ${
+                        selectedRequest.status === 'Sent to Concerned Department'
+                          ? 'text-[#B84700]'
+                          : selectedRequest.status === 'In Progress'
+                          ? 'text-blue-800'
+                          : selectedRequest.status === 'Revise Requested'
+                          ? 'text-orange-800'
+                          : selectedRequest.status === 'Rejected' &&
+                            selectedRequest.concernedDeptStartedAt
+                          ? 'text-red-800'
+                          : selectedRequest.status === 'Returned to Department (Done)' ||
+                            selectedRequest.status === 'Completed'
+                          ? 'text-teal-800'
+                          : 'text-slate-600'
+                      }`}
+                    >
                       3 · {selectedRequest.concernedDepartment || 'Concerned Dept'}
                     </span>
                     {selectedRequest.status === 'Returned to Department (Done)' ||
                     selectedRequest.status === 'Completed' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                    ) : selectedRequest.status === 'Rejected' &&
+                      selectedRequest.concernedDeptStartedAt ? (
+                      <XCircle className="w-4 h-4 text-red-600 shrink-0" />
                     ) : selectedRequest.status === 'Revise Requested' ? (
                       <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0" />
                     ) : selectedRequest.status === 'In Progress' ? (
@@ -1889,13 +2201,32 @@ export function RequestFormModule({
                     ) : selectedRequest.status === 'Sent to Concerned Department' ? (
                       <Send className="w-4 h-4 text-[#FF6900] shrink-0" />
                     ) : (
-                      <Clock className="w-4 h-4 text-[#BDBDBD] shrink-0" />
+                      <Clock className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                   </div>
-                  <div className="text-xs font-bold text-[#1E1E22] mt-1">
+                  <div
+                    className={`text-xs font-bold mt-1 ${
+                      selectedRequest.status === 'Sent to Concerned Department'
+                        ? 'text-[#7A2F00]'
+                        : selectedRequest.status === 'In Progress'
+                        ? 'text-blue-950'
+                        : selectedRequest.status === 'Revise Requested'
+                        ? 'text-orange-950'
+                        : selectedRequest.status === 'Rejected' &&
+                          selectedRequest.concernedDeptStartedAt
+                        ? 'text-red-950'
+                        : selectedRequest.status === 'Returned to Department (Done)' ||
+                          selectedRequest.status === 'Completed'
+                        ? 'text-teal-950'
+                        : 'text-slate-700'
+                    }`}
+                  >
                     {selectedRequest.status === 'Returned to Department (Done)' ||
                     selectedRequest.status === 'Completed'
                       ? 'Done & Sent Back'
+                      : selectedRequest.status === 'Rejected' &&
+                        selectedRequest.concernedDeptStartedAt
+                      ? 'Rejected'
                       : selectedRequest.status === 'Revise Requested'
                       ? 'Revise Requested'
                       : selectedRequest.status === 'In Progress'
@@ -1904,7 +2235,23 @@ export function RequestFormModule({
                       ? 'Awaiting Action'
                       : 'Waiting'}
                   </div>
-                  <div className="text-[11px] text-[#616164] mt-0.5 tabular-nums">
+                  <div
+                    className={`text-[11px] mt-0.5 tabular-nums ${
+                      selectedRequest.status === 'Sent to Concerned Department'
+                        ? 'text-[#B84700]/80'
+                        : selectedRequest.status === 'In Progress'
+                        ? 'text-blue-800/80'
+                        : selectedRequest.status === 'Revise Requested'
+                        ? 'text-orange-800/80'
+                        : selectedRequest.status === 'Rejected' &&
+                          selectedRequest.concernedDeptStartedAt
+                        ? 'text-red-800/80'
+                        : selectedRequest.status === 'Returned to Department (Done)' ||
+                          selectedRequest.status === 'Completed'
+                        ? 'text-teal-800/80'
+                        : 'text-slate-500'
+                    }`}
+                  >
                     {selectedRequest.concernedDeptCompletedAt
                       ? formatDateOnly(selectedRequest.concernedDeptCompletedAt)
                       : selectedRequest.concernedDeptStartedAt
@@ -1917,32 +2264,56 @@ export function RequestFormModule({
                 <div
                   className={`p-3 rounded-lg border ${
                     selectedRequest.status === 'Returned to Department (Done)'
-                      ? 'border-teal-400 bg-teal-50/60'
+                      ? 'border-amber-300 bg-amber-50'
                       : selectedRequest.status === 'Completed'
-                      ? 'border-emerald-400 bg-emerald-50/60'
-                      : 'border-[#E3E3E3] bg-[#FAFAFA]'
+                      ? 'border-emerald-300 bg-emerald-50'
+                      : 'border-slate-200 bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold uppercase text-[#746661] truncate pr-1">
+                    <span
+                      className={`text-[10px] font-mono font-bold uppercase truncate pr-1 ${
+                        selectedRequest.status === 'Returned to Department (Done)'
+                          ? 'text-amber-800'
+                          : selectedRequest.status === 'Completed'
+                          ? 'text-emerald-800'
+                          : 'text-slate-600'
+                      }`}
+                    >
                       4 · Back to Dept
                     </span>
                     {selectedRequest.status === 'Completed' ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     ) : selectedRequest.status === 'Returned to Department (Done)' ? (
-                      <RotateCcw className="w-4 h-4 text-teal-700 shrink-0" />
+                      <RotateCcw className="w-4 h-4 text-amber-600 shrink-0" />
                     ) : (
-                      <Clock className="w-4 h-4 text-[#BDBDBD] shrink-0" />
+                      <Clock className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                   </div>
-                  <div className="text-xs font-bold text-[#1E1E22] mt-1">
+                  <div
+                    className={`text-xs font-bold mt-1 ${
+                      selectedRequest.status === 'Returned to Department (Done)'
+                        ? 'text-amber-950'
+                        : selectedRequest.status === 'Completed'
+                        ? 'text-emerald-950'
+                        : 'text-slate-700'
+                    }`}
+                  >
                     {selectedRequest.status === 'Completed'
                       ? 'Dept Acknowledged'
                       : selectedRequest.status === 'Returned to Department (Done)'
                       ? 'Done · Confirm Closure'
                       : 'Pending Completion'}
                   </div>
-                  <div className="text-[11px] text-[#616164] mt-0.5 tabular-nums">
+                  <div
+                    className={`text-[11px] mt-0.5 tabular-nums ${
+                      selectedRequest.status === 'Returned to Department (Done)'
+                        ? 'text-amber-800/80'
+                        : selectedRequest.status === 'Completed'
+                        ? 'text-emerald-800/80'
+                        : 'text-slate-500'
+                    }`}
+                  >
                     {selectedRequest.deptAcknowledgedAt
                       ? formatDateOnly(selectedRequest.deptAcknowledgedAt)
                       : selectedRequest.status === 'Returned to Department (Done)'
@@ -2300,7 +2671,7 @@ export function RequestFormModule({
               {/* ========================================================= */}
               {/* INTERACTIVE 4-STAGE ACTION PANEL (HIDDEN ON PRINT)        */}
               {/* ========================================================= */}
-              {permissions.canEditCandidate && (
+              {canProcessRequests && (
                 <div className="sample-print-hide border-t border-[#E3E3E3] pt-5">
                   {/* STAGE 2: EMPLOYEE DEPARTMENT REVIEW */}
                   {selectedRequest.status === 'Pending Department Review' && (
@@ -2308,17 +2679,20 @@ export function RequestFormModule({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                           <h4 className="font-display text-sm font-bold text-[#1E1E22]">
-                            Step 2 · {selectedRequest.employeeDepartment} Department Review
+                            Step 2 · {selectedRequest.employeeDepartment} Department Review &amp; Processing
                           </h4>
                           <p className="text-[11px] text-[#616164]">
-                            Verify all employee details above. Once accepted, choose where to send
-                            this request (Concerned Department) to start processing.
+                            Any member of {selectedRequest.employeeDepartment} can process, forward,
+                            revise, or reject this request.
                           </p>
                         </div>
-                        {selectedApprovers.length > 0 && (
+                        {selectedDeptMembers.length > 0 && (
                           <div className="text-[11px] text-[#746661] text-right">
-                            Directory:{' '}
-                            {selectedApprovers.map((a) => `${a.name} (${a.role})`).join(', ')}
+                            {selectedDeptMembers.length} dept member
+                            {selectedDeptMembers.length === 1 ? '' : 's'} authorized
+                            {selectedApprovers.length > 0
+                              ? ` · Lead: ${selectedApprovers[0].name}`
+                              : ''}
                           </div>
                         )}
                       </div>
@@ -2326,15 +2700,25 @@ export function RequestFormModule({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                            Approved By ({selectedRequest.employeeDepartment} HOD / Manager)
+                            Processed / Reviewed By ({selectedRequest.employeeDepartment} Member)
                           </label>
                           <input
                             type="text"
+                            list="dept-member-reviewers"
                             value={reviewerName}
                             onChange={(e) => setReviewerName(e.target.value)}
-                            placeholder="Reviewer name"
+                            placeholder="Department member name"
                             className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                           />
+                          {selectedDeptMembers.length > 0 && (
+                            <datalist id="dept-member-reviewers">
+                              {selectedDeptMembers.map((m) => (
+                                <option key={m.id} value={m.name}>
+                                  {m.name} ({m.role})
+                                </option>
+                              ))}
+                            </datalist>
+                          )}
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[#323233] mb-1">
@@ -2525,6 +2909,15 @@ export function RequestFormModule({
                                 );
                               return (
                                 <>
+                                  <button
+                                    type="button"
+                                    disabled={actionBusy}
+                                    onClick={handleDepartmentProcess}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                                  >
+                                    <Play className="w-3.5 h-3.5 text-[#FF6900]" />
+                                    {actionBusy ? 'Starting...' : 'Process Request'}
+                                  </button>
                                   {isInternalRequest && (
                                     <button
                                       type="button"
@@ -2982,6 +3375,171 @@ export function RequestFormModule({
                     </div>
                   )}
 
+                  {/* SHARE COMPLETED INFO WITH EMPLOYEE VIA EMAIL */}
+                  {selectedRequest.status === 'Completed' && (() => {
+                    const lastEmailShare = [...(selectedRequest.statusComments || [])]
+                      .reverse()
+                      .find((c) =>
+                        c.comment.toLowerCase().includes('shared completed request details with employee via email')
+                      );
+                    const cleanTo = shareEmailTo.trim();
+                    const isValidRecipient = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTo);
+                    const effectiveSubject =
+                      shareEmailSubject.trim() ||
+                      `[${selectedRequest.requestCode}] ${selectedRequest.formTitle || selectedRequest.requestType} — Completed`;
+                    const effectiveBody = shareEmailBody.trim();
+                    const outlookWebUrl = isValidRecipient
+                      ? buildOutlookWebComposeUrl(cleanTo, effectiveSubject, effectiveBody)
+                      : '#';
+                    const safeMailtoUrl = isValidRecipient
+                      ? buildSafeMailtoUrl(cleanTo, effectiveSubject, effectiveBody)
+                      : '#';
+
+                    return (
+                      <div
+                        ref={emailShareSectionRef}
+                        className="sample-print-hide bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <Mail className="w-4 h-4" />
+                            </div>
+                            <h4 className="font-display text-sm font-bold text-emerald-950">
+                              Share Completed Info with Employee via Email
+                            </h4>
+                          </div>
+                          {lastEmailShare && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-white border border-emerald-200 px-2.5 py-1 rounded-md">
+                              <MailCheck className="w-3.5 h-3.5 text-emerald-600" />
+                              Shared {formatDateTimeShort(lastEmailShare.createdAt)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                              Employee Email (To) <span className="text-[#FF6900]">*</span>
+                            </label>
+                            <input
+                              type="email"
+                              value={shareEmailTo}
+                              onChange={(e) => {
+                                setShareEmailTo(e.target.value);
+                                setEmailShareFeedback('');
+                              }}
+                              placeholder="firstname.lastname@applus.com"
+                              className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                              Email Subject
+                            </label>
+                            <input
+                              type="text"
+                              value={shareEmailSubject}
+                              onChange={(e) => setShareEmailSubject(e.target.value)}
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                            Completed Request Information to Share
+                          </label>
+                          <textarea
+                            rows={6}
+                            value={shareEmailBody}
+                            onChange={(e) => setShareEmailBody(e.target.value)}
+                            className="w-full px-3 py-2 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900] leading-relaxed"
+                          />
+                        </div>
+
+                        {emailShareFeedback && (
+                          <div className="px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs text-emerald-900 font-medium flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>{emailShareFeedback}</span>
+                          </div>
+                        )}
+
+                        <div className="flex flex-nowrap items-center justify-center gap-2 pt-1 overflow-x-auto">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCompletedEmail()}
+                            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] text-[#1E1E22] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {copiedEmailText ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 text-[#746661]" />
+                            )}
+                            {copiedEmailText ? 'Copied!' : 'Copy Email Text'}
+                          </button>
+                          <a
+                            href={safeMailtoUrl}
+                            target="_top"
+                            onClick={(e) => {
+                              if (!isValidRecipient) {
+                                e.preventDefault();
+                                validateCompletedEmailInputs();
+                                return;
+                              }
+                              void logCompletedEmailShare(
+                                'Set Mail',
+                                cleanTo,
+                                effectiveSubject,
+                                `Opened Set Mail for ${cleanTo} and logged on ${selectedRequest.requestCode}.`
+                              );
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-white border border-[#E3E3E3] hover:bg-[#F6F6F6] text-[#1E1E22] rounded-lg whitespace-nowrap shrink-0 ${
+                              !isValidRecipient ? 'opacity-50 pointer-events-none' : ''
+                            }`}
+                          >
+                            <Mail className="w-3.5 h-3.5 text-[#746661]" />
+                            Set Mail
+                          </a>
+                          <button
+                            type="button"
+                            disabled={sharingEmail || !isValidRecipient}
+                            onClick={() => void handleDownloadCompletedEml()}
+                            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#1E1E22] hover:bg-[#323233] disabled:opacity-50 text-white rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                            title="Downloads a ready-to-send .eml email file for Classic Desktop Outlook"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#FF6900]" />
+                            Outlook Draft (.eml)
+                          </button>
+                          <a
+                            href={outlookWebUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              if (!isValidRecipient) {
+                                e.preventDefault();
+                                validateCompletedEmailInputs();
+                                return;
+                              }
+                              void logCompletedEmailShare(
+                                'Outlook Web',
+                                cleanTo,
+                                effectiveSubject,
+                                `Opened Outlook Web compose for ${cleanTo} and logged on ${selectedRequest.requestCode}.`
+                              );
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#FF6900] hover:bg-[#E05A00] text-white rounded-lg whitespace-nowrap shrink-0 ${
+                              !isValidRecipient ? 'opacity-50 pointer-events-none' : ''
+                            }`}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open in Outlook Web
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* DEPARTMENT FOLLOW-UP TO CONCERNED DEPARTMENT PANEL */}
                   {(selectedRequest.status !== 'Completed' &&
                     selectedRequest.status !== 'Rejected') ||
@@ -3094,15 +3652,9 @@ export function RequestFormModule({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <MessageSquare className="w-4 h-4 text-[#1E1E22]" />
-                        <div>
-                          <h4 className="font-display text-xs font-bold text-[#1E1E22]">
-                            Comments &amp; Status Updates
-                          </h4>
-                          <p className="text-[11px] text-[#616164]">
-                            Concerned department and submitting department comments, revision
-                            requests, and status updates are logged here with timestamps.
-                          </p>
-                        </div>
+                        <h4 className="font-display text-xs font-bold text-[#1E1E22]">
+                          Comments &amp; Status Updates
+                        </h4>
                       </div>
                       {(selectedRequest.statusComments?.length || 0) > 0 && (
                         <span className="font-mono text-[11px] font-bold text-[#1E1E22]">
@@ -3310,14 +3862,24 @@ export function RequestFormModule({
                   ))}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handlePrintRequest}
+                  onClick={handleDownloadPrintableRequest}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[#E3E3E3] bg-white hover:bg-[#F6F6F6] text-[#1E1E22] rounded-lg cursor-pointer"
+                  title="Download a formatted printable HTML copy (Print / Save as PDF)"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#746661]" />
+                  Download Printable Copy
+                </button>
+                <button
+                  type="button"
+                  disabled={printingRequest}
+                  onClick={() => void handlePrintRequest()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[#E3E3E3] bg-white hover:bg-[#F6F6F6] disabled:opacity-50 text-[#1E1E22] rounded-lg cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Print Request
+                  {printingRequest ? 'Preparing Print...' : 'Print Request'}
                 </button>
                 <button
                   type="button"

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
   closeCandidateApplicant,
@@ -91,6 +92,7 @@ export function CandidateProfileModal({
     closedApplicants,
     cvTracker,
     criticalPositions,
+    departmentDirectory,
     settings,
     getDropdownOptions,
     resolveAssignedSalt,
@@ -394,17 +396,12 @@ export function CandidateProfileModal({
         [String(form[field] ?? '')]
       );
 
+    const deptSource =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
     return {
       nationality: collect('nationality', 'nationalities', cvTracker.map((r) => r.nationality)),
       discipline: collect('discipline', 'disciplines'),
-      department: collect(
-        'department',
-        'departments',
-        [
-          ...criticalPositions.map((p) => p.department),
-          ...cvTracker.map((r) => r.departments),
-        ]
-      ),
+      department: mergeUniqueDropdownOptions(deptSource.map((d) => d.department)),
       positionDisc: collect(
         'positionDisc',
         'positions',
@@ -439,7 +436,7 @@ export function CandidateProfileModal({
       projectProposed: collect('projectProposed', 'projects', criticalPositions.map((p) => p.project)),
       finalStatus: collect('finalStatus', 'final_status', cvTracker.map((r) => r.candidateFinalStatus)),
     } as Partial<Record<keyof CandidateBaseFields, string[]>>;
-  }, [allCandidatePool, criticalPositions, cvTracker, form, getDropdownOptions]);
+  }, [allCandidatePool, criticalPositions, cvTracker, departmentDirectory, form, getDropdownOptions]);
 
   function capitalizeCandidateForm(src: CandidateBaseFields): CandidateBaseFields {
     const cap = (s: string) => capitalizeUserTextOnCommit(s);
@@ -659,11 +656,12 @@ export function CandidateProfileModal({
     required = false
   ) {
     const val = String(form[field] ?? '');
+    const isDeptCategory = category === 'departments';
     const options =
       dynamicFieldOptions[field] ??
       mergeUniqueDropdownOptions(
         getDropdownOptions(category, val),
-        STANDARD_MASTER_DATA_CATALOG[category]
+        isDeptCategory ? [] : STANDARD_MASTER_DATA_CATALOG[category]
       );
     const isHighlighted = activeHighlightFields.includes(field);
     const mandatoryItem = transferMandatoryFieldsMap.get(field as never);
@@ -724,6 +722,7 @@ export function CandidateProfileModal({
           disabled={!canEdit}
           required={required}
           allowSingleDropdown
+          allowCustom={!isDeptCategory}
           capitalize
           className={isHighlighted ? 'border-[#FF6900] ring-2 ring-[#FF6900]/20' : ''}
           onChange={(nextVal) => updateField(field, nextVal as never)}
@@ -1153,6 +1152,7 @@ export function CandidateProfileModal({
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <a
                 href={candidateFolderProtocolUrl}
+                target="_top"
                 className="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
                 title={`Open directly in Windows File Explorer: ${candidateFolderPath}`}
               >
@@ -1161,8 +1161,9 @@ export function CandidateProfileModal({
               </a>
               <a
                 href={cvPipelineTransferProtocolUrl}
+                target="_top"
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] rounded"
-                title="Transfer folder from 28. CV Pipeline to 4. Mobilization and create all 9 Underprocess subfolders in Explorer"
+                title="Transfer folder from CV Pipeline (%USERPROFILE%\ApplusGlobal\Recruitment Team - Documents\CV Pipeline) to 4. Mobilization and create all 9 Underprocess subfolders in Explorer"
               >
                 Sync / Create 9 Subfolders
               </a>

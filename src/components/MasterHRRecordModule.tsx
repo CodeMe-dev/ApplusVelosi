@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowUpDown,
   BadgeCheck,
+  Bell,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   Globe2,
   IdCard,
   Loader2,
+  Mail,
   Pencil,
   Plus,
   Search,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   MASTER_HR_EMPLOYEES_SEED,
   MASTER_HR_TEMP_IDS_SEED,
@@ -55,6 +58,11 @@ import {
   capitalizeUserTextOnCommit,
   mergeUniqueDropdownOptions,
 } from '../utils/textFormat';
+import {
+  computeProbationAlerts,
+  formatSentTimestamp,
+} from '../utils/probationReminders';
+import { ProbationRemindersModal } from './ProbationRemindersModal';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 import { SmartDroplistControl } from './SmartDroplistControl';
 
@@ -138,6 +146,7 @@ export function MasterHRRecordModule({
   const {
     masterHrEmployees,
     masterHrTempIds,
+    departmentDirectory,
     getDropdownOptions,
     resolveAssignedSalt,
     profile,
@@ -182,6 +191,7 @@ export function MasterHRRecordModule({
     | null
   >(null);
   const [deleting, setDeleting] = useState(false);
+  const [probationModalOpen, setProbationModalOpen] = useState(false);
 
   const isEmpBaseline = masterHrEmployees.length === 0;
   const isTempBaseline = masterHrTempIds.length === 0;
@@ -208,6 +218,11 @@ export function MasterHRRecordModule({
       sortOrder === 'newest' ? b.rowOrder - a.rowOrder : a.rowOrder - b.rowOrder
     );
   }, [masterHrEmployees, profile?.uid, sortOrder, resolveAssignedSalt]);
+
+  const probationSummary = useMemo(
+    () => computeProbationAlerts(activeEmployees),
+    [activeEmployees]
+  );
 
   const resolvedEmpSalt = useMemo(() => {
     const matched = resolveAssignedSalt(empForm.name);
@@ -238,6 +253,12 @@ export function MasterHRRecordModule({
   // Handle quick selection from global search
   useEffect(() => {
     if (!initialSelectedId) return;
+    if (initialSelectedId === '__probation_alerts__') {
+      setSubTab('all_employees');
+      setProbationModalOpen(true);
+      onClearInitialSelection?.();
+      return;
+    }
     const empMatch = activeEmployees.find((r) => r.id === initialSelectedId);
     if (empMatch) {
       setSubTab('all_employees');
@@ -291,14 +312,15 @@ export function MasterHRRecordModule({
     };
   }, [activeEmployees]);
 
+  const directoryDepartmentNames = useMemo(() => {
+    const source =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    return source.map((d) => d.department);
+  }, [departmentDirectory]);
+
   const modalOptions = useMemo(
     () => ({
-      department: mergeUniqueDropdownOptions(
-        getDropdownOptions('departments'),
-        activeEmployees.map((r) => r.department),
-        activeTempIds.map((r) => r.department),
-        STANDARD_MASTER_DATA_CATALOG.departments
-      ),
+      department: mergeUniqueDropdownOptions(directoryDepartmentNames),
       position: mergeUniqueDropdownOptions(
         getDropdownOptions('positions'),
         activeEmployees.map((r) => r.position),
@@ -338,7 +360,7 @@ export function MasterHRRecordModule({
         STANDARD_MASTER_DATA_CATALOG.projects
       ),
     }),
-    [activeEmployees, activeTempIds, getDropdownOptions]
+    [activeEmployees, activeTempIds, directoryDepartmentNames, getDropdownOptions]
   );
 
   const tempFilterOptions = useMemo(() => {
@@ -578,6 +600,9 @@ export function MasterHRRecordModule({
       address: record.address,
       shortAddress: record.shortAddress,
       remarks: record.remarks,
+      probationRenewed: record.probationRenewed || '',
+      probation15DaySentAt: record.probation15DaySentAt || '',
+      probation15DaySentBy: record.probation15DaySentBy || '',
     });
     setEmpModalOpen(true);
   }
@@ -847,6 +872,27 @@ export function MasterHRRecordModule({
             </button>
           )}
 
+          {subTab === 'all_employees' && (
+            <button
+              type="button"
+              onClick={() => setProbationModalOpen(true)}
+              className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                probationSummary.due.length > 0
+                  ? 'bg-[#FFF4ED] text-[#C84D00] border-[#FDBA74] hover:bg-[#FFEDD5]'
+                  : 'bg-white text-[#323233] border-[#E3E3E3] hover:bg-[#F6F6F6]'
+              }`}
+              title="SRACO & MAWRD 15-day probation alerts and email drafts"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              <span>Probation Alerts</span>
+              {probationSummary.due.length > 0 && (
+                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {probationSummary.due.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {permissions.canCreateCandidate && (
             <button
               type="button"
@@ -859,6 +905,37 @@ export function MasterHRRecordModule({
           )}
         </div>
       </div>
+
+      {/* Live SRACO & MAWRD 15-Day Probation Alert Banner */}
+      {subTab === 'all_employees' && probationSummary.due.length > 0 && (
+        <div className="bg-[#FFF7ED] border border-[#FDBA74] rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#FF6900] text-[#18181B] flex items-center justify-center shrink-0">
+              <Mail className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#9A3412]">
+                {probationSummary.due.length} SRACO / MAWRD Employee{probationSummary.due.length === 1 ? '' : 's'} Within 15 Days of Probation End
+              </p>
+              <p className="text-[11px] text-[#7C2D12] mt-0.5 truncate">
+                {probationSummary.due
+                  .slice(0, 3)
+                  .map((i) => `${i.record.name} (${i.normalizedDept}, ${i.daysLeft}d left)`)
+                  .join(' · ')}
+                {probationSummary.due.length > 3 ? ` +${probationSummary.due.length - 3} more` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setProbationModalOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer shrink-0"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Review &amp; Draft Emails
+          </button>
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1470,7 +1547,7 @@ export function MasterHRRecordModule({
                   <FieldInput label="Sr." value={empForm.srNo} onChange={(v) => setEmpForm({ ...empForm, srNo: v })} />
                   <FieldInput label="Name *" required capitalize value={empForm.name} onChange={(v) => setEmpForm({ ...empForm, name: v })} />
                   <FieldInput label="Badge No." value={empForm.badgeNo} onChange={(v) => setEmpForm({ ...empForm, badgeNo: v })} />
-                  <FieldInput label="Department" options={modalOptions.department} value={empForm.department} onChange={(v) => setEmpForm({ ...empForm, department: v })} />
+                  <FieldInput label="Department" options={modalOptions.department} allowCustom={false} value={empForm.department} onChange={(v) => setEmpForm({ ...empForm, department: v })} />
                   <FieldInput label="Position" options={modalOptions.position} value={empForm.position} onChange={(v) => setEmpForm({ ...empForm, position: v })} />
                   <FieldInput label="Location" options={modalOptions.location} value={empForm.location} onChange={(v) => setEmpForm({ ...empForm, location: v })} />
                   <FieldInput label="DOJ" value={empForm.doj} onChange={(v) => setEmpForm({ ...empForm, doj: v })} />
@@ -1534,6 +1611,30 @@ export function MasterHRRecordModule({
                   <FieldInput label="Address" capitalize value={empForm.address} onChange={(v) => setEmpForm({ ...empForm, address: v })} className="sm:col-span-2" />
                   <FieldInput label="Short Address" capitalize value={empForm.shortAddress} onChange={(v) => setEmpForm({ ...empForm, shortAddress: v })} />
                   <FieldInput label="Remarks" capitalize value={empForm.remarks} onChange={(v) => setEmpForm({ ...empForm, remarks: v })} className="sm:col-span-3" />
+                  <FieldInput
+                    label="Probation Renewed / Confirmed"
+                    placeholder="e.g. Renewed / Confirmed (leave blank if pending)"
+                    value={empForm.probationRenewed || ''}
+                    onChange={(v) => setEmpForm({ ...empForm, probationRenewed: v })}
+                    helperText="SRACO / MAWRD employees with a value here are skipped from 15-day probation alerts."
+                    className="sm:col-span-2"
+                  />
+                  <FieldInput
+                    label="15-Day Probation Alert Sent"
+                    disabled
+                    value={
+                      empForm.probation15DaySentAt
+                        ? formatSentTimestamp(empForm.probation15DaySentAt)
+                        : ''
+                    }
+                    placeholder="Not sent yet"
+                    helperText={
+                      empForm.probation15DaySentBy
+                        ? `Stamped by ${empForm.probation15DaySentBy}`
+                        : 'Automatically stamped once sent.'
+                    }
+                    onChange={() => {}}
+                  />
                 </div>
               </div>
 
@@ -1590,7 +1691,7 @@ export function MasterHRRecordModule({
                   <FieldInput label="Sr." value={tempForm.srNo} onChange={(v) => setTempForm({ ...tempForm, srNo: v })} />
                   <FieldInput label="Name *" required capitalize value={tempForm.name} onChange={(v) => setTempForm({ ...tempForm, name: v })} />
                   <FieldInput label="Badge No." value={tempForm.badgeNo} onChange={(v) => setTempForm({ ...tempForm, badgeNo: v })} />
-                  <FieldInput label="Department" options={modalOptions.department} value={tempForm.department} onChange={(v) => setTempForm({ ...tempForm, department: v })} />
+                  <FieldInput label="Department" options={modalOptions.department} allowCustom={false} value={tempForm.department} onChange={(v) => setTempForm({ ...tempForm, department: v })} />
                   <FieldInput label="Position" options={modalOptions.position} value={tempForm.position} onChange={(v) => setTempForm({ ...tempForm, position: v })} />
                   <FieldInput label="Project" options={modalOptions.project} value={tempForm.project} onChange={(v) => setTempForm({ ...tempForm, project: v })} />
                   <FieldInput label="DOJ/ARRIVAL DATE" value={tempForm.dojArrivalDate} onChange={(v) => setTempForm({ ...tempForm, dojArrivalDate: v })} />
@@ -1671,6 +1772,14 @@ export function MasterHRRecordModule({
           </div>
         </div>
       )}
+
+      {probationModalOpen && (
+        <ProbationRemindersModal
+          summary={probationSummary}
+          isBaseline={isEmpBaseline}
+          onClose={() => setProbationModalOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -1684,6 +1793,7 @@ function FieldInput({
   placeholder,
   helperText,
   options,
+  allowCustom = true,
   capitalize = false,
   className = '',
 }: {
@@ -1695,6 +1805,7 @@ function FieldInput({
   placeholder?: string;
   helperText?: string;
   options?: string[];
+  allowCustom?: boolean;
   capitalize?: boolean;
   className?: string;
 }) {
@@ -1714,6 +1825,7 @@ function FieldInput({
           required={required}
           disabled={disabled}
           allowSingleDropdown={false}
+          allowCustom={allowCustom}
           inputClassName="px-3 py-1.5 text-xs bg-[#F8FAFC] border-[#E2E8F0] focus:bg-white"
         />
       ) : (

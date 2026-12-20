@@ -40,6 +40,7 @@ import {
   WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
 } from '../utils/candidateFolder';
 import {
+  isEmbeddedInIframe,
   loadRecruitmentOOKRootDirHandle,
   saveRecruitmentOOKRootDirHandle,
   type LocalDirHandleLike,
@@ -378,10 +379,10 @@ export function UnderprocessModule({
     const picker = (window as unknown as {
       showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<LocalDirHandleLike>;
     }).showDirectoryPicker;
-    if (!picker) {
+    if (!picker || isEmbeddedInIframe()) {
       notify(
-        'error',
-        'Direct folder connection requires Chrome or Edge in a top-level browser tab. Use the 1-Click PowerShell Explorer setup below instead.'
+        'info',
+        'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab to connect folders, or use the 1-Click Explorer Setup below.'
       );
       return;
     }
@@ -1332,7 +1333,10 @@ export function UnderprocessModule({
               (<strong>Win + X</strong> → <strong>Terminal / PowerShell</strong> → right-click →{' '}
               <strong>Enter</strong>). After that, 1-click Explorer actions automatically create &amp;
               transfer folders across{' '}
-              <code className="font-mono font-semibold">28. CV Pipeline</code> →{' '}
+              <code className="font-mono font-semibold">
+                %USERPROFILE%\ApplusGlobal\Recruitment Team - Documents\CV Pipeline
+              </code>{' '}
+              (auto-created if missing) →{' '}
               <code className="font-mono font-semibold">4. Mobilization</code> (with{' '}
               <span className="font-mono">{UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}</span>) →{' '}
               <code className="font-mono font-semibold">5. Joined Candidates</code> /{' '}

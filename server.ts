@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { db, mapApplicationRow, mapJobRow, UPLOADS_DIR } from './server/db.ts';
 import { registerMicrosoftGraphRoutes } from './server/microsoftGraph.ts';
 import { registerResumeParserRoutes } from './server/resumeParser.ts';
+import { registerCvEvaluatorRoutes } from './server/cvEvaluator.ts';
 import { registerAiInterpreterRoutes } from './server/aiInterpreter.ts';
 import {
   APPLICATION_STAGES,
@@ -224,13 +225,16 @@ const upload = multer({
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   // Microsoft 365 Entra ID OAuth & Graph Mail Draft / Direct Send routes
   registerMicrosoftGraphRoutes(app);
 
   // Resume / CV extraction route for CV Tracker auto-fill
   registerResumeParserRoutes(app);
+
+  // Resume / CV fit & strength evaluation route combining saved role criteria + AI
+  registerCvEvaluatorRoutes(app);
 
   // AI Table & Form Prompt aiInterpreter routes
   registerAiInterpreterRoutes(app);

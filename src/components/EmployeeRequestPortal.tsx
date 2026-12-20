@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BedDouble,
@@ -15,6 +16,7 @@ import {
   Send,
   ShieldCheck,
   User,
+  X,
 } from 'lucide-react';
 import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
@@ -23,6 +25,7 @@ import {
   MASTER_HR_EMPLOYEES_SEED,
   MASTER_HR_TEMP_IDS_SEED,
 } from '../data/masterHrSeed';
+import { formatFriendlyFirestoreError } from '../firebase';
 import { matchesDepartmentScope } from '../utils/textFormat';
 import { createEmployeeRequest } from '../services/firestoreService';
 import {
@@ -49,6 +52,9 @@ interface EmployeeRequestPortalProps {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const APPLUS_EMAIL_REGEX = /^[^\s@]+@([a-z0-9-]+\.)*applus(global)?\.(com|[a-z]{2})$/i;
+const APPLUS_EMAIL_ERROR =
+  'Only official Applus email addresses (@applus.com, @e.applus.com, or @applusglobal.com) are accepted.';
 
 function generateSixDigitCode(): string {
   return String(Math.floor(100000 + Math.random() * 900000));
@@ -74,6 +80,8 @@ export function EmployeeRequestPortal({
     masterHrEmployees,
     masterHrTempIds,
     notify,
+    toasts,
+    dismissToast,
     settings,
   } = useAppData();
 
@@ -117,6 +125,8 @@ export function EmployeeRequestPortal({
   });
   const [dynamicValues, setDynamicValues] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const receiptRef = useRef<HTMLDivElement | null>(null);
   const [receipt, setReceipt] = useState<{
     id: string;
     requestCode: string;
@@ -169,6 +179,28 @@ export function EmployeeRequestPortal({
     [activeTemplates, selectedTemplateId]
   );
 
+  // Keep dynamicValues synced with any fields added/updated on selectedTemplate
+  useEffect(() => {
+    if (!selectedTemplate) return;
+    setDynamicValues((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      selectedTemplate.fields.forEach((f) => {
+        if (next[f.id] === undefined) {
+          changed = true;
+          if (f.type === 'select' && f.options.length > 0) {
+            next[f.id] = f.options[0];
+          } else if (f.type === 'checkbox') {
+            next[f.id] = 'No';
+          } else {
+            next[f.id] = '';
+          }
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [selectedTemplate]);
+
   // Resolved directories for Step 1 "Your Department"
   const directoryContacts = useMemo(() => {
     return departmentDirectory.length > 0
@@ -200,7 +232,7 @@ export function EmployeeRequestPortal({
   // Match employee in Master HR / Temp ID / Directory by email
   const matchedEmployeeByEmail = useMemo(() => {
     const clean = employeeEmail.trim().toLowerCase();
-    if (!clean || !EMAIL_REGEX.test(clean)) return null;
+    if (!clean || !APPLUS_EMAIL_REGEX.test(clean)) return null;
 
     const emps =
       masterHrEmployees.length > 0 ? masterHrEmployees : MASTER_HR_EMPLOYEES_SEED;
@@ -295,6 +327,10 @@ export function EmployeeRequestPortal({
       );
       return;
     }
+    if (!APPLUS_EMAIL_REGEX.test(trimmedEmail)) {
+      setGateError(APPLUS_EMAIL_ERROR);
+      return;
+    }
 
     const code = generateSixDigitCode();
     setGeneratedCode(code);
@@ -349,6 +385,7 @@ export function EmployeeRequestPortal({
     setSelectedTemplateId(tpl.id);
     setSelectedServiceDept(tpl.ownerDepartment);
     setReceipt(null);
+    setSubmitError('');
     const initialVals: Record<string, string> = {};
     tpl.fields.forEach((f) => {
       if (f.type === 'select' && f.options.length > 0) {
@@ -364,35 +401,59 @@ export function EmployeeRequestPortal({
 
   const handleSubmitRequest = async (e: FormEvent) => {
     e.preventDefault();
+    setSubmitError('');
+
+    const fail = (message: string) => {
+      setSubmitError(message);
+      notify('error', message);
+    };
+
     if (!profile) {
-      notify('error', 'Workspace session is initializing. Please try again.');
+      fail('Workspace session is initializing. Please wait a moment and try again.');
       return;
     }
     if (!emailVerified || !employeeEmail.trim() || !EMAIL_REGEX.test(employeeEmail.trim())) {
-      notify('error', 'Verified Employee Email Address is mandatory before submitting.');
+      fail('Verified Employee Email Address is mandatory before submitting.');
+      return;
+    }
+    if (!APPLUS_EMAIL_REGEX.test(employeeEmail.trim())) {
+      fail(APPLUS_EMAIL_ERROR);
+      return;
+    }
+    if (!selectedDept.trim()) {
+      fail('Please select your Department in Step 1 before submitting.');
       return;
     }
     if (!selectedTemplate) {
-      notify('error', 'Please select a department request form.');
+      fail('Please select a department request form.');
       return;
     }
     if (!employeeInfo.employeeName.trim()) {
-      notify('error', 'Please enter your Full Name.');
+      fail('Please enter your Full Name in section 1 (Employee Details).');
       return;
     }
 
-    // Validate required dynamic fields
+    // Resolve and validate required dynamic fields (falling back to first option for required selects)
+    const resolvedDynamicValues: Record<string, string> = { ...dynamicValues };
     for (const f of selectedTemplate.fields) {
-      const val = (dynamicValues[f.id] ?? '').trim();
+      let val = (resolvedDynamicValues[f.id] ?? '').trim();
+      if (!val && f.type === 'select' && f.required && f.options.length > 0) {
+        val = f.options[0].trim();
+        resolvedDynamicValues[f.id] = val;
+      }
+      if (!val && f.type === 'checkbox') {
+        val = 'No';
+        resolvedDynamicValues[f.id] = val;
+      }
       if (f.required && !val) {
-        notify('error', `Please fill out "${f.label}".`);
+        fail(`Please fill out "${f.label}" before submitting.`);
         return;
       }
     }
 
     const customFields: EmployeeRequestCustomFieldEntry[] = selectedTemplate.fields.map((f) => ({
       label: f.label,
-      value: (dynamicValues[f.id] ?? '').trim() || '—',
+      value: (resolvedDynamicValues[f.id] ?? '').trim() || '—',
     }));
 
     // Also map standard fields for rich summary display if template uses starter field IDs
@@ -410,31 +471,31 @@ export function EmployeeRequestPortal({
       employeeDepartment: selectedDept.trim(),
       projectName: employeeInfo.projectName.trim(),
       // Legacy field mappings when present on starter templates
-      accommodationType: (dynamicValues.accommodation_type as AccommodationType) || '',
-      preferredLocation: dynamicValues.preferred_location || '',
-      checkInDate: dynamicValues.checkin_date || '',
-      checkOutDate: dynamicValues.checkout_date || '',
-      durationNotes: dynamicValues.duration_notes || '',
-      occupantsCount: Number(dynamicValues.occupants_count) || 0,
-      leaveType: (dynamicValues.leave_type as VacationLeaveType) || '',
-      startDate: dynamicValues.start_date || dynamicValues.required_date || '',
-      endDate: dynamicValues.end_date || dynamicValues.return_date || '',
-      returnToWorkDate: dynamicValues.return_date || '',
-      totalDays: Number(dynamicValues.total_days) || 0,
-      flightTicketRequired: dynamicValues.flight_ticket?.startsWith('Yes')
+      accommodationType: (resolvedDynamicValues.accommodation_type as AccommodationType) || '',
+      preferredLocation: resolvedDynamicValues.preferred_location || '',
+      checkInDate: resolvedDynamicValues.checkin_date || '',
+      checkOutDate: resolvedDynamicValues.checkout_date || '',
+      durationNotes: resolvedDynamicValues.duration_notes || '',
+      occupantsCount: Number(resolvedDynamicValues.occupants_count) || 0,
+      leaveType: (resolvedDynamicValues.leave_type as VacationLeaveType) || '',
+      startDate: resolvedDynamicValues.start_date || resolvedDynamicValues.required_date || '',
+      endDate: resolvedDynamicValues.end_date || resolvedDynamicValues.return_date || '',
+      returnToWorkDate: resolvedDynamicValues.return_date || '',
+      totalDays: Number(resolvedDynamicValues.total_days) || 0,
+      flightTicketRequired: resolvedDynamicValues.flight_ticket?.startsWith('Yes')
         ? 'Yes'
-        : dynamicValues.flight_ticket === 'No'
+        : resolvedDynamicValues.flight_ticket === 'No'
         ? 'No'
         : '',
-      destinationCountry: dynamicValues.destination || '',
-      relieverName: dynamicValues.reliever || '',
-      emergencyContact: dynamicValues.emergency_contact || '',
-      vehicleType: (dynamicValues.vehicle_type as VehicleRequestType) || '',
-      pickupLocation: dynamicValues.pickup_location || '',
-      dropOffLocation: dynamicValues.dropoff_location || '',
-      driverRequired: (dynamicValues.driver_option as DriverRequirement) || '',
-      passengersCount: Number(dynamicValues.passengers_count) || 0,
-      drivingLicenseNo: dynamicValues.license_no || '',
+      destinationCountry: resolvedDynamicValues.destination || '',
+      relieverName: resolvedDynamicValues.reliever || '',
+      emergencyContact: resolvedDynamicValues.emergency_contact || '',
+      vehicleType: (resolvedDynamicValues.vehicle_type as VehicleRequestType) || '',
+      pickupLocation: resolvedDynamicValues.pickup_location || '',
+      dropOffLocation: resolvedDynamicValues.dropoff_location || '',
+      driverRequired: (resolvedDynamicValues.driver_option as DriverRequirement) || '',
+      passengersCount: Number(resolvedDynamicValues.passengers_count) || 0,
+      drivingLicenseNo: resolvedDynamicValues.license_no || '',
       reason: employeeInfo.reason.trim(),
       departmentHODName: deptApprover?.name || '',
       departmentHODEmail: deptApprover?.email || '',
@@ -484,6 +545,7 @@ export function EmployeeRequestPortal({
       });
       setDynamicValues(cleared);
       setEmployeeInfo((p) => ({ ...p, reason: '' }));
+      setSubmitError('');
 
       notify(
         'success',
@@ -491,11 +553,12 @@ export function EmployeeRequestPortal({
           ? `${selectedTemplate.title} (${requestCode}) submitted directly to ${selectedDept.trim()} (Internal).`
           : `${selectedTemplate.title} (${requestCode}) submitted to ${selectedDept.trim()}.`
       );
+
+      setTimeout(() => {
+        receiptRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
     } catch (err) {
-      notify(
-        'error',
-        err instanceof Error ? err.message : 'Unable to submit request.'
-      );
+      fail(formatFriendlyFirestoreError(err));
     } finally {
       setSubmitting(false);
     }
@@ -617,9 +680,28 @@ export function EmployeeRequestPortal({
                       setEmployeeEmail(e.target.value);
                       setGateError('');
                     }}
-                    placeholder="e.g. firstname.lastname@applus.com"
-                    className="w-full px-3 py-2.5 text-xs bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F6F6F6] disabled:text-[#616164]"
+                    placeholder="e.g. firstname.lastname@applus.com or @applusglobal.com"
+                    className={`w-full px-3 py-2.5 text-xs bg-white border rounded-lg focus:outline-none disabled:bg-[#F6F6F6] disabled:text-[#616164] ${
+                      employeeEmail.includes('@') &&
+                      EMAIL_REGEX.test(employeeEmail.trim()) &&
+                      !APPLUS_EMAIL_REGEX.test(employeeEmail.trim())
+                        ? 'border-red-400 focus:border-red-500'
+                        : 'border-[#E3E3E3] focus:border-[#FF6900]'
+                    }`}
                   />
+                  {employeeEmail.includes('@') &&
+                  EMAIL_REGEX.test(employeeEmail.trim()) &&
+                  !APPLUS_EMAIL_REGEX.test(employeeEmail.trim()) ? (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">
+                      {APPLUS_EMAIL_ERROR}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-[#746661]">
+                      Accepted domains: <span className="font-mono">@applus.com</span>,{' '}
+                      <span className="font-mono">@e.applus.com</span>, or{' '}
+                      <span className="font-mono">@applusglobal.com</span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -808,7 +890,10 @@ export function EmployeeRequestPortal({
       {/* SUBMISSION CONFIRMATION RECEIPT                                     */}
       {/* =================================================================== */}
       {receipt && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 space-y-3">
+        <div
+          ref={receiptRef}
+          className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 space-y-3"
+        >
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -1023,6 +1108,7 @@ export function EmployeeRequestPortal({
       {emailVerified && selectedTemplate && (
         <form
           onSubmit={handleSubmitRequest}
+          noValidate
           className="bg-white border border-[#E3E3E3] rounded-xl overflow-hidden"
         >
           {/* Form Banner */}
@@ -1330,6 +1416,24 @@ export function EmployeeRequestPortal({
             </div>
           </div>
 
+          {/* Inline Validation / Save Error Banner */}
+          {submitError && (
+            <div className="mx-6 mb-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start justify-between gap-2 text-xs text-red-800">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span className="font-medium leading-relaxed">{submitError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubmitError('')}
+                className="text-red-500 hover:text-red-800 shrink-0 cursor-pointer"
+                aria-label="Dismiss error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Submit Footer */}
           <div className="px-6 py-4 bg-[#FAFAFA] border-t border-[#E3E3E3] flex flex-wrap items-center justify-between gap-3">
             <div className="text-[11px] text-[#616164]">
@@ -1480,6 +1584,37 @@ export function EmployeeRequestPortal({
       <footer className="border-t border-[#E3E3E3] bg-white py-4 text-center text-[11px] text-[#746661]">
         {settings.organizationName} · Online Employee Service Request Portal
       </footer>
+
+      {/* Standalone Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto px-4 py-3 rounded-lg border shadow-lg text-xs font-medium flex items-start justify-between gap-3 ${
+                toast.type === 'success'
+                  ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                  : toast.type === 'error'
+                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                  : 'bg-white border-[#E3E3E3] text-[#111111]'
+              }`}
+            >
+              <span className="leading-relaxed">{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+                className="text-current opacity-60 hover:opacity-100 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

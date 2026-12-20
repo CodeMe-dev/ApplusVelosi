@@ -16,6 +16,8 @@ interface SmartDroplistControlProps {
    * (or when allowSingleDropdown is true and there is 1+ option).
    */
   allowSingleDropdown?: boolean;
+  /** When false, disables "+ Enter new option..." and keeps selection strictly within options (default true). */
+  allowCustom?: boolean;
   /** Capitalize user-typed text (default true). Disable for codes/IDs if needed. */
   capitalize?: boolean;
   className?: string;
@@ -32,6 +34,7 @@ export function SmartDroplistControl({
   disabled = false,
   required = false,
   allowSingleDropdown = true,
+  allowCustom = true,
   capitalize = true,
   className = '',
   inputClassName = '',
@@ -71,7 +74,7 @@ export function SmartDroplistControl({
 
   const selectValue = matchedOption || value;
 
-  if (!hasDropdown || customMode) {
+  if (!hasDropdown || (allowCustom && customMode)) {
     return (
       <div className="flex items-center gap-1.5">
         <input
@@ -139,7 +142,7 @@ export function SmartDroplistControl({
           {opt}
         </option>
       ))}
-      <option value={NEW_OPTION_SENTINEL}>+ Enter new option...</option>
+      {allowCustom && <option value={NEW_OPTION_SENTINEL}>+ Enter new option...</option>}
     </select>
   );
 }

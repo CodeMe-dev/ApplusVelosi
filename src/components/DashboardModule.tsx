@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -8,8 +8,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ArrowRight, Calendar, FileSpreadsheet } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Calendar, FileSpreadsheet, FileUp } from 'lucide-react';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 import { useAppData } from '../context/AppDataContext';
+import { MultiResumeUploadModal } from './MultiResumeUploadModal';
 import {
   computeDaysPassed,
   getCandidateOverdueActionItems,
@@ -43,6 +45,7 @@ export function DashboardModule({
   onSelectCandidate,
 }: DashboardModuleProps) {
   const {
+    profile,
     activeUnderprocess,
     newlyJoined,
     closedApplicants,
@@ -52,6 +55,9 @@ export function DashboardModule({
     permissions,
     dataLoading,
   } = useAppData();
+
+  const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+  const [multiResumeModalOpen, setMultiResumeModalOpen] = useState(false);
 
   const metrics = useMemo(() => {
     const openPositions = criticalPositions.filter(
@@ -210,6 +216,16 @@ export function DashboardModule({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {!isDepartmentOnlyUser && permissions.canCreateCandidate && (
+              <button
+                type="button"
+                onClick={() => setMultiResumeModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+              >
+                <FileUp className="w-4 h-4" />
+                Upload Resumes / CVs (Auto-Fill)
+              </button>
+            )}
             {permissions.canImportExcel && (
               <button
                 type="button"
@@ -577,6 +593,13 @@ export function DashboardModule({
           )}
         </section>
       </div>
+
+      {multiResumeModalOpen && (
+        <MultiResumeUploadModal
+          onClose={() => setMultiResumeModalOpen(false)}
+          onOpenCVTracker={() => onNavigate('cv_tracker')}
+        />
+      )}
     </div>
   );
 }

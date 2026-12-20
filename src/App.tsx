@@ -52,6 +52,7 @@ function AuthenticatedWorkspace() {
     connectionError,
     signInWithGoogle,
     signOutUser,
+    activateModuleData,
   } = useAppData();
 
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
@@ -68,6 +69,10 @@ function AuthenticatedWorkspace() {
     const params = new URLSearchParams(window.location.search);
     return params.get('portal') === 'request';
   });
+
+  useEffect(() => {
+    activateModuleData(standaloneRequestPortal ? 'request_forms' : activeModule);
+  }, [activeModule, standaloneRequestPortal, activateModuleData]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [selectedJumpOptions, setSelectedJumpOptions] = useState<{

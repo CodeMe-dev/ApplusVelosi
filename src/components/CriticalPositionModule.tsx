@@ -28,6 +28,7 @@ import {
 import { useAppData } from '../context/AppDataContext';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 import { SmartDroplistControl } from './SmartDroplistControl';
+import { isEmbeddedInIframe } from '../utils/localCandidateDocs';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
   buildUrgentPositionEmailDraft,
@@ -424,14 +425,8 @@ export function CriticalPositionModule({
   }, [departmentDirectory]);
 
   const formDepartments = useMemo(
-    () =>
-      mergeUniqueDropdownOptions(
-        directoryDepartmentNames,
-        criticalPositions.map((p) => p.department),
-        getDropdownOptions('departments'),
-        STANDARD_MASTER_DATA_CATALOG.departments
-      ),
-    [directoryDepartmentNames, criticalPositions, getDropdownOptions]
+    () => mergeUniqueDropdownOptions(directoryDepartmentNames),
+    [directoryDepartmentNames]
   );
 
   const formProjects = useMemo(
@@ -979,9 +974,11 @@ export function CriticalPositionModule({
       }
     ).showDirectoryPicker;
 
-    if (typeof picker !== 'function') {
+    if (typeof picker !== 'function' || isEmbeddedInIframe()) {
       setBrowserCleanupNote(
-        'Direct folder picking requires Chrome or Edge. Use the PowerShell buttons below instead.'
+        isEmbeddedInIframe()
+          ? 'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab or use the PowerShell buttons below instead.'
+          : 'Direct folder picking requires Chrome or Edge. Use the PowerShell buttons below instead.'
       );
       return;
     }
@@ -1621,9 +1618,9 @@ export function CriticalPositionModule({
                     options={formDepartments}
                     onChange={(nextVal) => setForm((p) => ({ ...p, department: nextVal }))}
                     placeholder="Select Department..."
-                    customPlaceholder="Enter new department..."
                     required
-                    allowSingleDropdown={false}
+                    allowSingleDropdown
+                    allowCustom={false}
                     inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
                 </div>

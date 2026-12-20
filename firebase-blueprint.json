@@ -350,6 +350,7 @@
         "departments": { "type": "string", "maxLength": 500 },
         "priority": { "type": "string", "maxLength": 60 },
         "nationality": { "type": "string", "maxLength": 80 },
+        "birthday": { "type": "string", "maxLength": 40 },
         "age": { "type": "string", "maxLength": 20 },
         "totalYearsExperience": { "type": "string", "maxLength": 60 },
         "education": { "type": "string", "maxLength": 240 },
@@ -524,6 +525,9 @@
         "address": { "type": "string", "maxLength": 300 },
         "shortAddress": { "type": "string", "maxLength": 120 },
         "remarks": { "type": "string", "maxLength": 500 },
+        "probationRenewed": { "type": "string", "maxLength": 120 },
+        "probation15DaySentAt": { "type": "string", "maxLength": 60 },
+        "probation15DaySentBy": { "type": "string", "maxLength": 160 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -655,7 +659,12 @@
         "position": { "type": "string", "maxLength": 120 },
         "nationality": { "type": "string", "maxLength": 80 },
         "contactNumber": { "type": "string", "maxLength": 60 },
-        "email": { "type": "string", "maxLength": 160 },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "^[^@ ]+@([a-zA-Z0-9-]+\\.)*applus(global)?\\.(com|[a-zA-Z]{2})$",
+          "description": "Verified Applus or ApplusGlobal employee email address."
+        },
         "employeeDepartment": { "type": "string", "maxLength": 120 },
         "projectName": { "type": "string", "maxLength": 160 },
         "accommodationType": {
@@ -837,6 +846,36 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CVFitCriteria": {
+      "title": "CVFitCriteria",
+      "description": "Reusable role evaluation criteria profiles combined with AI CV fit scoring.",
+      "type": "object",
+      "properties": {
+        "positionTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "department": { "type": "string", "maxLength": 120 },
+        "minYearsExperience": { "type": "string", "maxLength": 60 },
+        "mustHaveCerts": { "type": "array" },
+        "preferredCerts": { "type": "array" },
+        "requiredSkills": { "type": "array" },
+        "education": { "type": "string", "maxLength": 240 },
+        "clientApproval": { "type": "string", "maxLength": 240 },
+        "jobDescription": { "type": "string", "maxLength": 5000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "positionTitle",
+        "mustHaveCerts",
+        "preferredCerts",
+        "requiredSkills",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -943,6 +982,10 @@
     "/manpower_requests/{requestId}": {
       "schema": { "$ref": "#/entities/ManpowerRequest" },
       "description": "Department manpower requisitions with SALT file uploads, approval/rejection workflow, and linked Critical Position sourcing."
+    },
+    "/cv_fit_criteria/{criteriaId}": {
+      "schema": { "$ref": "#/entities/CVFitCriteria" },
+      "description": "Saved reusable role criteria profiles used to evaluate candidate CVs with AI."
     }
   }
 }

@@ -80,13 +80,12 @@ function formatDateTimeCompact(val: string): string {
   if (!val) return '—';
   const parsed = new Date(val);
   if (Number.isNaN(parsed.getTime())) return val;
-  return parsed.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const hours24 = parsed.getHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  const minutes = String(parsed.getMinutes()).padStart(2, '0');
+  return `${parsed.getDate()} ${months[parsed.getMonth()]} ${parsed.getFullYear()}, ${hours12}:${minutes} ${period}`;
 }
 
 function getStatusTextTone(status: EmployeeRequestStatus): {

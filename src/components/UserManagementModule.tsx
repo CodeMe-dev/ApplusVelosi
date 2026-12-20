@@ -772,19 +772,21 @@ export function UserManagementModule() {
                 <label className="block text-xs font-semibold text-[#323233] mb-1">
                   Department
                 </label>
-                <input
-                  type="text"
-                  list="user-dept-suggestions"
+                <select
                   value={editDept}
                   onChange={(e) => setEditDept(e.target.value)}
-                  placeholder="e.g. Recruitment, HR, TSS"
-                  className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
-                />
-                <datalist id="user-dept-suggestions">
+                  className="w-full px-3 py-2 text-xs border border-[#E3E3E3] rounded-lg bg-white focus:outline-none focus:border-[#FF6900]"
+                >
+                  <option value="">— Select Department —</option>
                   {departmentChoices.map((d) => (
-                    <option key={d} value={d} />
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
                   ))}
-                </datalist>
+                </select>
+                <p className="mt-1 text-[10px] text-[#646469]">
+                  Synced from the Departments directory. Add new departments there.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

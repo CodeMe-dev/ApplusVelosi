@@ -56,6 +56,7 @@ import {
   applyLiveMetricsToPositions,
   DEFAULT_CRITICAL_START_DATE,
 } from '../services/criticalPositionEngine';
+import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import { RECRUITMENT_PLAN_SEED_ROWS } from '../data/recruitmentPlanSeed';
 import {
   buildAssignedSaltByNameMap,
@@ -77,6 +78,7 @@ import {
   type MasterDataItem,
   type MasterHREmployeeRecord,
   type MasterHRTempIdRecord,
+  type ModuleKey,
   type NewlyJoinedRecord,
   type RecruitmentPlanRecord,
   type RequestFormTemplateRecord,
@@ -90,6 +92,7 @@ import {
   type UserProfile,
   type UserRole,
 } from '../types/mobilization';
+import { isDepartmentOnlyUserProfile } from '../config/departmentModules';
 
 export const LOGIN_REQUIRED = false;
 
@@ -151,7 +154,19 @@ interface AppDataContextValue {
   switchDepartmentRole: (department: string, role: UserRole, displayName: string) => void;
   getDropdownOptions: (category: MasterDataCategory, preserveValue?: string) => string[];
   resolveAssignedSalt: (name: string) => string;
+  activateModuleData: (mod: ModuleKey) => void;
 }
+
+type LazyDataGroup =
+  | 'master_hr'
+  | 'sample'
+  | 'cv_lineup'
+  | 'department_directory'
+  | 'recruitment_plan'
+  | 'request_forms'
+  | 'manpower_request'
+  | 'activity_logs_full'
+  | 'users';
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
 
@@ -192,10 +207,22 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [enabledGroups, setEnabledGroups] = useState<Record<LazyDataGroup, boolean>>({
+    master_hr: false,
+    sample: false,
+    cv_lineup: false,
+    department_directory: false,
+    recruitment_plan: false,
+    request_forms: false,
+    manpower_request: false,
+    activity_logs_full: false,
+    users: false,
+  });
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
+    const safeMessage = type === 'error' ? formatFriendlyFirestoreError(message) : message;
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+    setToasts((prev) => [...prev.slice(-3), { id, type, message: safeMessage }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
@@ -257,7 +284,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         notify('error', formatFriendlyFirestoreError(err));
         if (!LOGIN_REQUIRED) {
-          setProfile(DEFAULT_OPEN_PROFILE);
+          setProfile({
+            ...DEFAULT_OPEN_PROFILE,
+            id: fbUser.uid,
+            uid: fbUser.uid,
+            email: fbUser.email || DEFAULT_OPEN_PROFILE.email,
+            displayName: fbUser.displayName || DEFAULT_OPEN_PROFILE.displayName,
+          });
         }
       } finally {
         setAuthReady(true);
@@ -293,6 +326,75 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     authReady &&
       (!LOGIN_REQUIRED || (uid && effectiveProfile && effectiveProfile.status === 'Active'))
   );
+  const isDeptOnlyUser = isDepartmentOnlyUserProfile(effectiveProfile);
+
+  const activateModuleData = useCallback(
+    (mod: ModuleKey) => {
+      const needed: LazyDataGroup[] = [];
+      if (mod === 'master_hr_record' || mod === 'recruitment_plan' || mod === 'request_forms') {
+        needed.push('master_hr');
+      }
+      if (mod === 'sample') {
+        needed.push('sample');
+      }
+      if (mod === 'cv_tracker' || mod === 'candidate_interview' || mod === 'reports') {
+        needed.push('cv_lineup');
+      }
+      if (
+        mod === 'recruitment_plan' ||
+        mod === 'master_hr_record' ||
+        mod === 'critical_position' ||
+        mod === 'reports'
+      ) {
+        needed.push('recruitment_plan');
+      }
+      if (mod === 'request_forms') {
+        needed.push('request_forms');
+      }
+      if (mod === 'manpower_request') {
+        needed.push('manpower_request');
+      }
+      if (
+        mod === 'department_directory' ||
+        mod === 'request_forms' ||
+        mod === 'manpower_request' ||
+        mod === 'users' ||
+        mod === 'settings'
+      ) {
+        needed.push('department_directory');
+      }
+      if (mod === 'activity_logs') {
+        needed.push('activity_logs_full');
+      }
+      if (mod === 'users') {
+        needed.push('users');
+      }
+      if (mod === 'dashboard' && isDeptOnlyUser) {
+        needed.push(
+          'master_hr',
+          'sample',
+          'cv_lineup',
+          'department_directory',
+          'recruitment_plan',
+          'request_forms',
+          'manpower_request'
+        );
+      }
+      if (needed.length === 0) return;
+      setEnabledGroups((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const g of needed) {
+          if (!next[g]) {
+            next[g] = true;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    },
+    [isDeptOnlyUser]
+  );
 
   // Attach bounded real-time Firestore listeners when authorized or in open-access mode
   useEffect(() => {
@@ -304,8 +406,17 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     setDataLoading(true);
     const unsubs: Array<() => void> = [];
 
+    let quotaToastShown = false;
     const onErr = (path: string) => (err: unknown) => {
-      notify('error', formatFriendlyFirestoreError(err));
+      if (path === 'candidates') {
+        setDataLoading(false);
+      }
+      const friendly = formatFriendlyFirestoreError(err);
+      const isQuotaErr = friendly.toLowerCase().includes('quota exceeded');
+      if (!isQuotaErr || !quotaToastShown) {
+        if (isQuotaErr) quotaToastShown = true;
+        notify('error', friendly);
+      }
       try {
         handleFirestoreError(err, OperationType.LIST, path);
       } catch {
@@ -320,30 +431,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           setCvTracker(snap.docs.map((d) => mapCVTrackerDoc(d.id, d.data() as Record<string, unknown>)));
         },
         onErr('cv_tracker')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'cv_lineup_history'), orderBy('createdAt', 'desc'), limit(2000)),
-        (snap) => {
-          setCvLineupHistory(
-            snap.docs.map((d) => mapCVLineupHistoryDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('cv_lineup_history')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'recruitment_plan'), orderBy('rowOrder', 'asc'), limit(1000)),
-        (snap) => {
-          setRecruitmentPlan(
-            snap.docs.map((d) => mapRecruitmentPlanDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('recruitment_plan')
       )
     );
 
@@ -405,138 +492,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'master_hr_employees'), orderBy('rowOrder', 'desc'), limit(3500)),
-        (snap) => {
-          setMasterHrEmployees(
-            snap.docs.map((d) => mapMasterHREmployeeDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('master_hr_employees')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'master_hr_temp_ids'), orderBy('rowOrder', 'desc'), limit(1500)),
-        (snap) => {
-          setMasterHrTempIds(
-            snap.docs.map((d) => mapMasterHRTempIdDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('master_hr_temp_ids')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'department_directory'), orderBy('rowOrder', 'asc'), limit(1000)),
-        (snap) => {
-          setDepartmentDirectory(
-            snap.docs.map((d) =>
-              mapDepartmentDirectoryDoc(d.id, d.data() as Record<string, unknown>)
-            )
-          );
-        },
-        onErr('department_directory')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'sample_tables'), orderBy('createdAt', 'asc'), limit(100)),
-        (snap) => {
-          setSampleTables(
-            snap.docs.map((d) => mapSampleTableDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('sample_tables')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'sample_rows'), orderBy('rowOrder', 'asc'), limit(2000)),
-        (snap) => {
-          setSampleRows(
-            snap.docs.map((d) => mapSampleRowDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('sample_rows')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'sample_document_templates'), orderBy('createdAt', 'desc'), limit(200)),
-        (snap) => {
-          setSampleDocumentTemplates(
-            snap.docs.map((d) => mapSampleDocumentTemplateDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('sample_document_templates')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'employee_requests'), orderBy('createdAt', 'desc'), limit(300)),
-        (snap) => {
-          setEmployeeRequests(
-            snap.docs.map((d) => mapEmployeeRequestDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('employee_requests')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'request_form_templates'), orderBy('createdAt', 'desc'), limit(150)),
-        (snap) => {
-          setRawRequestFormTemplates(
-            snap.docs.map((d) =>
-              mapRequestFormTemplateDoc(d.id, d.data() as Record<string, unknown>)
-            )
-          );
-        },
-        onErr('request_form_templates')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(150)),
-        (snap) => {
-          setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)));
-        },
-        onErr('activity_logs')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'import_jobs'), orderBy('createdAt', 'desc'), limit(40)),
-        (snap) => {
-          setImportJobs(snap.docs.map((d) => mapImportJobDoc(d.id, d.data() as Record<string, unknown>)));
-        },
-        onErr('import_jobs')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'manpower_requests'), orderBy('createdAt', 'desc'), limit(500)),
-        (snap) => {
-          setManpowerRequests(
-            snap.docs.map((d) => mapManpowerRequestDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('manpower_requests')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
         doc(db, 'system_settings', 'global'),
         (snap) => {
           if (snap.exists()) {
@@ -565,10 +520,238 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthorizedActive, notify]);
 
+  // Lazy group: Master HR Employees & Temp IDs (largest collections — only read when opened)
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.master_hr) return;
+    const onErr = (path: string) => (err: unknown) => {
+      notify('error', formatFriendlyFirestoreError(err));
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch {
+        // Logged by handleFirestoreError
+      }
+    };
+    const u1 = onSnapshot(
+      query(collection(db, 'master_hr_employees'), orderBy('rowOrder', 'desc'), limit(3500)),
+      (snap) => {
+        setMasterHrEmployees(
+          snap.docs.map((d) => mapMasterHREmployeeDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr('master_hr_employees')
+    );
+    const u2 = onSnapshot(
+      query(collection(db, 'master_hr_temp_ids'), orderBy('rowOrder', 'desc'), limit(1500)),
+      (snap) => {
+        setMasterHrTempIds(
+          snap.docs.map((d) => mapMasterHRTempIdDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr('master_hr_temp_ids')
+    );
+    return () => {
+      u1();
+      u2();
+    };
+  }, [isAuthorizedActive, enabledGroups.master_hr, notify]);
+
+  // Lazy group: Sample Tables, Rows & Document Templates
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.sample) return;
+    const onErr = (path: string) => (err: unknown) => {
+      notify('error', formatFriendlyFirestoreError(err));
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch {
+        // Logged
+      }
+    };
+    const u1 = onSnapshot(
+      query(collection(db, 'sample_tables'), orderBy('createdAt', 'asc'), limit(100)),
+      (snap) => {
+        setSampleTables(
+          snap.docs.map((d) => mapSampleTableDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr('sample_tables')
+    );
+    const u2 = onSnapshot(
+      query(collection(db, 'sample_rows'), orderBy('rowOrder', 'asc'), limit(2000)),
+      (snap) => {
+        setSampleRows(
+          snap.docs.map((d) => mapSampleRowDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr('sample_rows')
+    );
+    const u3 = onSnapshot(
+      query(collection(db, 'sample_document_templates'), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        setSampleDocumentTemplates(
+          snap.docs.map((d) => mapSampleDocumentTemplateDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr('sample_document_templates')
+    );
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, [isAuthorizedActive, enabledGroups.sample, notify]);
+
+  // Lazy group: CV Lineup History
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.cv_lineup) return;
+    const u = onSnapshot(
+      query(collection(db, 'cv_lineup_history'), orderBy('createdAt', 'desc'), limit(2000)),
+      (snap) => {
+        setCvLineupHistory(
+          snap.docs.map((d) => mapCVLineupHistoryDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    return u;
+  }, [isAuthorizedActive, enabledGroups.cv_lineup, notify]);
+
+  // Lazy group: Department Directory
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.department_directory) return;
+    const u = onSnapshot(
+      query(collection(db, 'department_directory'), orderBy('rowOrder', 'asc'), limit(1000)),
+      (snap) => {
+        setDepartmentDirectory(
+          snap.docs.map((d) =>
+            mapDepartmentDirectoryDoc(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    return u;
+  }, [isAuthorizedActive, enabledGroups.department_directory, notify]);
+
+  // Lazy group: Recruitment Plan (falls back to bundled seed until tab opens)
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.recruitment_plan) return;
+    const u = onSnapshot(
+      query(collection(db, 'recruitment_plan'), orderBy('rowOrder', 'asc'), limit(1000)),
+      (snap) => {
+        setRecruitmentPlan(
+          snap.docs.map((d) => mapRecruitmentPlanDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    return u;
+  }, [isAuthorizedActive, enabledGroups.recruitment_plan, notify]);
+
+  // Lazy group: Employee Requests & Request Form Templates
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.request_forms) return;
+    let quotaShown = false;
+    const onErr = (err: unknown) => {
+      const friendly = formatFriendlyFirestoreError(err);
+      const isQuota = friendly.toLowerCase().includes('quota exceeded');
+      if (!isQuota || !quotaShown) {
+        if (isQuota) quotaShown = true;
+        notify('error', friendly);
+      }
+    };
+    const u1 = onSnapshot(
+      query(collection(db, 'employee_requests'), orderBy('createdAt', 'desc'), limit(300)),
+      (snap) => {
+        setEmployeeRequests(
+          snap.docs.map((d) => mapEmployeeRequestDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      onErr
+    );
+    const u2 = onSnapshot(
+      query(collection(db, 'request_form_templates'), orderBy('createdAt', 'desc'), limit(150)),
+      (snap) => {
+        setRawRequestFormTemplates(
+          snap.docs.map((d) =>
+            mapRequestFormTemplateDoc(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+      },
+      onErr
+    );
+    return () => {
+      u1();
+      u2();
+    };
+  }, [isAuthorizedActive, enabledGroups.request_forms, notify]);
+
+  // Lazy group: Manpower Requests
+  useEffect(() => {
+    if (!isAuthorizedActive || !enabledGroups.manpower_request) return;
+    const u = onSnapshot(
+      query(collection(db, 'manpower_requests'), orderBy('createdAt', 'desc'), limit(500)),
+      (snap) => {
+        setManpowerRequests(
+          snap.docs.map((d) => mapManpowerRequestDoc(d.id, d.data() as Record<string, unknown>))
+        );
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    return u;
+  }, [isAuthorizedActive, enabledGroups.manpower_request, notify]);
+
+  // Activity Logs: limit(15) on boot for Dashboard recent list; limit(150) + import_jobs only when Activity Logs opens
+  useEffect(() => {
+    if (!isAuthorizedActive) return;
+    const logLimit = enabledGroups.activity_logs_full ? 150 : 15;
+    const uLogs = onSnapshot(
+      query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(logLimit)),
+      (snap) => {
+        setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)));
+      },
+      (err) => {
+        notify('error', formatFriendlyFirestoreError(err));
+      }
+    );
+    let uJobs: (() => void) | null = null;
+    if (enabledGroups.activity_logs_full) {
+      uJobs = onSnapshot(
+        query(collection(db, 'import_jobs'), orderBy('createdAt', 'desc'), limit(40)),
+        (snap) => {
+          setImportJobs(snap.docs.map((d) => mapImportJobDoc(d.id, d.data() as Record<string, unknown>)));
+        },
+        (err) => {
+          notify('error', formatFriendlyFirestoreError(err));
+        }
+      );
+    }
+    return () => {
+      uLogs();
+      if (uJobs) uJobs();
+    };
+  }, [isAuthorizedActive, enabledGroups.activity_logs_full, notify]);
+
   // One-time idempotent replacement of CV Tracker dataset with updated records
   useEffect(() => {
     if (!isAuthorizedActive || !effectiveProfile || !permissions.canDeleteRecords) {
       return;
+    }
+
+    const sentinelKey = `cv_tracker_sync_done_${CV_TRACKER_SYNC_JOB_ID}`;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(sentinelKey) === '1') {
+        return;
+      }
+    } catch {
+      // Ignore storage errors
     }
 
     let cancelled = false;
@@ -576,12 +759,24 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       if (!cvTrackerSyncPromise) {
         cvTrackerSyncPromise = (async () => {
           const alreadyDone = await hasCompletedCVTrackerSync(CV_TRACKER_SYNC_JOB_ID);
-          if (alreadyDone) return;
+          if (alreadyDone) {
+            try {
+              localStorage.setItem(sentinelKey, '1');
+            } catch {
+              // Ignore storage errors
+            }
+            return;
+          }
           if (!cancelled) setCvTrackerSyncing(true);
           const { CV_TRACKER_SEED_ROWS } = await import('../data/cvTrackerSeed');
           const res = await replaceCVTrackerDataset(effectiveProfile, CV_TRACKER_SEED_ROWS, {
             syncJobId: CV_TRACKER_SYNC_JOB_ID,
           });
+          try {
+            localStorage.setItem(sentinelKey, '1');
+          } catch {
+            // Ignore storage errors
+          }
           if (!res.alreadySynced && !cancelled) {
             notify(
               'success',
@@ -611,10 +806,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthorizedActive, effectiveProfile, permissions.canDeleteRecords, notify]);
 
-  // Users directory subscription strictly for Admins / Super Admins
+  // Users directory subscription strictly for Admins / Super Admins when Users module opens
   useEffect(() => {
-    if (!isAuthorizedActive || !permissions.canManageUsers) {
-      setUsersList([]);
+    if (!isAuthorizedActive || !permissions.canManageUsers || !enabledGroups.users) {
+      if (!permissions.canManageUsers) setUsersList([]);
       return;
     }
     const unsub = onSnapshot(
@@ -631,7 +826,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       }
     );
     return unsub;
-  }, [isAuthorizedActive, permissions.canManageUsers, notify]);
+  }, [isAuthorizedActive, permissions.canManageUsers, enabledGroups.users, notify]);
 
   const assignedSaltByNameMap = useMemo(
     () =>
@@ -738,8 +933,36 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     ]
   );
 
+  const officialDepartments = useMemo(() => {
+    const source =
+      departmentDirectory.length > 0 ? departmentDirectory : DEPARTMENT_DIRECTORY_SEED;
+    const list: string[] = [];
+    const seen = new Set<string>();
+    for (const row of source) {
+      const name = (row.department || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(name);
+      }
+    }
+    return list;
+  }, [departmentDirectory]);
+
   const getDropdownOptions = useCallback(
     (category: MasterDataCategory, preserveValue?: string): string[] => {
+      if (category === 'departments') {
+        const trimmed = (preserveValue || '').trim();
+        if (
+          trimmed &&
+          !officialDepartments.some((d) => d.toLowerCase() === trimmed.toLowerCase())
+        ) {
+          return [trimmed, ...officialDepartments];
+        }
+        return officialDepartments;
+      }
+
       const activeVals = masterData
         .filter((m) => m.category === category && m.active)
         .map((m) => m.value);
@@ -749,7 +972,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       }
       return activeVals;
     },
-    [masterData]
+    [masterData, officialDepartments]
   );
 
   const signInWithGoogle = useCallback(async () => {
@@ -819,6 +1042,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     switchDepartmentRole,
     getDropdownOptions,
     resolveAssignedSalt,
+    activateModuleData,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
