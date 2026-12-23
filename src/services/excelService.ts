@@ -589,6 +589,12 @@ export async function parseExcelWorkbook(
           droppedBackout: 0,
           status: 'Open',
           allowNegativeBalance: false,
+          nationalityRequirement: '',
+          yearsOfExperience: '',
+          genderPreference: '',
+          jobDescription: '',
+          educationRequirement: '',
+          trainingCertificates: '',
         };
 
         let explicitBalanceProvided = false;

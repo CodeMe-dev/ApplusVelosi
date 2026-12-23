@@ -36,8 +36,6 @@ import {
 import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
   buildCandidateFolderPath,
-  buildCandidateFolderProtocolUrl,
-  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
 } from '../utils/candidateFolder';
 import {
   isEmbeddedInIframe,
@@ -355,7 +353,6 @@ export function UnderprocessModule({
     Array<keyof CandidateBaseFields> | undefined
   >(undefined);
   const [showFolderSetup, setShowFolderSetup] = useState(false);
-  const [copiedFolderSetup, setCopiedFolderSetup] = useState(false);
   const [connectedRootName, setConnectedRootName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -382,7 +379,7 @@ export function UnderprocessModule({
     if (!picker || isEmbeddedInIframe()) {
       notify(
         'info',
-        'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab to connect folders, or use the 1-Click Explorer Setup below.'
+        'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab to connect folders.'
       );
       return;
     }
@@ -398,22 +395,8 @@ export function UnderprocessModule({
       if (err instanceof Error && err.name === 'AbortError') return;
       notify(
         'error',
-        'Browser preview iframe blocks direct folder picking; use the 1-Click Explorer Setup command or open in a full browser tab.'
+        'Browser preview iframe blocks direct folder picking; open in a full Chrome/Edge tab to connect local folders.'
       );
-    }
-  }
-
-  async function handleCopyFolderOpenerSetup() {
-    try {
-      await navigator.clipboard.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND);
-      setCopiedFolderSetup(true);
-      setTimeout(() => setCopiedFolderSetup(false), 2500);
-      notify(
-        'success',
-        'Copied 1-time Folder Opener command! Paste once in Windows PowerShell (Win + X → Terminal / PowerShell) — no admin needed.'
-      );
-    } catch {
-      notify('error', 'Clipboard access was blocked by the browser.');
     }
   }
 
@@ -1137,20 +1120,21 @@ export function UnderprocessModule({
       }
       case 'candidateFolder':
         return (
-          <a
-            href={buildCandidateFolderProtocolUrl(
-              buildCandidateFolderPath(c.department, c.name)
-            )}
-            onClick={(e) => e.stopPropagation()}
-            title={`Open in Windows File Explorer: ${buildCandidateFolderPath(
-              c.department,
-              c.name
-            )}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded"
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const p = buildCandidateFolderPath(c.department, c.name);
+              void navigator.clipboard?.writeText(p).then(() => {
+                notify('success', `Copied folder path: ${p}`);
+              });
+            }}
+            title={`Copy folder path: ${buildCandidateFolderPath(c.department, c.name)}`}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
           >
-            <FolderOpen className="w-3 h-3" />
-            <span>Open</span>
-          </a>
+            <Copy className="w-3 h-3" />
+            <span>Copy Path</span>
+          </button>
         );
       case 'alerts':
         return alerts.length > 0 ? (
@@ -1208,7 +1192,7 @@ export function UnderprocessModule({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                1-Click Folder Setup
+                Connect Local Folder
               </button>
               <div className="relative">
                 <button
@@ -1296,51 +1280,26 @@ export function UnderprocessModule({
         </div>
 
         {!isDepartmentOnlyUser && showFolderSetup && (
-          <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2.5">
+          <div className="p-3.5 bg-[#FFF4ED] border border-[#FFD2B3] rounded-lg text-xs text-[#7C2D12] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold">
-                Enable 1-Click Windows File Explorer Folder Open &amp; Transfer (No Admin Needed)
+                Browser Folder Connection (No PowerShell / No Registry Needed)
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleConnectRecruitmentOOKRoot()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#FFD2B3] rounded-lg cursor-pointer"
-                  title="Optional (Chrome/Edge tab): Select \\KSA-VFS-01\Recruitment OOK once to auto-transfer folders silently on stage moves"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
-                  {connectedRootName
-                    ? `Connected: "${connectedRootName}"`
-                    : 'Connect "Recruitment OOK" Folder'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyFolderOpenerSetup()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
-                >
-                  {copiedFolderSetup ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedFolderSetup ? 'Copied! Paste in PowerShell' : 'Copy 1-Time Setup Command'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => void handleConnectRecruitmentOOKRoot()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#FFD2B3] rounded-lg cursor-pointer"
+                title="Select your synced Drive / Recruitment folder in Chrome/Edge to auto-create subfolders when moving stages"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
+                {connectedRootName
+                  ? `Connected: "${connectedRootName}"`
+                  : 'Connect "Recruitment OOK" Folder'}
+              </button>
             </div>
             <p className="text-[11px] text-[#323233] leading-relaxed">
-              Chrome and Edge block direct <code className="font-mono font-semibold">file://</code>{' '}
-              links from web apps. Paste the 1-time command into <strong>Windows PowerShell</strong>{' '}
-              (<strong>Win + X</strong> → <strong>Terminal / PowerShell</strong> → right-click →{' '}
-              <strong>Enter</strong>). After that, 1-click Explorer actions automatically create &amp;
-              transfer folders across{' '}
-              <code className="font-mono font-semibold">
-                %USERPROFILE%\ApplusGlobal\Recruitment Team - Documents\CV Pipeline
-              </code>{' '}
-              (auto-created if missing) →{' '}
-              <code className="font-mono font-semibold">4. Mobilization</code> (with{' '}
-              <span className="font-mono">{UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}</span>) →{' '}
-              <code className="font-mono font-semibold">5. Joined Candidates</code> /{' '}
-              <code className="font-mono font-semibold">6. Rejected Candidates</code>.
+              Connect your synced folder directly in Chrome/Edge (full tab) to auto-organize candidate subfolders:{' '}
+              <span className="font-mono">{UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}</span>.
             </p>
           </div>
         )}
@@ -1796,12 +1755,8 @@ export function UnderprocessModule({
             role="dialog"
             aria-modal="true"
             aria-labelledby="dept-underprocess-modal-title"
-            onClick={() => setDeptPreviewCandidate(null)}
           >
-            <div
-              className="w-full max-w-xl bg-white border border-[#E3E3E3] rounded-2xl shadow-2xl overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="w-full max-w-xl bg-white border border-[#E3E3E3] rounded-2xl shadow-2xl overflow-hidden">
               <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">

@@ -379,14 +379,8 @@ export function DepartmentFormEditorModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Modal Header */}
         <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">

@@ -1554,14 +1554,8 @@ export function DepartmentFormTables({
 
       {/* Inline Table Row Editor Modal */}
       {editingRow && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => !savingRow && setEditingRow(null)}
-        >
-          <div
-            className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E3E3E3] bg-[#FAFAFA]">
               <div>
                 <div className="flex items-center gap-2">

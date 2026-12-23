@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
+  Copy,
   Download,
   FolderOpen,
   RotateCcw,
@@ -18,7 +19,6 @@ import {
 import type { CandidateHistoryEntry, ClosedApplicantRecord } from '../types/mobilization';
 import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
-  buildCandidateFolderProtocolUrl,
   buildRejectedCandidateFolderPath,
 } from '../utils/candidateFolder';
 import {
@@ -286,20 +286,24 @@ export function ClosedApplicantModule({
                       {c.isReopened ? 'Reopened' : c.finalStatus || 'Closed'}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <a
-                        href={buildCandidateFolderProtocolUrl(
-                          buildRejectedCandidateFolderPath(c.department, c.name)
-                        )}
-                        onClick={(e) => e.stopPropagation()}
-                        title={`Open Rejected Candidates folder: ${buildRejectedCandidateFolderPath(
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const p = buildRejectedCandidateFolderPath(c.department, c.name);
+                          void navigator.clipboard?.writeText(p).then(() => {
+                            notify('success', `Copied folder path: ${p}`);
+                          });
+                        }}
+                        title={`Copy Rejected Candidates folder path: ${buildRejectedCandidateFolderPath(
                           c.department,
                           c.name
                         )}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
                       >
-                        <FolderOpen className="w-3 h-3" />
-                        <span>Open</span>
-                      </a>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Path</span>
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-[#991B1B] max-w-xs truncate">
                       {c.closureReason}

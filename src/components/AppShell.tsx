@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   BarChart3,
@@ -6,6 +6,7 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -14,6 +15,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FolderKanban,
+  FolderOpen,
   IdCard,
   LayoutDashboard,
   LogOut,
@@ -45,6 +47,7 @@ import {
   isCandidateInInterviewQueue,
   isCVTrackerAvailableForDepartmentPipeline,
   resolveCandidateInterviewMode,
+  resolveCandidateInterviewQueueStatus,
   resolveCandidateInterviewType,
   type ModuleKey,
 } from '../types/mobilization';
@@ -56,8 +59,15 @@ import {
   PENDING_RECRUITMENT_MOBILIZATION_STATUS,
   isPendingDeptInterviewArrangement,
 } from '../services/firestoreService';
+import {
+  buildInterviewAlertItem,
+  computeInterview2hAlerts,
+  INTERVIEW_REMINDER_GRACE_PAST_MINUTES,
+  INTERVIEW_REMINDER_WINDOW_MINUTES,
+} from '../utils/interviewReminders';
 import { computeProbationAlerts } from '../utils/probationReminders';
 import { ApplusLogo, ApplusMark } from './ApplusLogo';
+import { SharedLinksModal } from './SharedLinksModal';
 
 interface AppShellProps {
   activeModule: ModuleKey;
@@ -132,9 +142,16 @@ export function AppShell({
   const [globalQuery, setGlobalQuery] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [sharedLinksOpen, setSharedLinksOpen] = useState(false);
 
   const userDept = (profile?.department || '').trim();
   const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
+
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const recruitmentNotifications = useMemo(() => {
     if (isDepartmentOnlyUser) return [];
@@ -179,6 +196,41 @@ export function AppShell({
     return items;
   }, [cvTracker, isDepartmentOnlyUser]);
 
+  const interview2hAlerts = useMemo(() => {
+    if (isDepartmentOnlyUser) return [];
+    return computeInterview2hAlerts(cvTracker, new Date(clockMs)).due;
+  }, [cvTracker, isDepartmentOnlyUser, clockMs]);
+
+  const deptInterview2hAlerts = useMemo(() => {
+    if (!isDepartmentOnlyUser || !userDept) return [];
+    const now = new Date(clockMs);
+    const lineupDeptsByCandidate = new Map<string, string[]>();
+    for (const entry of cvLineupHistory) {
+      const list = lineupDeptsByCandidate.get(entry.cvTrackerId);
+      if (list) list.push(entry.department);
+      else lineupDeptsByCandidate.set(entry.cvTrackerId, [entry.department]);
+    }
+    const items = [];
+    for (const cv of cvTracker) {
+      if (!isCandidateInInterviewQueue(cv)) continue;
+      if (resolveCandidateInterviewQueueStatus(cv) !== 'Confirmed') continue;
+      const matchedDept = matchesDepartmentListScope(cv.departments, userDept);
+      const matchedLineup = (lineupDeptsByCandidate.get(cv.id) ?? []).some((d) =>
+        matchesDepartmentScope(d, userDept)
+      );
+      if (!matchedDept && !matchedLineup) continue;
+      const alertItem = buildInterviewAlertItem(cv, now);
+      if (!alertItem) continue;
+      if (
+        alertItem.diffMinutes <= INTERVIEW_REMINDER_WINDOW_MINUTES &&
+        alertItem.diffMinutes >= -INTERVIEW_REMINDER_GRACE_PAST_MINUTES
+      ) {
+        items.push(alertItem);
+      }
+    }
+    return items.sort((a, b) => a.scheduledStart.getTime() - b.scheduledStart.getTime());
+  }, [cvTracker, cvLineupHistory, isDepartmentOnlyUser, userDept, clockMs]);
+
   const probationAlerts = useMemo(() => {
     if (isDepartmentOnlyUser) return [];
     const empSource =
@@ -195,7 +247,9 @@ export function AppShell({
     return computeProbationAlerts(empSource).due;
   }, [masterHrEmployees, isDepartmentOnlyUser]);
 
-  const totalNotificationCount = recruitmentNotifications.length + probationAlerts.length;
+  const totalNotificationCount = isDepartmentOnlyUser
+    ? deptInterview2hAlerts.length
+    : recruitmentNotifications.length + probationAlerts.length + interview2hAlerts.length;
 
   const visibleNavItems = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
@@ -1020,10 +1074,12 @@ export function AppShell({
             )}
           </div>
 
-          {/* Right Actions: Recruitment Alerts, Import Excel & User Profile */}
+          {/* Right Actions: Alerts, Shared Folders, Import Excel & User Profile */}
           <div className="flex items-center gap-3 shrink-0">
-            {!isDepartmentOnlyUser &&
-              isModuleVisibleForProfile('cv_tracker', profile, settings.navAccessJson) && (
+            {((!isDepartmentOnlyUser &&
+              isModuleVisibleForProfile('cv_tracker', profile, settings.navAccessJson)) ||
+              (isDepartmentOnlyUser &&
+                isModuleVisibleForProfile('candidate_interview', profile, settings.navAccessJson))) && (
               <div className="relative">
                 <button
                   type="button"
@@ -1031,8 +1087,12 @@ export function AppShell({
                     setNotifMenuOpen((o) => !o);
                     setProfileMenuOpen(false);
                   }}
-                  aria-label="Recruitment Notifications"
-                  title="Department Requests & 15-Day Probation Alerts"
+                  aria-label={isDepartmentOnlyUser ? 'Department Interview Notifications' : 'Recruitment Notifications'}
+                  title={
+                    isDepartmentOnlyUser
+                      ? 'Upcoming Interviews Starting Within 2 Hours'
+                      : '2-Hour Interview Reminders, Probation Alerts & Department Requests'
+                  }
                   className={`relative p-2 rounded-lg border transition-colors cursor-pointer ${
                     totalNotificationCount > 0
                       ? 'bg-[#FFF4ED] border-[#FFD2B3] text-[#C84D00] hover:bg-[#FFE6D5]'
@@ -1051,7 +1111,9 @@ export function AppShell({
                   <div className="absolute right-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#E3E3E3] rounded-xl shadow-xl z-50 overflow-hidden">
                     <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-[#E3E3E3] flex items-center justify-between">
                       <span className="text-xs font-bold text-[#111111]">
-                        Notifications ({totalNotificationCount})
+                        {isDepartmentOnlyUser
+                          ? `Interview Alerts (${totalNotificationCount})`
+                          : `Notifications (${totalNotificationCount})`}
                       </span>
                       <button
                         type="button"
@@ -1066,10 +1128,71 @@ export function AppShell({
                     </div>
                     {totalNotificationCount === 0 ? (
                       <p className="px-4 py-6 text-xs text-center text-[#64748B]">
-                        No pending interview requests or 15-day probation alerts.
+                        {isDepartmentOnlyUser
+                          ? 'No interviews starting within the next 2 hours.'
+                          : 'No pending interview reminders, arrange requests, or 15-day probation alerts.'}
                       </p>
+                    ) : isDepartmentOnlyUser ? (
+                      <div className="divide-y divide-[#F1F5F9] max-h-80 overflow-y-auto">
+                        {deptInterview2hAlerts.map((alert) => (
+                          <button
+                            key={`dept-int-2h-${alert.record.id}`}
+                            type="button"
+                            onClick={() => {
+                              setNotifMenuOpen(false);
+                              onQuickSelectCandidate(
+                                'candidate_interview',
+                                `__interview_details__:${alert.record.id}`
+                              );
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 bg-[#FFFBF7] hover:bg-[#FFF4ED] transition-colors flex items-start gap-2.5 cursor-pointer"
+                          >
+                            <CalendarClock className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#111111] truncate">
+                                {alert.record.candidateName}{' '}
+                                <span className="font-semibold text-[#C84D00]">
+                                  ({alert.stageType})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-[#7C2D12] mt-0.5">
+                                {alert.dateFormatted} at {alert.startTimeFormatted} ({alert.mode}) ·{' '}
+                                <strong>{alert.countdownLabel}</strong> (view details)
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     ) : (
                       <div className="divide-y divide-[#F1F5F9] max-h-80 overflow-y-auto">
+                        {interview2hAlerts.map((alert) => (
+                          <button
+                            key={`rec-int-2h-${alert.record.id}`}
+                            type="button"
+                            onClick={() => {
+                              setNotifMenuOpen(false);
+                              onQuickSelectCandidate(
+                                'candidate_interview',
+                                `__interview_2h__:${alert.record.id}`
+                              );
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 bg-[#FFF8F3] hover:bg-[#FFEFE2] transition-colors flex items-start gap-2.5 cursor-pointer"
+                          >
+                            <CalendarClock className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#111111] truncate">
+                                {alert.record.candidateName}{' '}
+                                <span className="font-semibold text-[#C84D00]">
+                                  ({alert.departmentLabel})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-[#7C2D12] mt-0.5">
+                                {alert.stageType} · {alert.startTimeFormatted} ·{' '}
+                                <strong>{alert.countdownLabel}</strong> (send email &amp; CC team)
+                              </p>
+                            </div>
+                          </button>
+                        ))}
                         {probationAlerts.map((alert) => (
                           <button
                             key={`prob-${alert.record.id}`}
@@ -1126,6 +1249,22 @@ export function AppShell({
                   </div>
                 )}
               </div>
+            )}
+
+            {!isDepartmentOnlyUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSharedLinksOpen(true);
+                  setNotifMenuOpen(false);
+                  setProfileMenuOpen(false);
+                }}
+                title="Open Recruitment Shared Folders & Quick Links"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#111111] bg-white hover:bg-[#FFF4ED] border border-[#E3E3E3] hover:border-[#FF6900] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
+                <span className="hidden sm:inline">Shared Folders</span>
+              </button>
             )}
 
             {permissions.canImportExcel && (
@@ -1261,6 +1400,12 @@ export function AppShell({
             </div>
           ))}
         </div>
+      )}
+      {!isDepartmentOnlyUser && (
+        <SharedLinksModal
+          isOpen={sharedLinksOpen}
+          onClose={() => setSharedLinksOpen(false)}
+        />
       )}
     </div>
   );

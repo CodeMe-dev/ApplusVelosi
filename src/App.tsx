@@ -20,6 +20,7 @@ import {
   getAllowedModulesForProfile,
   isDepartmentOnlyUserProfile,
 } from './config/departmentModules';
+import { CandidateApplicationPortal } from './components/CandidateApplicationPortal';
 import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExcelImportModal } from './components/ExcelImportModal';
@@ -53,6 +54,7 @@ function AuthenticatedWorkspace() {
     signInWithGoogle,
     signOutUser,
     activateModuleData,
+    exitPublicApplyPortal,
   } = useAppData();
 
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
@@ -69,10 +71,16 @@ function AuthenticatedWorkspace() {
     const params = new URLSearchParams(window.location.search);
     return params.get('portal') === 'request';
   });
+  const [standaloneApplyPortal, setStandaloneApplyPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('portal') === 'apply' || params.get('apply') === '1';
+  });
 
   useEffect(() => {
+    if (standaloneApplyPortal) return;
     activateModuleData(standaloneRequestPortal ? 'request_forms' : activeModule);
-  }, [activeModule, standaloneRequestPortal, activateModuleData]);
+  }, [activeModule, standaloneRequestPortal, standaloneApplyPortal, activateModuleData]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [selectedJumpOptions, setSelectedJumpOptions] = useState<{
@@ -287,7 +295,29 @@ function AuthenticatedWorkspace() {
     );
   }
 
-  // 3b. Standalone Employee Request Web Page (?portal=request or preview mode)
+  // 3b. Standalone Online Candidate Application Portal (?portal=apply or preview mode)
+  if (standaloneApplyPortal) {
+    return (
+      <CandidateApplicationPortal
+        standalone
+        onExitStandalone={() => {
+          exitPublicApplyPortal();
+          setStandaloneApplyPortal(false);
+          setActiveModule('cv_tracker');
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('portal') === 'apply' || url.searchParams.has('apply')) {
+              url.searchParams.delete('portal');
+              url.searchParams.delete('apply');
+              window.history.replaceState({}, '', url.toString());
+            }
+          }
+        }}
+      />
+    );
+  }
+
+  // 3c. Standalone Employee Request Web Page (?portal=request or preview mode)
   if (standaloneRequestPortal) {
     return (
       <EmployeeRequestPortal

@@ -404,15 +404,6 @@ export function CVFitEvaluatorModal({
     };
   }, [isOpen, initialTab, initialFile, initialFileName, candidateId, positionApplied, department]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
-
   const selectedCriteria = useMemo(
     () =>
       selectedCriteriaId === INDUSTRY_STANDARD_SENTINEL
@@ -765,14 +756,8 @@ export function CVFitEvaluatorModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-[#E3E3E3] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
+      <div className="w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-[#E3E3E3] flex flex-col overflow-hidden">
         <input
           ref={resumeInputRef}
           type="file"
@@ -1790,6 +1775,17 @@ export function CVFitEvaluatorModal({
               )}
             </div>
           )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-2.5 bg-[#FAFAFA] border-t border-[#E3E3E3] flex items-center justify-end shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F4F4F5] border border-[#D4D4D8] rounded-lg cursor-pointer"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>

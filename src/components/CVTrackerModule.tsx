@@ -42,8 +42,6 @@ import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
   buildCVPipelineFolderPath,
   buildCandidateFolderPath,
-  buildCandidateFolderProtocolUrl,
-  buildCandidateFolderTransferProtocolUrl,
   sanitizeFolderSegment,
   sanitizeLocalFileName,
 } from '../utils/candidateFolder';
@@ -134,6 +132,14 @@ import {
   parseDepartmentList,
 } from '../utils/textFormat';
 import { prepareResumePayload } from '../utils/resumePayloadPrep';
+import {
+  addMinutesToHm,
+  getLocalCurrentHm,
+  getLocalTodayYmd,
+  toInputDateYmd,
+  toInputTimeHm,
+} from '../utils/interviewReminders';
+import { CandidateAttachmentQuickBar } from './CandidateAttachmentQuickBar';
 
 interface CVTrackerModuleProps {
   initialSelectedId?: string | null;
@@ -399,6 +405,15 @@ export function CVTrackerModule({
     resolveAssignedSalt,
   } = useAppData();
 
+  const onlineApplyUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '?portal=apply';
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('portal', 'apply');
+    return url.toString();
+  }, []);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
@@ -409,6 +424,8 @@ export function CVTrackerModule({
   const [mobilizationFilter, setMobilizationFilter] = useState('');
   const [lineupFilter, setLineupFilter] = useState('');
   const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | 'pending_review'>('all');
+  const [onlineAppsOnlyFilter, setOnlineAppsOnlyFilter] = useState(false);
+  const [copiedApplyLink, setCopiedApplyLink] = useState(false);
   const [page, setPage] = useState(1);
 
   const userDept = (profile?.department || '').trim().toLowerCase();
@@ -467,14 +484,25 @@ export function CVTrackerModule({
   );
 
   const openDeptInterviewLineupModal = (record: CVTrackerRecord) => {
+    const existingDate = toInputDateYmd(
+      record.deptInterviewDate || record.interviewScheduledDate
+    );
+    const existingStart = toInputTimeHm(record.timeStart);
+    const existingEnd = toInputTimeHm(record.timeEnd);
+    const resolvedDate = existingDate || getLocalTodayYmd();
+    const resolvedStart = existingDate
+      ? existingStart || getLocalCurrentHm()
+      : getLocalCurrentHm();
+    const resolvedEnd = existingDate
+      ? existingEnd || addMinutesToHm(resolvedStart, 30)
+      : addMinutesToHm(resolvedStart, 30);
+
     setInterviewLineupRecord(record);
     setInterviewLineupType(resolveCandidateInterviewType(record) || 'Internal Interview');
     setInterviewLineupClientName(record.interviewClientName || '');
-    setInterviewLineupDate(
-      record.deptInterviewDate || record.interviewScheduledDate || new Date().toISOString().slice(0, 10)
-    );
-    setInterviewLineupTimeStart(record.timeStart || '10:00');
-    setInterviewLineupTimeEnd(record.timeEnd || '');
+    setInterviewLineupDate(resolvedDate);
+    setInterviewLineupTimeStart(resolvedStart);
+    setInterviewLineupTimeEnd(resolvedEnd);
     setInterviewLineupMode(
       resolveCandidateInterviewMode(record) ||
         (isPendingDeptInterviewArrangement(record)
@@ -1214,6 +1242,13 @@ export function CVTrackerModule({
     ).length;
   }, [isDepartmentOnlyUser, kpiBaseRows]);
 
+  const onlineApplicationCount = useMemo(() => {
+    if (isDepartmentOnlyUser) return 0;
+    return kpiBaseRows.filter(
+      (r) => Boolean(r.onlineApplication) || r.sourceAgent === 'Online Application Form'
+    ).length;
+  }, [isDepartmentOnlyUser, kpiBaseRows]);
+
 
 
   const activeCandidateLineups = useMemo(
@@ -1338,6 +1373,9 @@ export function CVTrackerModule({
         if (reviewStatusFilter === 'pending_review') {
           if (r.mobilizedCandidateId || !isRecruitmentCvReviewPending(r)) return false;
         }
+        if (onlineAppsOnlyFilter) {
+          if (!r.onlineApplication && r.sourceAgent !== 'Online Application Form') return false;
+        }
         const rowLineups = lineupByCandidateId.get(r.id) ?? [];
         if (lineupFilter) {
           if (lineupFilter === '__has_lineups__' && rowLineups.length === 0) return false;
@@ -1391,6 +1429,7 @@ export function CVTrackerModule({
     mobilizationFilter,
     lineupFilter,
     reviewStatusFilter,
+    onlineAppsOnlyFilter,
     profile?.department,
     profile?.role,
     isDepartmentOnlyUser,
@@ -1421,7 +1460,8 @@ export function CVTrackerModule({
       offerStatusFilter ||
       mobilizationFilter ||
       lineupFilter ||
-      reviewStatusFilter !== 'all'
+      reviewStatusFilter !== 'all' ||
+      onlineAppsOnlyFilter
   );
 
   function clearFilters() {
@@ -1435,6 +1475,7 @@ export function CVTrackerModule({
     setMobilizationFilter('');
     setLineupFilter('');
     setReviewStatusFilter('all');
+    setOnlineAppsOnlyFilter(false);
   }
 
   function toggleColumn(key: keyof CVTrackerBaseFields) {
@@ -1912,8 +1953,15 @@ export function CVTrackerModule({
     );
   }
 
-  async function openCandidateFolderForRecord(row: CVTrackerRecord) {
-    if (isDepartmentOnlyUser && !docSummaryMap[row.id]?.hasResume) {
+  async function openCandidateFolderForRecord(
+    row: CVTrackerRecord,
+    options?: { allowWithoutLocalResume?: boolean }
+  ) {
+    if (
+      isDepartmentOnlyUser &&
+      !options?.allowWithoutLocalResume &&
+      !docSummaryMap[row.id]?.hasResume
+    ) {
       return;
     }
     setFolderTarget(row);
@@ -3395,6 +3443,39 @@ export function CVTrackerModule({
           )}
 
           {!isDepartmentOnlyUser && (
+            <div className="inline-flex items-center rounded-lg border border-[#E3E3E3] bg-white overflow-hidden">
+              <a
+                href={onlineApplyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#111111] hover:bg-[#FFFBF7] cursor-pointer"
+                title="Open Candidate Online Application Form in a new tab (?portal=apply)"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#FF6900]" />
+                Online Apply Form
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(onlineApplyUrl);
+                  setCopiedApplyLink(true);
+                  setTimeout(() => setCopiedApplyLink(false), 2200);
+                  notify('success', 'Candidate Online Application link copied to clipboard.');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#475569] hover:text-[#111111] hover:bg-[#F6F6F6] border-l border-[#E3E3E3] cursor-pointer"
+                title="Copy shareable candidate application URL (?portal=apply)"
+              >
+                {copiedApplyLink ? (
+                  <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{copiedApplyLink ? 'Copied' : 'Copy Link'}</span>
+              </button>
+            </div>
+          )}
+
+          {!isDepartmentOnlyUser && (
             <button
               type="button"
               onClick={() =>
@@ -3927,6 +4008,21 @@ export function CVTrackerModule({
                   Needs CV Review ({pendingCvReviewCount})
                 </button>
               )}
+
+              {!isDepartmentOnlyUser && (onlineApplicationCount > 0 || onlineAppsOnlyFilter) && (
+                <button
+                  type="button"
+                  onClick={() => setOnlineAppsOnlyFilter((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded border cursor-pointer transition-colors ${
+                    onlineAppsOnlyFilter
+                      ? 'bg-[#FF6900] text-[#18181B] border-[#E55E00]'
+                      : 'bg-[#FFF4ED] text-[#9A3412] border-[#FFD2B3] hover:bg-[#FFE6D5]'
+                  }`}
+                >
+                  <FileText className="w-3 h-3" />
+                  Online Applications ({onlineApplicationCount})
+                </button>
+              )}
             </div>
 
             {hasActiveFilters && (
@@ -4116,6 +4212,26 @@ export function CVTrackerModule({
                                     {dept}
                                   </span>
                                 ))}
+                              </div>
+                            ) : col.key === 'candidateName' ? (
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="truncate">{str || '—'}</span>
+                                {row.onlineApplication && (
+                                  <span
+                                    className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-[#FFF4ED] text-[#C84D00] border border-[#FFD2B3] rounded shrink-0"
+                                    title="Submitted via Online Candidate Application Form"
+                                  >
+                                    Online
+                                  </span>
+                                )}
+                                {row.onlineApplication?.aramcoBlockedStatus === 'Yes' && (
+                                  <span
+                                    className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] rounded shrink-0"
+                                    title="Candidate declared Aramco system block/issue"
+                                  >
+                                    Blocked
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               str || <span className="text-[#CBD5E1]">—</span>
@@ -5086,20 +5202,6 @@ export function CVTrackerModule({
                                     </code>
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
-                                    <a
-                                      href={buildCandidateFolderProtocolUrl(
-                                        buildCVPipelineFolderPath(
-                                          getPrimaryDepartment(formState.departments),
-                                          formState.candidateName
-                                        )
-                                      )}
-                                      target="_top"
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
-                                      title="Open candidate CV Pipeline folder in Windows File Explorer (auto-creates CV Pipeline & subfolders if missing)"
-                                    >
-                                      <ExternalLink className="w-3 h-3" />
-                                      Open Folder
-                                    </a>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -5257,26 +5359,10 @@ export function CVTrackerModule({
                                 </button>
                               </div>
                             </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#FDE68A]">
+                            <div className="pt-1 border-t border-[#FDE68A]">
                               <span className="text-[10px] text-[#78350F]">
                                 Subfolders: {UNDERPROCESS_CANDIDATE_SUBFOLDERS.join(', ')}
                               </span>
-                              <a
-                                href={buildCandidateFolderTransferProtocolUrl({
-                                  fromPath: buildCVPipelineFolderPath(
-                                    getPrimaryDepartment(editingRecord.departments) || 'General',
-                                    editingRecord.candidateName
-                                  ),
-                                  toPath: buildCandidateFolderPath(
-                                    getPrimaryDepartment(editingRecord.departments) || 'General',
-                                    editingRecord.candidateName
-                                  ),
-                                  subfolders: UNDERPROCESS_CANDIDATE_SUBFOLDERS,
-                                })}
-                                className="text-[11px] font-semibold text-[#C84D00] hover:underline shrink-0"
-                              >
-                                Move Network Folder via Explorer (1-Click)
-                              </a>
                             </div>
                           </div>
                         )}
@@ -6365,6 +6451,15 @@ export function CVTrackerModule({
               </p>
             </div>
 
+            <CandidateAttachmentQuickBar
+              record={interviewLineupRecord}
+              docSummary={docSummaryMap[interviewLineupRecord.id]}
+              onPreviewResume={(rec) => void openReviewResumeForRecord(rec)}
+              onOpenFolderModal={(rec) =>
+                void openCandidateFolderForRecord(rec, { allowWithoutLocalResume: true })
+              }
+            />
+
             <div className="space-y-3">
               {/* Interview Stage / Type */}
               <div>
@@ -6479,7 +6574,12 @@ export function CVTrackerModule({
                     id="dept-interview-start"
                     type="time"
                     value={interviewLineupTimeStart}
-                    onChange={(e) => setInterviewLineupTimeStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setInterviewLineupTimeStart(nextStart);
+                      const autoEnd = addMinutesToHm(nextStart, 30);
+                      if (autoEnd) setInterviewLineupTimeEnd(autoEnd);
+                    }}
                     className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>

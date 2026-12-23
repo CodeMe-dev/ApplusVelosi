@@ -11,6 +11,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -155,6 +156,7 @@ interface AppDataContextValue {
   getDropdownOptions: (category: MasterDataCategory, preserveValue?: string) => string[];
   resolveAssignedSalt: (name: string) => string;
   activateModuleData: (mod: ModuleKey) => void;
+  exitPublicApplyPortal: () => void;
 }
 
 type LazyDataGroup =
@@ -218,6 +220,15 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     activity_logs_full: false,
     users: false,
   });
+  const [isPublicApplyPortal, setIsPublicApplyPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('portal') === 'apply' || params.get('apply') === '1';
+  });
+
+  const exitPublicApplyPortal = useCallback(() => {
+    setIsPublicApplyPortal(false);
+  }, []);
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
     const safeMessage = type === 'error' ? formatFriendlyFirestoreError(message) : message;
@@ -356,6 +367,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       }
       if (
         mod === 'department_directory' ||
+        mod === 'candidate_interview' ||
         mod === 'request_forms' ||
         mod === 'manpower_request' ||
         mod === 'users' ||
@@ -401,6 +413,41 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     if (!isAuthorizedActive) {
       setDataLoading(false);
       return;
+    }
+
+    if (isPublicApplyPortal) {
+      setDataLoading(false);
+      let cancelled = false;
+      void Promise.all([
+        getDocs(query(collection(db, 'master_data'), limit(300))).catch(() => null),
+        getDocs(query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500))).catch(
+          () => null
+        ),
+        getDocs(query(collection(db, 'cv_tracker'), orderBy('srNo', 'desc'), limit(3000))).catch(
+          () => null
+        ),
+      ]).then(([masterSnap, critSnap, trackerSnap]) => {
+        if (cancelled) return;
+        if (masterSnap) {
+          const items = masterSnap.docs
+            .map((d) => mapMasterDataDoc(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.value.localeCompare(b.value));
+          setMasterData(items);
+        }
+        if (critSnap) {
+          setRawCriticalPositions(
+            critSnap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        }
+        if (trackerSnap) {
+          setCvTracker(
+            trackerSnap.docs.map((d) => mapCVTrackerDoc(d.id, d.data() as Record<string, unknown>))
+          );
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     setDataLoading(true);
@@ -518,7 +565,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [isAuthorizedActive, notify]);
+  }, [isAuthorizedActive, isPublicApplyPortal, notify]);
 
   // Lazy group: Master HR Employees & Temp IDs (largest collections — only read when opened)
   useEffect(() => {
@@ -710,7 +757,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   // Activity Logs: limit(15) on boot for Dashboard recent list; limit(150) + import_jobs only when Activity Logs opens
   useEffect(() => {
-    if (!isAuthorizedActive) return;
+    if (!isAuthorizedActive || isPublicApplyPortal) return;
     const logLimit = enabledGroups.activity_logs_full ? 150 : 15;
     const uLogs = onSnapshot(
       query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(logLimit)),
@@ -737,11 +784,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       uLogs();
       if (uJobs) uJobs();
     };
-  }, [isAuthorizedActive, enabledGroups.activity_logs_full, notify]);
+  }, [isAuthorizedActive, isPublicApplyPortal, enabledGroups.activity_logs_full, notify]);
 
   // One-time idempotent replacement of CV Tracker dataset with updated records
   useEffect(() => {
-    if (!isAuthorizedActive || !effectiveProfile || !permissions.canDeleteRecords) {
+    if (!isAuthorizedActive || isPublicApplyPortal || !effectiveProfile || !permissions.canDeleteRecords) {
       return;
     }
 
@@ -804,7 +851,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [isAuthorizedActive, effectiveProfile, permissions.canDeleteRecords, notify]);
+  }, [isAuthorizedActive, isPublicApplyPortal, effectiveProfile, permissions.canDeleteRecords, notify]);
 
   // Users directory subscription strictly for Admins / Super Admins when Users module opens
   useEffect(() => {
@@ -916,14 +963,17 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const criticalPositions = useMemo(
     () =>
-      applyLiveMetricsToPositions(rawCriticalPositions, {
-        cvTracker: resolvedCvTracker,
-        activeUnderprocess,
-        newlyJoined: resolvedNewlyJoined,
-        closedApplicants: resolvedClosedApplicants,
-        startDate: criticalStartDate,
-      }),
+      isPublicApplyPortal
+        ? rawCriticalPositions
+        : applyLiveMetricsToPositions(rawCriticalPositions, {
+            cvTracker: resolvedCvTracker,
+            activeUnderprocess,
+            newlyJoined: resolvedNewlyJoined,
+            closedApplicants: resolvedClosedApplicants,
+            startDate: criticalStartDate,
+          }),
     [
+      isPublicApplyPortal,
       rawCriticalPositions,
       resolvedCvTracker,
       activeUnderprocess,
@@ -1043,6 +1093,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     getDropdownOptions,
     resolveAssignedSalt,
     activateModuleData,
+    exitPublicApplyPortal,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

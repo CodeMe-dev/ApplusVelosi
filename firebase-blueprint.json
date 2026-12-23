@@ -247,6 +247,12 @@
         "droppedBackout": { "type": "number" },
         "status": { "type": "string", "maxLength": 60 },
         "allowNegativeBalance": { "type": "boolean" },
+        "nationalityRequirement": { "type": "string", "maxLength": 80 },
+        "yearsOfExperience": { "type": "string", "maxLength": 60 },
+        "genderPreference": { "type": "string", "maxLength": 40 },
+        "jobDescription": { "type": "string", "maxLength": 4000 },
+        "educationRequirement": { "type": "string", "maxLength": 160 },
+        "trainingCertificates": { "type": "string", "maxLength": 1000 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -355,7 +361,7 @@
         "totalYearsExperience": { "type": "string", "maxLength": 60 },
         "education": { "type": "string", "maxLength": 240 },
         "email": { "type": "string", "maxLength": 160 },
-        "contactNumber": { "type": "string", "maxLength": 60 },
+        "contactNumber": { "type": "string", "maxLength": 200 },
         "driverLicense": { "type": "string", "maxLength": 80 },
         "recruiter": { "type": "string", "maxLength": 120 },
         "sourceAgent": { "type": "string", "maxLength": 120 },
@@ -414,6 +420,87 @@
         "interviewArrangedAt": { "type": "string", "maxLength": 60 },
         "interviewRequestedBy": { "type": "string", "maxLength": 120 },
         "interviewNotes": { "type": "string", "maxLength": 1000 },
+        "interviewReminder2hSentAt": { "type": "string", "maxLength": 60 },
+        "interviewReminder2hSentBy": { "type": "string", "maxLength": 160 },
+        "interviewReminder2hSlotKey": { "type": "string", "maxLength": 120 },
+        "onlineApplication": {
+          "type": "object",
+          "description": "Extended online application submission fields (Saudi compliance, compensation, work history, Aramco SAP/CBT/blocked & Ex-Velosi screening, external document link metadata).",
+          "properties": {
+            "formStartedAt": { "type": "string", "maxLength": 60 },
+            "formCompletedAt": { "type": "string", "maxLength": 60 },
+            "preferredLanguage": { "type": "string", "maxLength": 40 },
+            "currentLocation": { "type": "string", "maxLength": 160 },
+            "homeCountryMobile": { "type": "string", "maxLength": 60 },
+            "gccKsaMobile": { "type": "string", "maxLength": 60 },
+            "whatsappImoNumber": { "type": "string", "maxLength": 80 },
+            "highestQualification": { "type": "string", "maxLength": 140 },
+            "majorIn": { "type": "string", "maxLength": 140 },
+            "graduationDate": { "type": "string", "maxLength": 60 },
+            "schoolName": { "type": "string", "maxLength": 200 },
+            "heightCm": { "type": "string", "maxLength": 20 },
+            "weightKg": { "type": "string", "maxLength": 20 },
+            "iqamaStatus": { "type": "string", "maxLength": 100 },
+            "needVisaForHiring": { "type": "string", "maxLength": 60 },
+            "noticePeriod": { "type": "string", "maxLength": 100 },
+            "sceRegistered": { "type": "string", "maxLength": 40 },
+            "sceDetails": { "type": "string", "maxLength": 200 },
+            "certificationsAndTrainings": { "type": "string", "maxLength": 1000 },
+            "certificationsList": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "certificateType": { "type": "string", "maxLength": 160 },
+                  "certificateNo": { "type": "string", "maxLength": 100 },
+                  "issuedDate": { "type": "string", "maxLength": 40 },
+                  "expiryDate": { "type": "string", "maxLength": 40 },
+                  "yearsAfterCertification": { "type": "string", "maxLength": 40 }
+                }
+              }
+            },
+            "clientApprovals": { "type": "string", "maxLength": 300 },
+            "workHistory": {
+              "type": "array",
+              "maxItems": 15,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "companyName": { "type": "string", "maxLength": 160 },
+                  "position": { "type": "string", "maxLength": 160 },
+                  "country": { "type": "string", "maxLength": 80 },
+                  "startDate": { "type": "string", "maxLength": 40 },
+                  "endDate": { "type": "string", "maxLength": 40 }
+                }
+              }
+            },
+            "aramcoQaQcYears": { "type": "string", "maxLength": 40 },
+            "nonAramcoQaQcYears": { "type": "string", "maxLength": 40 },
+            "currentBasicSalary": { "type": "string", "maxLength": 40 },
+            "currentAccommodation": { "type": "string", "maxLength": 80 },
+            "currentTransportation": { "type": "string", "maxLength": 80 },
+            "currentOtherAllowance": { "type": "string", "maxLength": 80 },
+            "totalCurrentPackage": { "type": "string", "maxLength": 60 },
+            "expectedBasicSalary": { "type": "string", "maxLength": 40 },
+            "expectedHousingAllowance": { "type": "string", "maxLength": 80 },
+            "expectedOtherAllowance": { "type": "string", "maxLength": 80 },
+            "totalExpectedPackage": { "type": "string", "maxLength": 60 },
+            "englishRating": { "type": "string", "maxLength": 20 },
+            "aramcoSapStatus": { "type": "string", "maxLength": 40 },
+            "aramcoSapNumber": { "type": "string", "maxLength": 120 },
+            "aramcoCbtStatus": { "type": "string", "maxLength": 40 },
+            "aramcoCbtDetails": { "type": "string", "maxLength": 240 },
+            "aramcoBlockedStatus": { "type": "string", "maxLength": 40 },
+            "aramcoBlockedDetails": { "type": "string", "maxLength": 500 },
+            "exVelosiEmployee": { "type": "string", "maxLength": 40 },
+            "exVelosiBadgeNumber": { "type": "string", "maxLength": 80 },
+            "reasonLeavingVelosi": { "type": "string", "maxLength": 500 },
+            "submittedFileNames": { "type": "string", "maxLength": 400 },
+            "externalCvUrl": { "type": "string", "maxLength": 400 },
+            "storageStatus": { "type": "string", "maxLength": 80 }
+          }
+        },
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -876,6 +963,35 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SharedLink": {
+      "title": "SharedLink",
+      "description": "Shared network folder path or SharePoint/web link saved by recruitment team members for quick team access.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "linkPath": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "linkType": { "type": "string", "enum": ["network", "web"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "ownerKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "linkPath",
+        "linkType",
+        "ownerKey",
+        "createdByName",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -986,6 +1102,10 @@
     "/cv_fit_criteria/{criteriaId}": {
       "schema": { "$ref": "#/entities/CVFitCriteria" },
       "description": "Saved reusable role criteria profiles used to evaluate candidate CVs with AI."
+    },
+    "/shared_links/{linkId}": {
+      "schema": { "$ref": "#/entities/SharedLink" },
+      "description": "Saved shared network folder paths and SharePoint/web links for recruitment team access."
     }
   }
 }

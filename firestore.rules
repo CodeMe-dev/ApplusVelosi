@@ -277,7 +277,10 @@ service cloud.firestore {
           'cvDevelop', 'cvSuitable', 'cvPending', 'cvShortlisted', 'pendingForInterview',
           'cvRejected', 'startHiring', 'forClientInterview', 'pendingForInterviewByClient',
           'rejected', 'recommendedToHire', 'underHiring', 'arrivedJoined', 'droppedBackout',
-          'status', 'allowNegativeBalance', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+          'status', 'allowNegativeBalance',
+          'nationalityRequirement', 'yearsOfExperience', 'genderPreference',
+          'jobDescription', 'educationRequirement', 'trainingCertificates',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isOptNumber(data, 'srNo', 0, 1000000)
         && isReqString(data, 'position', 1, 160)
@@ -303,6 +306,12 @@ service cloud.firestore {
         && isOptNumber(data, 'droppedBackout', 0, 100000)
         && isReqString(data, 'status', 1, 60)
         && isOptBool(data, 'allowNegativeBalance')
+        && isOptString(data, 'nationalityRequirement', 80)
+        && isOptString(data, 'yearsOfExperience', 60)
+        && isOptString(data, 'genderPreference', 40)
+        && isOptString(data, 'jobDescription', 4000)
+        && isOptString(data, 'educationRequirement', 160)
+        && isOptString(data, 'trainingCertificates', 1000)
         && isReqString(data, 'createdBy', 1, 128)
         && isReqString(data, 'updatedBy', 1, 128)
         && data.createdAt is timestamp
@@ -390,6 +399,111 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOnlineWorkEntry(entry) {
+      return entry is map
+        && entry.keys().hasOnly(['companyName', 'position', 'country', 'startDate', 'endDate'])
+        && isOptString(entry, 'companyName', 160)
+        && isOptString(entry, 'position', 160)
+        && isOptString(entry, 'country', 80)
+        && isOptString(entry, 'startDate', 40)
+        && isOptString(entry, 'endDate', 40);
+    }
+
+    function isValidOnlineCertificationEntry(entry) {
+      return entry is map
+        && entry.keys().hasOnly([
+          'certificateType', 'certificateNo', 'issuedDate', 'expiryDate', 'yearsAfterCertification'
+        ])
+        && isOptString(entry, 'certificateType', 160)
+        && isOptString(entry, 'certificateNo', 100)
+        && isOptString(entry, 'issuedDate', 40)
+        && isOptString(entry, 'expiryDate', 40)
+        && isOptString(entry, 'yearsAfterCertification', 40);
+    }
+
+    function isValidOnlineApplication(app) {
+      return app is map
+        && app.keys().hasOnly([
+          'formStartedAt', 'formCompletedAt', 'preferredLanguage', 'currentLocation',
+          'homeCountryMobile', 'gccKsaMobile', 'whatsappImoNumber',
+          'highestQualification', 'majorIn', 'graduationDate', 'schoolName',
+          'heightCm', 'weightKg', 'iqamaStatus', 'needVisaForHiring', 'noticePeriod',
+          'sceRegistered', 'sceDetails', 'certificationsAndTrainings', 'certificationsList',
+          'clientApprovals', 'workHistory', 'aramcoQaQcYears', 'nonAramcoQaQcYears',
+          'currentBasicSalary', 'currentAccommodation', 'currentTransportation',
+          'currentOtherAllowance', 'totalCurrentPackage',
+          'expectedBasicSalary', 'expectedHousingAllowance', 'expectedOtherAllowance',
+          'totalExpectedPackage', 'englishRating',
+          'aramcoSapStatus', 'aramcoSapNumber',
+          'aramcoCbtStatus', 'aramcoCbtDetails',
+          'aramcoBlockedStatus', 'aramcoBlockedDetails',
+          'exVelosiEmployee', 'exVelosiBadgeNumber', 'reasonLeavingVelosi',
+          'submittedFileNames', 'externalCvUrl', 'storageStatus'
+        ])
+        && isOptString(app, 'formStartedAt', 60)
+        && isOptString(app, 'formCompletedAt', 60)
+        && isOptString(app, 'preferredLanguage', 40)
+        && isOptString(app, 'currentLocation', 160)
+        && isOptString(app, 'homeCountryMobile', 60)
+        && isOptString(app, 'gccKsaMobile', 60)
+        && isOptString(app, 'whatsappImoNumber', 80)
+        && isOptString(app, 'highestQualification', 140)
+        && isOptString(app, 'majorIn', 140)
+        && isOptString(app, 'graduationDate', 60)
+        && isOptString(app, 'schoolName', 200)
+        && isOptString(app, 'heightCm', 20)
+        && isOptString(app, 'weightKg', 20)
+        && isOptString(app, 'iqamaStatus', 100)
+        && isOptString(app, 'needVisaForHiring', 60)
+        && isOptString(app, 'noticePeriod', 100)
+        && isOptString(app, 'sceRegistered', 40)
+        && isOptString(app, 'sceDetails', 200)
+        && isOptString(app, 'certificationsAndTrainings', 1000)
+        && (
+          !('certificationsList' in app) ||
+          (
+            app.certificationsList is list
+            && app.certificationsList.size() <= 25
+            && (app.certificationsList.size() == 0 || isValidOnlineCertificationEntry(app.certificationsList[0]))
+            && (app.certificationsList.size() <= 1 || isValidOnlineCertificationEntry(app.certificationsList[app.certificationsList.size() - 1]))
+          )
+        )
+        && isOptString(app, 'clientApprovals', 300)
+        && (
+          !('workHistory' in app) ||
+          (
+            app.workHistory is list
+            && app.workHistory.size() <= 15
+            && (app.workHistory.size() == 0 || isValidOnlineWorkEntry(app.workHistory[0]))
+            && (app.workHistory.size() <= 1 || isValidOnlineWorkEntry(app.workHistory[app.workHistory.size() - 1]))
+          )
+        )
+        && isOptString(app, 'aramcoQaQcYears', 40)
+        && isOptString(app, 'nonAramcoQaQcYears', 40)
+        && isOptString(app, 'currentBasicSalary', 40)
+        && isOptString(app, 'currentAccommodation', 80)
+        && isOptString(app, 'currentTransportation', 80)
+        && isOptString(app, 'currentOtherAllowance', 80)
+        && isOptString(app, 'totalCurrentPackage', 60)
+        && isOptString(app, 'expectedBasicSalary', 40)
+        && isOptString(app, 'expectedHousingAllowance', 80)
+        && isOptString(app, 'expectedOtherAllowance', 80)
+        && isOptString(app, 'totalExpectedPackage', 60)
+        && isOptString(app, 'englishRating', 20)
+        && isOptString(app, 'aramcoSapStatus', 40)
+        && isOptString(app, 'aramcoSapNumber', 120)
+        && isOptString(app, 'aramcoCbtStatus', 40)
+        && isOptString(app, 'aramcoCbtDetails', 240)
+        && isOptString(app, 'aramcoBlockedStatus', 40)
+        && isOptString(app, 'aramcoBlockedDetails', 500)
+        && isOptString(app, 'exVelosiEmployee', 40)
+        && isOptString(app, 'exVelosiBadgeNumber', 80)
+        && isOptString(app, 'reasonLeavingVelosi', 500)
+        && isOptString(app, 'submittedFileNames', 400)
+        && isOptString(app, 'externalCvUrl', 400)
+        && isOptString(app, 'storageStatus', 80);
+    }
+
     function isValidCVTracker(data) {
       return data.keys().hasAll(['candidateName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -409,6 +523,8 @@ service cloud.firestore {
           'interviewQueueStatus', 'interviewType', 'interviewMode', 'interviewLinkOrVenue',
           'interviewClientName', 'interviewArrangedBy', 'interviewArrangedAt',
           'interviewRequestedBy', 'interviewNotes',
+          'interviewReminder2hSentAt', 'interviewReminder2hSentBy', 'interviewReminder2hSlotKey',
+          'onlineApplication',
           'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && (!('srNo' in data) || (data.srNo is number && data.srNo >= 0 && data.srNo <= 1000000))
@@ -432,6 +548,10 @@ service cloud.firestore {
         && (!('interviewArrangedAt' in data) || (data.interviewArrangedAt is string && data.interviewArrangedAt.size() <= 60))
         && (!('interviewRequestedBy' in data) || (data.interviewRequestedBy is string && data.interviewRequestedBy.size() <= 120))
         && (!('interviewNotes' in data) || (data.interviewNotes is string && data.interviewNotes.size() <= 1000))
+        && (!('interviewReminder2hSentAt' in data) || (data.interviewReminder2hSentAt is string && data.interviewReminder2hSentAt.size() <= 60))
+        && (!('interviewReminder2hSentBy' in data) || (data.interviewReminder2hSentBy is string && data.interviewReminder2hSentBy.size() <= 160))
+        && (!('interviewReminder2hSlotKey' in data) || (data.interviewReminder2hSlotKey is string && data.interviewReminder2hSlotKey.size() <= 120))
+        && (!('onlineApplication' in data) || isValidOnlineApplication(data.onlineApplication))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.createdAt is timestamp
@@ -858,6 +978,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedLink(data) {
+      return data.keys().hasAll([
+          'title', 'linkPath', 'linkType', 'ownerKey', 'createdByName',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'linkPath', 'linkType', 'category', 'notes',
+          'ownerKey', 'createdByName', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isReqString(data, 'title', 1, 120)
+        && isReqString(data, 'linkPath', 2, 500)
+        && data.linkType in ['network', 'web']
+        && (data.linkType != 'web' || data.linkPath.matches('^https?://.*'))
+        && isOptString(data, 'category', 80)
+        && isOptString(data, 'notes', 400)
+        && isReqString(data, 'ownerKey', 1, 128)
+        && isReqString(data, 'createdByName', 1, 120)
+        && isReqString(data, 'createdBy', 1, 128)
+        && isReqString(data, 'updatedBy', 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION RULES
     // =========================================================================
@@ -934,6 +1077,8 @@ service cloud.firestore {
             'interviewQueueStatus', 'interviewType', 'interviewMode', 'interviewLinkOrVenue',
             'interviewClientName', 'interviewArrangedBy', 'interviewArrangedAt',
             'interviewRequestedBy', 'interviewNotes',
+            'interviewReminder2hSentAt', 'interviewReminder2hSentBy', 'interviewReminder2hSlotKey',
+            'onlineApplication',
             'updatedBy', 'updatedAt'
           ])
         );
@@ -1159,7 +1304,10 @@ service cloud.firestore {
             'cvDevelop', 'cvSuitable', 'cvPending', 'cvShortlisted', 'pendingForInterview',
             'cvRejected', 'startHiring', 'forClientInterview', 'pendingForInterviewByClient',
             'rejected', 'recommendedToHire', 'underHiring', 'arrivedJoined', 'droppedBackout',
-            'status', 'allowNegativeBalance', 'updatedBy', 'updatedAt'
+            'status', 'allowNegativeBalance',
+            'nationalityRequirement', 'yearsOfExperience', 'genderPreference',
+            'jobDescription', 'educationRequirement', 'trainingCertificates',
+            'updatedBy', 'updatedAt'
           ])
         );
 
@@ -1606,6 +1754,37 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(criteriaId) && canManageCandidates();
+    }
+
+    match /shared_links/{linkId} {
+      allow get: if isValidId(linkId) && isActiveUser();
+      allow list: if isActiveUser();
+
+      allow create: if isValidId(linkId)
+        && isValidSharedLink(incoming())
+        && canManageCandidates()
+        && matchesActor(incoming().createdBy)
+        && matchesActor(incoming().updatedBy)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(linkId)
+        && isValidSharedLink(incoming())
+        && canManageCandidates()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().ownerKey == existing().ownerKey
+        && (openAccessEnabled() || isAdmin() || existing().createdBy == request.auth.uid)
+        && matchesActor(incoming().updatedBy)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'linkPath', 'linkType', 'category', 'notes',
+          'createdByName', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(linkId)
+        && canManageCandidates()
+        && (openAccessEnabled() || isAdmin() || existing().createdBy == request.auth.uid);
     }
 
     match /test/connection {

@@ -66,6 +66,11 @@ import {
   capitalizeUserTextOnCommit,
   mergeUniqueDropdownOptions,
 } from '../utils/textFormat';
+import { extractPlainEmailsString } from '../utils/probationReminders';
+import {
+  RecipientDirectoryInput,
+  buildDirectoryContactOptions,
+} from './RecipientDirectoryInput';
 
 interface CriticalPositionModuleProps {
   initialSelectedId?: string | null;
@@ -102,6 +107,12 @@ const EMPTY_POSITION: Omit<
   droppedBackout: 0,
   status: 'Open',
   allowNegativeBalance: false,
+  nationalityRequirement: '',
+  yearsOfExperience: '',
+  genderPreference: '',
+  jobDescription: '',
+  educationRequirement: '',
+  trainingCertificates: '',
 };
 
 export function CriticalPositionModule({
@@ -118,12 +129,23 @@ export function CriticalPositionModule({
     newlyJoined,
     closedApplicants,
     departmentDirectory,
+    usersList,
     profile,
     permissions,
     settings,
+    activateModuleData,
     getDropdownOptions,
     notify,
   } = useAppData();
+
+  const directoryContactOptions = useMemo(
+    () => buildDirectoryContactOptions(departmentDirectory, usersList),
+    [departmentDirectory, usersList]
+  );
+
+  useEffect(() => {
+    activateModuleData('department_directory');
+  }, [activateModuleData]);
 
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
@@ -150,14 +172,9 @@ export function CriticalPositionModule({
   const [outlookLaunchNote, setOutlookLaunchNote] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedCallbackUrl, setCopiedCallbackUrl] = useState(false);
-  const [cleanupFolderPath, setCleanupFolderPath] = useState(
-    '\\\\KSA-VFS-01\\Recruitment OOK\\Download'
-  );
   const [cleanupScope, setCleanupScope] = useState<'all_eml' | 'urgent_only' | 'all_files'>(
     'all_eml'
   );
-  const [alsoCleanDownloads, setAlsoCleanDownloads] = useState(false);
-  const [copiedCleanupType, setCopiedCleanupType] = useState<'sunday' | 'now' | null>(null);
   const [browserCleanupNote, setBrowserCleanupNote] = useState<string | null>(null);
   const [pendingBrowserCleanup, setPendingBrowserCleanup] = useState<{
     folderName: string;
@@ -311,6 +328,15 @@ export function CriticalPositionModule({
         droppedBackout: pos.droppedBackout,
         status: pos.status,
         allowNegativeBalance: pos.allowNegativeBalance,
+        nationalityRequirement:
+          pos.requiredProcess.trim().toLowerCase() === 'saudi national'
+            ? 'Saudi'
+            : pos.nationalityRequirement || '',
+        yearsOfExperience: pos.yearsOfExperience || '',
+        genderPreference: pos.genderPreference || '',
+        jobDescription: pos.jobDescription || '',
+        educationRequirement: pos.educationRequirement || '',
+        trainingCertificates: pos.trainingCertificates || '',
       });
     } else {
       const maxSr = criticalPositions.reduce((m, p) => Math.max(m, p.srNo || 0), 0);
@@ -346,15 +372,47 @@ export function CriticalPositionModule({
       return;
     }
 
+    if (!form.nationalityRequirement.trim()) {
+      setFormError('Nationality requirement (Expat / Saudi) is mandatory.');
+      return;
+    }
+    if (!form.yearsOfExperience.trim()) {
+      setFormError('Years of Experience is mandatory.');
+      return;
+    }
+    if (!form.educationRequirement.trim()) {
+      setFormError('Education (Bachelor / Diploma) is mandatory.');
+      return;
+    }
+    if (!form.trainingCertificates.trim()) {
+      setFormError('Training / Certificate requirement is mandatory.');
+      return;
+    }
+    if (!form.jobDescription.trim()) {
+      setFormError('Job Description (JD) is mandatory.');
+      return;
+    }
+
     setSaving(true);
     try {
+      const cleanProcess = capitalizeUserTextOnCommit(form.requiredProcess);
+      const cleanNationalityReq =
+        cleanProcess.toLowerCase() === 'saudi national'
+          ? 'Saudi'
+          : form.nationalityRequirement.trim();
       const normalizedForm = {
         ...form,
         position: capitalizeUserTextOnCommit(form.position),
         department: capitalizeUserTextOnCommit(form.department),
         project: capitalizeUserTextOnCommit(form.project),
-        requiredProcess: capitalizeUserTextOnCommit(form.requiredProcess),
+        requiredProcess: cleanProcess,
         status: capitalizeUserTextOnCommit(form.status),
+        nationalityRequirement: cleanNationalityReq,
+        yearsOfExperience: form.yearsOfExperience.trim(),
+        genderPreference: form.genderPreference.trim(),
+        educationRequirement: form.educationRequirement.trim(),
+        trainingCertificates: form.trainingCertificates.trim(),
+        jobDescription: form.jobDescription.trim(),
       };
       await saveCriticalPosition(profile, normalizedForm, editorTarget);
       notify(
@@ -440,14 +498,8 @@ export function CriticalPositionModule({
   );
 
   const requiredProcesses = useMemo(
-    () =>
-      mergeUniqueDropdownOptions(
-        getDropdownOptions('process_methods'),
-        criticalPositions.map((p) => p.requiredProcess),
-        STANDARD_MASTER_DATA_CATALOG.process_methods,
-        ['Local Transfer / Any']
-      ),
-    [criticalPositions, getDropdownOptions]
+    () => ['Local Transfer', 'Saudi National', 'Overseas'],
+    []
   );
 
   const formStatuses = useMemo(
@@ -747,12 +799,12 @@ export function CriticalPositionModule({
   }
 
   const classicOutlookMailtoHref = useMemo(() => {
-    const cleanTo = emailRecipients
+    const cleanTo = extractPlainEmailsString(emailRecipients)
       .split(/[;,]/)
       .map((s) => s.trim())
       .filter(Boolean)
       .join(';');
-    const cleanCc = emailCc
+    const cleanCc = extractPlainEmailsString(emailCc)
       .split(/[;,]/)
       .map((s) => s.trim())
       .filter(Boolean)
@@ -915,52 +967,6 @@ export function CriticalPositionModule({
     }
   }
 
-  const cleanupCommands = useMemo(() => {
-    const cleanPath = cleanupFolderPath.trim().replace(/[\r\n]/g, '');
-    const psEscapedPath = cleanPath.replace(/'/g, "''");
-    const folderItems: string[] = [];
-    if (psEscapedPath) folderItems.push(`'${psEscapedPath}'`);
-    if (alsoCleanDownloads) folderItems.push(`(Join-Path $env:USERPROFILE 'Downloads')`);
-    const folderExpr =
-      folderItems.length > 0
-        ? `@(${folderItems.join(',')})`
-        : `@((Join-Path $env:USERPROFILE 'Downloads'))`;
-
-    const filterClause =
-      cleanupScope === 'all_files'
-        ? ''
-        : cleanupScope === 'all_eml'
-          ? `|Where-Object{$_.Name -like '*.eml'}`
-          : `|Where-Object{$_.Name -like 'Top Urgent Position*.eml' -or $_.Name -like 'Critical Position - *.xlsx'}`;
-
-    const innerSundayScript = `$p=${folderExpr};foreach($d in $p){if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue${filterClause}|Remove-Item -Force -ErrorAction SilentlyContinue}}`;
-    const nestedEscapedScript = innerSundayScript.replace(/'/g, "''");
-
-    const sundaySchedulerCmd = `$script='${nestedEscapedScript}';$enc=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script));Register-ScheduledTask -TaskName 'CleanUrgentPositionDrafts' -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $enc") -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 8:00AM) -Force;Write-Host 'Scheduled weekly Sunday 8:00 AM cleanup for all .eml files.' -ForegroundColor Green`;
-
-    const cleanNowCmd = `$p=${folderExpr};$files=foreach($d in $p){if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue${filterClause}}};$files|Remove-Item -Force -ErrorAction SilentlyContinue;Write-Host "Deleted $($files.Count) file(s)." -ForegroundColor Green`;
-
-    return { sundaySchedulerCmd, cleanNowCmd };
-  }, [cleanupFolderPath, cleanupScope, alsoCleanDownloads]);
-
-  async function handleCopyCleanupCommand(kind: 'sunday' | 'now') {
-    const cmd =
-      kind === 'sunday' ? cleanupCommands.sundaySchedulerCmd : cleanupCommands.cleanNowCmd;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedCleanupType(kind);
-      setTimeout(() => setCopiedCleanupType(null), 2500);
-      notify(
-        'success',
-        kind === 'sunday'
-          ? 'Copied Sunday 8:00 AM auto-cleanup command. Paste once in Windows PowerShell.'
-          : 'Copied Clean Now command. Paste in Windows PowerShell to delete files from your Download folder.'
-      );
-    } catch {
-      notify('error', 'Clipboard access was blocked by the browser.');
-    }
-  }
-
   async function handleSelectMirFolderInBrowser() {
     setBrowserCleanupNote(null);
     setPendingBrowserCleanup(null);
@@ -977,8 +983,8 @@ export function CriticalPositionModule({
     if (typeof picker !== 'function' || isEmbeddedInIframe()) {
       setBrowserCleanupNote(
         isEmbeddedInIframe()
-          ? 'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab or use the PowerShell buttons below instead.'
-          : 'Direct folder picking requires Chrome or Edge. Use the PowerShell buttons below instead.'
+          ? 'Chrome blocks folder picking inside the preview frame. Open the app in a full Chrome/Edge tab to clean a local folder directly.'
+          : 'Direct folder picking requires Chrome or Edge in a full browser tab.'
       );
       return;
     }
@@ -1060,8 +1066,8 @@ export function CriticalPositionModule({
     try {
       const attachmentBase64 = buildCriticalPositionsWorkbookBase64(emailRows);
       const res = await createMicrosoftOutlookMessage(msSessionToken, {
-        to: emailRecipients,
-        cc: emailCc,
+        to: extractPlainEmailsString(emailRecipients) || emailRecipients,
+        cc: extractPlainEmailsString(emailCc),
         subject: emailSubject,
         htmlBody: emailDraft.htmlBody,
         attachmentFileName: emailDraft.fileName,
@@ -1645,10 +1651,22 @@ export function CriticalPositionModule({
                   <SmartDroplistControl
                     value={form.requiredProcess}
                     options={requiredProcesses}
-                    onChange={(nextVal) => setForm((p) => ({ ...p, requiredProcess: nextVal }))}
+                    onChange={(nextVal) =>
+                      setForm((p) => ({
+                        ...p,
+                        requiredProcess: nextVal,
+                        nationalityRequirement:
+                          nextVal === 'Saudi National'
+                            ? 'Saudi'
+                            : (nextVal === 'Local Transfer' || nextVal === 'Overseas') &&
+                                p.nationalityRequirement === 'Saudi'
+                              ? ''
+                              : p.nationalityRequirement,
+                      }))
+                    }
                     placeholder="Select Required Process..."
-                    customPlaceholder="e.g. Local Transfer / Any"
-                    allowSingleDropdown={false}
+                    allowSingleDropdown
+                    allowCustom={false}
                     inputClassName="px-3 py-2 text-xs border-[#CBD5E1]"
                   />
                 </div>
@@ -1677,9 +1695,9 @@ export function CriticalPositionModule({
                     Recalculate Balance (Required - Under Hiring - Arrived/Joined)
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1 truncate">
                       Required
                     </label>
                     <input
@@ -1687,12 +1705,15 @@ export function CriticalPositionModule({
                       min={0}
                       value={form.required}
                       onChange={(e) => updateNumField('required', Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono font-bold bg-white border border-[#CBD5E1] rounded-lg tabular-nums"
+                      className="w-full h-9 px-3 py-2 text-xs font-mono font-bold bg-white border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#FF6900]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
-                      Balance (Auto: Required - Under Hiring - Arrived/Joined)
+                    <label
+                      title="Auto: Required - Under Hiring - Arrived/Joined"
+                      className="block text-[11px] font-semibold text-[#334155] mb-1 truncate"
+                    >
+                      Balance <span className="font-normal text-[#64748B]">(Auto)</span>
                     </label>
                     <input
                       type="number"
@@ -1710,7 +1731,7 @@ export function CriticalPositionModule({
                                 : p.status,
                         }));
                       }}
-                      className={`w-full px-2.5 py-1.5 text-xs font-mono font-bold border rounded-lg tabular-nums ${
+                      className={`w-full h-9 px-3 py-2 text-xs font-mono font-bold border rounded-lg tabular-nums focus:outline-none focus:border-[#FF6900] ${
                         form.balance < 0
                           ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
                           : 'border-[#CBD5E1] bg-white text-[#0F172A]'
@@ -1718,7 +1739,7 @@ export function CriticalPositionModule({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1 truncate">
                       Position Status
                     </label>
                     <SmartDroplistControl
@@ -1728,9 +1749,159 @@ export function CriticalPositionModule({
                       placeholder="Select Position Status..."
                       customPlaceholder="Enter new status..."
                       allowSingleDropdown
-                      inputClassName="px-3 py-1.5 text-xs border-[#CBD5E1]"
+                      inputClassName="h-9 px-3 py-2 text-xs border-[#CBD5E1]"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Online Hiring Requirements & Job Description */}
+              <div className="p-4 bg-[#FFFBF7] border border-[#FFD9BE] rounded-lg space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#111111]">
+                    Online Hiring Requirements &amp; Job Description (Shown to Applicants)
+                  </p>
+                  <span className="text-[11px] text-[#646469]">
+                    Fields marked with * are mandatory
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      Nationality <span className="text-[#DC2626]">*</span>
+                      {form.requiredProcess.trim().toLowerCase() === 'saudi national' && (
+                        <span className="ms-1.5 text-[10px] font-normal text-[#64748B]">
+                          (Locked: Saudi)
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      required
+                      disabled={form.requiredProcess.trim().toLowerCase() === 'saudi national'}
+                      value={
+                        form.requiredProcess.trim().toLowerCase() === 'saudi national'
+                          ? 'Saudi'
+                          : (form.requiredProcess.trim().toLowerCase() === 'local transfer' ||
+                                form.requiredProcess.trim().toLowerCase() === 'overseas') &&
+                              form.nationalityRequirement === 'Saudi'
+                            ? ''
+                            : form.nationalityRequirement
+                      }
+                      onChange={(e) => {
+                        const nextNat = e.target.value;
+                        setForm((p) => ({
+                          ...p,
+                          nationalityRequirement: nextNat,
+                          requiredProcess:
+                            nextNat === 'Saudi'
+                              ? 'Saudi National'
+                              : nextNat === 'Expat' && p.requiredProcess === 'Saudi National'
+                                ? ''
+                                : p.requiredProcess,
+                        }));
+                      }}
+                      className="w-full px-2.5 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900] disabled:bg-[#F1F5F9] disabled:text-[#475569] disabled:cursor-not-allowed"
+                    >
+                      <option value="">Select Nationality...</option>
+                      <option value="Expat">Expat</option>
+                      {form.requiredProcess.trim().toLowerCase() !== 'local transfer' &&
+                        form.requiredProcess.trim().toLowerCase() !== 'overseas' && (
+                          <option value="Saudi">Saudi</option>
+                        )}
+                      <option value="Expat & Saudi">Expat &amp; Saudi</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      Years of Experience <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={form.yearsOfExperience}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, yearsOfExperience: e.target.value }))
+                      }
+                      placeholder="e.g. 5+ Years or 3-5 Years"
+                      className="w-full px-2.5 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      Education <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <SmartDroplistControl
+                      value={form.educationRequirement}
+                      options={[
+                        'Bachelor',
+                        'Diploma',
+                        'Bachelor or Diploma',
+                        "Master's Degree",
+                        'Technical / Vocational Certificate',
+                      ]}
+                      onChange={(nextVal) =>
+                        setForm((p) => ({ ...p, educationRequirement: nextVal }))
+                      }
+                      placeholder="Select Bachelor or Diploma..."
+                      customPlaceholder="Enter education requirement..."
+                      required
+                      allowSingleDropdown
+                      inputClassName="px-2.5 py-2 text-xs border-[#CBD5E1]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                      Gender <span className="text-[#64748B] font-normal">(Optional)</span>
+                    </label>
+                    <select
+                      value={form.genderPreference}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, genderPreference: e.target.value }))
+                      }
+                      className="w-full px-2.5 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                    >
+                      <option value="">Any / Not Specified</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Male / Female">Male / Female</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                    Training / Certificate <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={form.trainingCertificates}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, trainingCertificates: e.target.value }))
+                    }
+                    placeholder="e.g. Aramco CBT, CSWIP 3.1, BGAS Grade 2, OSHA 30Hr, ISO 9001 Lead Auditor..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">
+                    JD (Job Description) <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={form.jobDescription}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, jobDescription: e.target.value }))
+                    }
+                    placeholder="Enter key responsibilities, inspection/engineering scope, client project requirements, and site duties..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#FF6900]"
+                  />
                 </div>
               </div>
 
@@ -1873,6 +2044,73 @@ export function CriticalPositionModule({
                   </p>
                 </div>
               </div>
+
+              {(detailTarget.nationalityRequirement ||
+                detailTarget.yearsOfExperience ||
+                detailTarget.educationRequirement ||
+                detailTarget.genderPreference ||
+                detailTarget.trainingCertificates ||
+                detailTarget.jobDescription) && (
+                <div className="p-4 bg-[#FFFBF7] border border-[#FFD9BE] rounded-lg space-y-2.5 text-xs">
+                  <p className="font-bold text-[#111111]">
+                    Online Hiring Requirements &amp; Job Description
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Nationality
+                      </span>
+                      <span className="font-semibold text-[#111111]">
+                        {detailTarget.nationalityRequirement || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Experience
+                      </span>
+                      <span className="font-semibold text-[#111111]">
+                        {detailTarget.yearsOfExperience || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Education
+                      </span>
+                      <span className="font-semibold text-[#111111]">
+                        {detailTarget.educationRequirement || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Gender
+                      </span>
+                      <span className="font-semibold text-[#111111]">
+                        {detailTarget.genderPreference || 'Any'}
+                      </span>
+                    </div>
+                  </div>
+                  {detailTarget.trainingCertificates && (
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Training / Certificate
+                      </span>
+                      <p className="text-[#334155] whitespace-pre-line">
+                        {detailTarget.trainingCertificates}
+                      </p>
+                    </div>
+                  )}
+                  {detailTarget.jobDescription && (
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-[#64748B] block">
+                        Job Description (JD)
+                      </span>
+                      <p className="text-[#334155] whitespace-pre-line leading-relaxed">
+                        {detailTarget.jobDescription}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* All 14 Computed Counters */}
               <div>
@@ -2108,7 +2346,7 @@ export function CriticalPositionModule({
                 </div>
               )}
 
-              {/* 1-Click Classic Outlook + Download Folder Cleanup (Every Sunday & Instant Clean) */}
+              {/* 1-Click Classic Outlook + Browser Download Folder Cleanup */}
               <details
                 open
                 className="rounded-xl border border-[#FFD2B3] bg-[#FFF4ED]/70 text-xs text-[#7C2D12]"
@@ -2116,10 +2354,10 @@ export function CriticalPositionModule({
                 <summary className="px-4 py-2.5 font-semibold cursor-pointer flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2">
                     <Trash2 className="w-3.5 h-3.5 text-[#C84D00]" />
-                    1-Click Classic Outlook & Download Folder Auto-Cleanup (Every Sunday)
+                    1-Click Classic Outlook &amp; Download Folder Cleanup
                   </span>
                   <span className="text-[11px] font-medium text-[#C84D00]">
-                    No IT / Admin Permission Needed
+                    Browser Native · No PowerShell
                   </span>
                 </summary>
                 <div className="px-4 pb-4 pt-2.5 border-t border-[#FFD2B3] bg-white rounded-b-xl space-y-3 text-[#323233]">
@@ -2131,19 +2369,8 @@ export function CriticalPositionModule({
                     downloads bar, and enable <strong>Always open files of this type</strong>.
                   </p>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
-                    <div className="md:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[#323233] mb-1">
-                        Folder to Clean
-                      </label>
-                      <input
-                        type="text"
-                        value={cleanupFolderPath}
-                        onChange={(e) => setCleanupFolderPath(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
-                      />
-                    </div>
-                    <div>
+                  <div className="flex flex-wrap items-end gap-2.5">
+                    <div className="min-w-[240px]">
                       <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                         Files to Delete (Subfolders Kept Safe)
                       </label>
@@ -2162,37 +2389,6 @@ export function CriticalPositionModule({
                         <option value="all_files">All files inside Download folder</option>
                       </select>
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCleanupCommand('sunday')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
-                    >
-                      {copiedCleanupType === 'sunday' ? (
-                        <Check className="w-3.5 h-3.5" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      {copiedCleanupType === 'sunday'
-                        ? 'Copied! Paste in PowerShell'
-                        : 'Copy Sunday 8:00 AM Auto-Clean Command'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCleanupCommand('now')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#111111] bg-[#F6F6F6] hover:bg-[#EEEEEE] border border-[#E3E3E3] rounded-lg cursor-pointer"
-                    >
-                      {copiedCleanupType === 'now' ? (
-                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
-                      ) : (
-                        <Trash2 className="w-3.5 h-3.5 text-[#646469]" />
-                      )}
-                      {copiedCleanupType === 'now'
-                        ? 'Copied Clean-Now Command'
-                        : 'Copy Clean-Now Command'}
-                    </button>
                     <button
                       type="button"
                       onClick={() => void handleSelectMirFolderInBrowser()}
@@ -2201,15 +2397,6 @@ export function CriticalPositionModule({
                       <FolderOpen className="w-3.5 h-3.5" />
                       Clean Download Folder Directly in Chrome/Edge
                     </button>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#646469] ml-auto cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={alsoCleanDownloads}
-                        onChange={(e) => setAlsoCleanDownloads(e.target.checked)}
-                        className="rounded border-[#E3E3E3] accent-[#FF6900]"
-                      />
-                      Also include Windows Downloads
-                    </label>
                   </div>
 
                   {pendingBrowserCleanup && (
@@ -2328,23 +2515,29 @@ export function CriticalPositionModule({
                   <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     To (Classic Outlook Recipients)
                   </label>
-                  <input
-                    type="text"
+                  <RecipientDirectoryInput
                     value={emailRecipients}
-                    onChange={(e) => setEmailRecipients(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                    onChange={setEmailRecipients}
+                    contacts={directoryContactOptions}
+                    preferredDepartments={['Recruitment', ...(deptFilter ? [deptFilter] : [])]}
+                    placeholder="recipient@applus.com; type name to add dept members"
+                    className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
+                  <p className="mt-1 text-[10px] text-[#64748B]">
+                    Tip: Add <code className="font-mono font-bold text-[#111111]">;</code> and type a name or department to insert team members.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                     CC (Optional, semicolon or comma separated)
                   </label>
-                  <input
-                    type="text"
+                  <RecipientDirectoryInput
                     value={emailCc}
-                    onChange={(e) => setEmailCc(e.target.value)}
-                    placeholder="manager@applus.com; hr@applus.com"
-                    className="w-full px-3 py-2 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
+                    onChange={setEmailCc}
+                    contacts={directoryContactOptions}
+                    preferredDepartments={['Recruitment', ...(deptFilter ? [deptFilter] : [])]}
+                    placeholder="manager@applus.com; type name to add dept members"
+                    className="w-full px-3 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
                 <div>

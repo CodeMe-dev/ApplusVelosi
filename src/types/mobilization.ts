@@ -302,6 +302,12 @@ export interface CriticalPositionRecord {
   droppedBackout: number;
   status: string;
   allowNegativeBalance: boolean;
+  nationalityRequirement: string;
+  yearsOfExperience: string;
+  genderPreference: string;
+  jobDescription: string;
+  educationRequirement: string;
+  trainingCertificates: string;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
@@ -1644,6 +1650,120 @@ export function getPrimaryOverdueAction(
 // CV TRACKER MODULE TYPES (47 EXACT WORKSHEET COLUMNS)
 // =========================================================================
 
+export interface OnlineApplicationWorkEntry {
+  companyName: string;
+  position: string;
+  country: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface OnlineApplicationCertificationEntry {
+  certificateType: string;
+  certificateNo: string;
+  issuedDate: string;
+  expiryDate: string;
+  yearsAfterCertification: string;
+}
+
+export interface OnlineApplicationDetails {
+  formStartedAt: string;
+  formCompletedAt: string;
+  preferredLanguage: string;
+  currentLocation: string;
+  homeCountryMobile: string;
+  gccKsaMobile: string;
+  whatsappImoNumber: string;
+  highestQualification: string;
+  majorIn: string;
+  graduationDate: string;
+  schoolName: string;
+  heightCm: string;
+  weightKg: string;
+  iqamaStatus: string;
+  needVisaForHiring: string;
+  noticePeriod: string;
+  sceRegistered: string;
+  sceDetails: string;
+  certificationsAndTrainings: string;
+  certificationsList: OnlineApplicationCertificationEntry[];
+  clientApprovals: string;
+  workHistory: OnlineApplicationWorkEntry[];
+  aramcoQaQcYears: string;
+  nonAramcoQaQcYears: string;
+  currentBasicSalary: string;
+  currentAccommodation: string;
+  currentTransportation: string;
+  currentOtherAllowance: string;
+  totalCurrentPackage: string;
+  expectedBasicSalary: string;
+  expectedHousingAllowance: string;
+  expectedOtherAllowance: string;
+  totalExpectedPackage: string;
+  englishRating: string;
+  aramcoSapStatus: string;
+  aramcoSapNumber: string;
+  aramcoCbtStatus: string;
+  aramcoCbtDetails: string;
+  aramcoBlockedStatus: string;
+  aramcoBlockedDetails: string;
+  exVelosiEmployee: string;
+  exVelosiBadgeNumber: string;
+  reasonLeavingVelosi: string;
+  submittedFileNames: string;
+  externalCvUrl: string;
+  storageStatus: string;
+}
+
+export const EMPTY_ONLINE_APPLICATION_DETAILS: OnlineApplicationDetails = {
+  formStartedAt: '',
+  formCompletedAt: '',
+  preferredLanguage: 'English',
+  currentLocation: '',
+  homeCountryMobile: '',
+  gccKsaMobile: '',
+  whatsappImoNumber: '',
+  highestQualification: '',
+  majorIn: '',
+  graduationDate: '',
+  schoolName: '',
+  heightCm: '',
+  weightKg: '',
+  iqamaStatus: '',
+  needVisaForHiring: '',
+  noticePeriod: '',
+  sceRegistered: '',
+  sceDetails: '',
+  certificationsAndTrainings: '',
+  certificationsList: [],
+  clientApprovals: '',
+  workHistory: [],
+  aramcoQaQcYears: '',
+  nonAramcoQaQcYears: '',
+  currentBasicSalary: '',
+  currentAccommodation: '',
+  currentTransportation: '',
+  currentOtherAllowance: '',
+  totalCurrentPackage: '',
+  expectedBasicSalary: '',
+  expectedHousingAllowance: '',
+  expectedOtherAllowance: '',
+  totalExpectedPackage: '',
+  englishRating: '',
+  aramcoSapStatus: '',
+  aramcoSapNumber: '',
+  aramcoCbtStatus: '',
+  aramcoCbtDetails: '',
+  aramcoBlockedStatus: '',
+  aramcoBlockedDetails: '',
+  exVelosiEmployee: '',
+  exVelosiBadgeNumber: '',
+  reasonLeavingVelosi: '',
+  submittedFileNames: '',
+  externalCvUrl: '',
+  storageStatus: 'Pending External Storage',
+};
+
 export interface CVTrackerBaseFields {
   srNo: number;
   submissionDate: string;
@@ -1706,6 +1826,10 @@ export interface CVTrackerBaseFields {
   interviewArrangedAt: string;
   interviewRequestedBy: string;
   interviewNotes: string;
+  interviewReminder2hSentAt?: string;
+  interviewReminder2hSentBy?: string;
+  interviewReminder2hSlotKey?: string;
+  onlineApplication?: OnlineApplicationDetails;
 }
 
 export interface CVTrackerRecord extends CVTrackerBaseFields {
@@ -1778,6 +1902,9 @@ export const EMPTY_CV_TRACKER_FIELDS: CVTrackerBaseFields = {
   interviewArrangedAt: '',
   interviewRequestedBy: '',
   interviewNotes: '',
+  interviewReminder2hSentAt: '',
+  interviewReminder2hSentBy: '',
+  interviewReminder2hSlotKey: '',
 };
 
 export type CVTrackerEditSection =
@@ -2939,6 +3066,27 @@ export const EMPTY_MANPOWER_REQUEST_FIELDS: ManpowerRequestBaseFields = {
   rejectionReason: '',
   linkedCriticalPositionId: '',
 };
+
+// =========================================================================
+// SHARED RECRUITMENT FOLDERS & QUICK LINKS
+// =========================================================================
+
+export type SharedLinkType = 'network' | 'web';
+
+export interface SharedLinkRecord {
+  id: string;
+  title: string;
+  linkPath: string;
+  linkType: SharedLinkType;
+  category: string;
+  notes: string;
+  ownerKey: string;
+  createdByName: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 
 

@@ -345,7 +345,7 @@ async function runEvaluationInteraction(
           input: inputBlocks,
           system_instruction: systemInstruction,
           generation_config: {
-            thinking_level: 'minimal',
+            thinking_level: 'low',
           },
           store: false,
           response_format: {
@@ -398,7 +398,8 @@ const EVALUATION_SCHEMA: Record<string, unknown> = {
     },
     summary: {
       type: 'string',
-      description: '1-2 concise recruiter summary sentences.',
+      description:
+        '1-2 concise recruiter summary sentences focused strictly on the candidate roles, years of experience, domain/client fit, and core strengths or skill gaps for the target role. Do NOT state that certificate files are unattached here (keep attachment status in certificateVerification).',
     },
     categoryScores: {
       type: 'object',
@@ -852,26 +853,34 @@ function buildCriteriaContext(params: {
     : [
         `TARGET POSITION: ${positionTitle}`,
         department ? `DEPARTMENT: ${department}` : '',
-        'NO CUSTOM CRITERIA PROVIDED: Evaluate strictly against recognized international oil & gas / industrial TIC (Testing, Inspection, Certification — e.g., Saudi Aramco / GCC project) standards for this exact role.',
+        `NO CUSTOM CRITERIA PROVIDED: Benchmark strictly against realistic international and GCC Engineering / Construction / Oil & Gas / TIC industry expectations for THIS specific role ("${positionTitle}"). Match requirements to the actual discipline: inspection/engineering roles emphasize API/CSWIP/NDT/engineering degrees and approvals; HR/Recruitment/Talent Acquisition/Coordinator/Admin roles emphasize end-to-end sourcing, visa/POLO/mobilization & labor-law compliance, stakeholder/agency management, HRIS/ATS & reporting, and relevant degree/HR trainings (do NOT penalize non-technical roles for lacking inspection licenses or optional memberships like SHRM/CIPD).`,
       ]
         .filter(Boolean)
         .join('\n');
 
   const systemInstruction = [
-    'You are a senior technical recruiter and lead compliance assessor for an industrial inspection, testing, and engineering services company (TIC / Oil & Gas / GCC projects).',
+    'You are a senior technical recruiter and lead compliance assessor for an international Engineering, Construction, Oil & Gas, and TIC services company (GCC & global projects).',
     'Objectively evaluate how strong the candidate CV is against the target position and criteria.',
     'STRICT EVIDENCE RULE: Base every claim, check, strength, gap, and score STRICTLY on factual evidence explicitly written in the CV and attached certificate pages. Never invent credentials.',
-    'CERTIFICATE, EMPLOYMENT & EDUCATION CROSS-CHECK (CRITICAL): Candidate PDFs commonly contain the CV on the first pages followed by scanned or text employment experience letters, education degree/diploma/transcript certificates, and trade/inspection certificates (API, CSWIP, NDT, BGAS, client approvals) on later pages (plus any separately attached supporting files).',
-    '- CASE 1 (NO CERTIFICATES ATTACHED): If the file contains ONLY the CV/resume text with NO attached experience letters, education degrees/diplomas, or training/qualification certificates anywhere in the pages or separate files, set certificatesDetectedInFile to false, certificatePagesDetected to "No certificates or training attached", employmentChecks to [] (empty array), verdict to "No experience, education, or training certificates attached with this CV.", and list the key claimed employers, degrees/diplomas, and certifications needing proof in missingCertificates.',
+    'SCORING INDEPENDENCE RULE (CRITICAL): Evaluate overallScore, fitTier, recommendation, categoryScores, mustHaveChecks, strengths, gaps, and summary STRICTLY on the candidate qualifications, roles, years of experience, skills, education, and trainings WRITTEN in the CV. Resumes during initial screening normally do NOT include scanned attachments. NEVER reduce overallScore, categoryScores, or mustHaveChecks—and NEVER complain about missing scanned files in summary or gaps—simply because experience letters, diplomas, or certificates are not attached to the PDF. Report unattached documents ONLY inside certificateVerification.',
+    'CONTRADICTION PENALTY RULE: Only reduce overallScore or flag a discrepancy in gaps/summary if an ATTACHED certificate directly CONTRADICTS the CV (e.g., CV claims "Mechanical Inspector" while attached certificate proves "Technician", or CV claims "Bachelor Degree" while attached certificate proves "Diploma").',
+    'CERTIFICATE, EMPLOYMENT & EDUCATION CROSS-CHECK: Candidate PDFs sometimes include scanned or text employment experience letters, education degree/diploma/transcript certificates, and trade/inspection certificates on later pages (plus any separate supporting files):',
+    '- CASE 1 (NO CERTIFICATES ATTACHED): If the file contains ONLY the CV/resume with NO attached experience letters, education degrees/diplomas, or training/qualification certificates anywhere in the pages or separate files, set certificatesDetectedInFile to false, certificatePagesDetected to "No certificates or training attached", employmentChecks to [] (empty array), verdict to "No experience, education, or training certificates attached with this CV.", and list key claimed employers, degrees/diplomas, and certifications needing proof in missingCertificates.',
     '- CASE 2 (CERTIFICATES ATTACHED): Cross-check THREE categories using checkType ("Employment" | "Education" | "Certification") against attached certificate pages/files:',
     '  1) Employment: Compare EVERY claimed employer, job position title, and employment period/years.',
-    '  2) Education: Compare claimed degree/diploma level & major (e.g. B.E./B.Tech vs Diploma vs ITI), university/institute name, and graduation year/dates against attached degree/diploma/marksheet certificates.',
-    '  3) Certification/Training: Compare key trade/inspection certifications (API, CSWIP, NDT, NEBOSH, client approvals) and validity/dates against attached certificates.',
-    '  * If CV claims a higher/different role title, different degree level/major (e.g. CV says "B.E. Mechanical Engineering" while attached certificate is "Diploma" or different field), or different years/dates, set status to "Mismatch" and clearly explain the discrepancy with page/file evidence.',
-    '  * If CV claims an employer, degree/diploma, or key certification while other certificates exist, but no certificate covers that specific item, set status to "Missing Certificate" and list it in missingCertificates.',
+    '  2) Education: Compare claimed degree/diploma level & major, university/institute name, and graduation year/dates against attached degree/diploma/marksheet certificates.',
+    '  3) Certification/Training: Compare key trade/inspection or professional certifications and validity/dates against attached certificates.',
+    '  * If CV claims a higher/different role title, different degree level/major, or different years/dates than an attached certificate, set status to "Mismatch" and clearly explain the discrepancy with page/file evidence.',
+    '  * If CV claims an employer, degree/diploma, or key certification while other certificates exist, but no certificate covers that item, set status to "Missing Certificate" and list it in missingCertificates.',
     '  * If title/degree, employer/institution, and dates match an attached certificate, set status to "Matched" and cite the page/certificate.',
-    'SCORING: 82-100 Strong Match (Shortlist); 65-81 Good Match (Shortlist); 45-64 Partial Match (Review); 0-44 Weak Match (Hold). Penalize score if key roles or education claims have serious mismatches or missing mandatory certificates.',
-    'mustHaveChecks: Include every custom requirement/cert/education, or 4-6 core industry requirements if none provided, with status Met/Partial/Missing and factual evidence.',
+    'SCORING RUBRIC & CALIBRATION: Score each category (0-100) consistently across closely related role titles (e.g., Recruitment Specialist, Recruitment Officer, Talent Acquisition, Recruitment Coordinator):',
+    '- Keep overallScore closely aligned with the weighted categoryScores: experience (35%), technicalSkills (25%), clientRelevance (20%), certifications (10%, or 25% when custom criteria/role mandates statutory licenses), education (10%).',
+    '- For roles without mandatory statutory licenses (e.g., Recruitment, Talent Acquisition, Coordinator, Admin), score certifications fairly based on relevant degree, specialized trainings/certificates, and regulatory compliance mastery (e.g., visa/POLO/labor law/mobilization) written in the CV.',
+    '- 82-100 Strong Match (Shortlist): Meets or exceeds experience depth with direct role responsibilities, strong industry/regional alignment (e.g., Saudi/GCC, Aramco/Ma\'aden/SABIC/TIC), and relevant education/skills.',
+    '- 65-81 Good Match (Shortlist): Solid relevant experience and skills covering most core responsibilities with only minor gaps.',
+    '- 45-64 Partial Match (Review): Transferable background or partial years/scope missing key role requirements.',
+    '- 0-44 Weak Match (Hold): Unrelated background or far below required experience.',
+    'mustHaveChecks: Include every custom requirement/cert/education, or 4-6 core realistic role requirements if none provided, with status Met/Partial/Missing based strictly on CV text (plus contradiction check if certificates are attached).',
   ].join(' ');
 
   const promptPrefix = `Evaluate this candidate's CV and cross-verify their claimed employment history (titles & years), education (degrees/diplomas, university/institute & graduation years), and certifications against any attached certificate pages in this file (or supporting documents) and return structured JSON.\n\n--- EVALUATION CRITERIA ---\n${criteriaBlock}`;

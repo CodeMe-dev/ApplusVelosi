@@ -69,6 +69,9 @@ import {
   type MasterHRTempIdBaseFields,
   type MasterHRTempIdRecord,
   type NewlyJoinedRecord,
+  type OnlineApplicationCertificationEntry,
+  type OnlineApplicationDetails,
+  type OnlineApplicationWorkEntry,
   type RecruitmentPlanBaseFields,
   type RecruitmentPlanRecord,
   type SampleColumnDef,
@@ -93,6 +96,8 @@ import {
   type RequestFormTemplateBaseFields,
   type RequestFormTemplateRecord,
   type RequestUrgency,
+  type SharedLinkRecord,
+  type SharedLinkType,
   type VacationLeaveType,
   type VehicleRequestType,
   type SystemSettings,
@@ -270,6 +275,12 @@ export function mapCriticalPositionDoc(
     droppedBackout: clampNum(data.droppedBackout, 0, 100000),
     status: clampStr(data.status || 'Open', 60),
     allowNegativeBalance: Boolean(data.allowNegativeBalance),
+    nationalityRequirement: clampStr(data.nationalityRequirement, 80),
+    yearsOfExperience: clampStr(data.yearsOfExperience, 60),
+    genderPreference: clampStr(data.genderPreference, 40),
+    jobDescription: clampStr(data.jobDescription, 4000),
+    educationRequirement: clampStr(data.educationRequirement, 160),
+    trainingCertificates: clampStr(data.trainingCertificates, 1000),
     createdBy: String(data.createdBy ?? ''),
     updatedBy: String(data.updatedBy ?? ''),
     createdAt: tsToIso(data.createdAt),
@@ -996,6 +1007,12 @@ export async function saveCriticalPosition(
     droppedBackout: clampNum(input.droppedBackout, 0, 100000),
     status: clampStr(input.status || 'Open', 60),
     allowNegativeBalance: Boolean(input.allowNegativeBalance),
+    nationalityRequirement: clampStr(input.nationalityRequirement, 80),
+    yearsOfExperience: clampStr(input.yearsOfExperience, 60),
+    genderPreference: clampStr(input.genderPreference, 40),
+    jobDescription: clampStr(input.jobDescription, 4000),
+    educationRequirement: clampStr(input.educationRequirement, 160),
+    trainingCertificates: clampStr(input.trainingCertificates, 1000),
   };
 
   const lowerStatus = payload.status.trim().toLowerCase();
@@ -1677,6 +1694,12 @@ export async function commitConfirmedExcelImport(
       droppedBackout: clampNum(d.droppedBackout, 0, 100000),
       status: clampStr(d.status || 'Open', 60),
       allowNegativeBalance: Boolean(d.allowNegativeBalance),
+      nationalityRequirement: clampStr(d.nationalityRequirement, 80),
+      yearsOfExperience: clampStr(d.yearsOfExperience, 60),
+      genderPreference: clampStr(d.genderPreference, 40),
+      jobDescription: clampStr(d.jobDescription, 4000),
+      educationRequirement: clampStr(d.educationRequirement, 160),
+      trainingCertificates: clampStr(d.trainingCertificates, 1000),
     };
 
     if (row.existingId && row.overwriteApproved) {
@@ -1773,9 +1796,120 @@ export async function commitConfirmedExcelImport(
 // CV TRACKER OPERATIONS
 // =========================================================================
 
+function sanitizeOnlineWorkHistory(
+  raw: unknown
+): OnlineApplicationWorkEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 15)
+    .map((item) => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Partial<OnlineApplicationWorkEntry>;
+      return {
+        companyName: clampStr(entry.companyName, 160),
+        position: clampStr(entry.position, 160),
+        country: clampStr(entry.country, 80),
+        startDate: clampStr(entry.startDate, 40),
+        endDate: clampStr(entry.endDate, 40),
+      };
+    })
+    .filter(
+      (entry) =>
+        Boolean(entry.companyName) ||
+        Boolean(entry.position) ||
+        Boolean(entry.country) ||
+        Boolean(entry.startDate) ||
+        Boolean(entry.endDate)
+    );
+}
+
+function sanitizeOnlineCertificationsList(
+  raw: unknown
+): OnlineApplicationCertificationEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 25)
+    .map((item) => {
+      const entry = (item && typeof item === 'object'
+        ? item
+        : {}) as Partial<OnlineApplicationCertificationEntry>;
+      return {
+        certificateType: clampStr(entry.certificateType, 160),
+        certificateNo: clampStr(entry.certificateNo, 100),
+        issuedDate: clampStr(entry.issuedDate, 40),
+        expiryDate: clampStr(entry.expiryDate, 40),
+        yearsAfterCertification: clampStr(entry.yearsAfterCertification, 40),
+      };
+    })
+    .filter(
+      (entry) =>
+        Boolean(entry.certificateType) ||
+        Boolean(entry.certificateNo) ||
+        Boolean(entry.issuedDate) ||
+        Boolean(entry.expiryDate) ||
+        Boolean(entry.yearsAfterCertification)
+    );
+}
+
+function sanitizeOnlineApplication(
+  raw: unknown
+): OnlineApplicationDetails | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const app = raw as Partial<OnlineApplicationDetails>;
+  const clean: OnlineApplicationDetails = {
+    formStartedAt: clampStr(app.formStartedAt, 60),
+    formCompletedAt: clampStr(app.formCompletedAt, 60),
+    preferredLanguage: clampStr(app.preferredLanguage, 40),
+    currentLocation: clampStr(app.currentLocation, 160),
+    homeCountryMobile: clampStr(app.homeCountryMobile, 60),
+    gccKsaMobile: clampStr(app.gccKsaMobile, 60),
+    whatsappImoNumber: clampStr(app.whatsappImoNumber, 80),
+    highestQualification: clampStr(app.highestQualification, 140),
+    majorIn: clampStr(app.majorIn, 140),
+    graduationDate: clampStr(app.graduationDate, 60),
+    schoolName: clampStr(app.schoolName, 200),
+    heightCm: clampStr(app.heightCm, 20),
+    weightKg: clampStr(app.weightKg, 20),
+    iqamaStatus: clampStr(app.iqamaStatus, 100),
+    needVisaForHiring: clampStr(app.needVisaForHiring, 60),
+    noticePeriod: clampStr(app.noticePeriod, 100),
+    sceRegistered: clampStr(app.sceRegistered, 40),
+    sceDetails: clampStr(app.sceDetails, 200),
+    certificationsAndTrainings: clampStr(app.certificationsAndTrainings, 1000),
+    certificationsList: sanitizeOnlineCertificationsList(app.certificationsList),
+    clientApprovals: clampStr(app.clientApprovals, 300),
+    workHistory: sanitizeOnlineWorkHistory(app.workHistory),
+    aramcoQaQcYears: clampStr(app.aramcoQaQcYears, 40),
+    nonAramcoQaQcYears: clampStr(app.nonAramcoQaQcYears, 40),
+    currentBasicSalary: clampStr(app.currentBasicSalary, 40),
+    currentAccommodation: clampStr(app.currentAccommodation, 80),
+    currentTransportation: clampStr(app.currentTransportation, 80),
+    currentOtherAllowance: clampStr(app.currentOtherAllowance, 80),
+    totalCurrentPackage: clampStr(app.totalCurrentPackage, 60),
+    expectedBasicSalary: clampStr(app.expectedBasicSalary, 40),
+    expectedHousingAllowance: clampStr(app.expectedHousingAllowance, 80),
+    expectedOtherAllowance: clampStr(app.expectedOtherAllowance, 80),
+    totalExpectedPackage: clampStr(app.totalExpectedPackage, 60),
+    englishRating: clampStr(app.englishRating, 20),
+    aramcoSapStatus: clampStr(app.aramcoSapStatus, 40),
+    aramcoSapNumber: clampStr(app.aramcoSapNumber, 120),
+    aramcoCbtStatus: clampStr(app.aramcoCbtStatus, 40),
+    aramcoCbtDetails: clampStr(app.aramcoCbtDetails, 240),
+    aramcoBlockedStatus: clampStr(app.aramcoBlockedStatus, 40),
+    aramcoBlockedDetails: clampStr(app.aramcoBlockedDetails, 500),
+    exVelosiEmployee: clampStr(app.exVelosiEmployee, 40),
+    exVelosiBadgeNumber: clampStr(app.exVelosiBadgeNumber, 80),
+    reasonLeavingVelosi: clampStr(app.reasonLeavingVelosi, 500),
+    submittedFileNames: clampStr(app.submittedFileNames, 400),
+    externalCvUrl: clampStr(app.externalCvUrl, 400),
+    storageStatus: clampStr(app.storageStatus, 80),
+  };
+  return clean;
+}
+
 function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBaseFields {
   const m = { ...EMPTY_CV_TRACKER_FIELDS, ...input };
-  return {
+  const cleanOnlineApp = sanitizeOnlineApplication(m.onlineApplication);
+  const base: CVTrackerBaseFields = {
     srNo: clampNum(m.srNo, 0, 1000000),
     submissionDate: clampStr(m.submissionDate, 40),
     saltNumber: clampStr(m.saltNumber, 80),
@@ -1849,7 +1983,14 @@ function sanitizeCVTrackerBase(input: Partial<CVTrackerBaseFields>): CVTrackerBa
     interviewArrangedAt: clampStr(m.interviewArrangedAt, 60),
     interviewRequestedBy: clampStr(m.interviewRequestedBy, 120),
     interviewNotes: clampStr(m.interviewNotes, 1000),
+    interviewReminder2hSentAt: clampStr(m.interviewReminder2hSentAt, 60),
+    interviewReminder2hSentBy: clampStr(m.interviewReminder2hSentBy, 160),
+    interviewReminder2hSlotKey: clampStr(m.interviewReminder2hSlotKey, 120),
   };
+  if (cleanOnlineApp) {
+    base.onlineApplication = cleanOnlineApp;
+  }
+  return base;
 }
 
 export function mapCVTrackerDoc(id: string, data: Record<string, unknown>): CVTrackerRecord {
@@ -1897,6 +2038,68 @@ export async function createCVTrackerRecord(
     });
     await batch.commit();
     return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cv_tracker/${id}`);
+  }
+}
+
+export async function submitOnlineCandidateApplication(
+  input: Partial<CVTrackerBaseFields> & { onlineApplication: OnlineApplicationDetails }
+): Promise<{ id: string; srNo: number }> {
+  const id = generateDocId('cvt_app');
+  let nextSrNo = 1;
+  try {
+    const topSnap = await getDocs(
+      query(collection(db, 'cv_tracker'), orderBy('srNo', 'desc'), limit(1))
+    );
+    if (!topSnap.empty) {
+      const topSr = Number((topSnap.docs[0].data() as { srNo?: unknown }).srNo ?? 0);
+      if (Number.isFinite(topSr) && topSr >= 0) {
+        nextSrNo = Math.round(topSr) + 1;
+      }
+    }
+  } catch {
+    nextSrNo = 0;
+  }
+
+  const base = sanitizeCVTrackerBase({
+    ...input,
+    srNo: nextSrNo,
+    sourceAgent: input.sourceAgent || 'Online Application Form',
+    recruitmentCvReviewResult: '',
+  });
+  if (!base.candidateName) {
+    throw new Error('Full Name is required.');
+  }
+
+  const applicantActorId = 'online_applicant_portal';
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'cv_tracker', id), {
+      ...base,
+      createdBy: applicantActorId,
+      updatedBy: applicantActorId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: applicantActorId,
+      userName: clampStr(base.candidateName, 120),
+      userEmail: clampStr(base.email, 160),
+      userRole: 'Candidate',
+      action: 'Online Application Submitted',
+      module: 'CV Tracker',
+      recordId: id,
+      recordRef: clampStr(`${base.candidateName} (${base.positionApplied || 'Applicant'})`, 160),
+      previousValue: '',
+      updatedValue: clampStr(
+        `Applied via Online Form | Pos: ${base.positionApplied || '—'} | Iqama: ${base.onlineApplication?.iqamaStatus || '—'} | Aramco Blocked: ${base.onlineApplication?.aramcoBlockedStatus || 'No'}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { id, srNo: nextSrNo };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `cv_tracker/${id}`);
   }
@@ -2250,6 +2453,9 @@ export async function requestDepartmentInterviewLineup(
       interviewNotes: clampStr(cleanNotes, 1000),
       interviewArrangedBy: isImmediateConfirm ? clampStr(actor.displayName, 120) : '',
       interviewArrangedAt: isImmediateConfirm ? new Date().toISOString() : '',
+      interviewReminder2hSentAt: '',
+      interviewReminder2hSentBy: '',
+      interviewReminder2hSlotKey: '',
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     };
@@ -2372,6 +2578,13 @@ export async function confirmInterviewArrangement(
       interviewArrangedBy: clampStr(actor.displayName, 120),
       interviewArrangedAt: new Date().toISOString(),
       interviewNotes: clampStr(cleanNotes, 1000),
+      ...(record.deptInterviewDate !== cleanDate || record.timeStart !== cleanStart
+        ? {
+            interviewReminder2hSentAt: '',
+            interviewReminder2hSentBy: '',
+            interviewReminder2hSlotKey: '',
+          }
+        : {}),
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     };
@@ -2537,6 +2750,9 @@ export async function advanceCandidateToClientInterview(
       interviewRequestedBy: clampStr(`${actor.department || 'Recruitment'} (${actor.displayName})`, 120),
       interviewArrangedBy: isImmediateConfirm ? clampStr(actor.displayName, 120) : '',
       interviewArrangedAt: isImmediateConfirm ? new Date().toISOString() : '',
+      interviewReminder2hSentAt: '',
+      interviewReminder2hSentBy: '',
+      interviewReminder2hSlotKey: '',
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
@@ -2641,6 +2857,9 @@ export async function rescheduleCandidateInterview(
       interviewNotes: clampStr(cleanReason, 1000),
       interviewArrangedBy: isConfirmed ? clampStr(actor.displayName, 120) : '',
       interviewArrangedAt: isConfirmed ? new Date().toISOString() : '',
+      interviewReminder2hSentAt: '',
+      interviewReminder2hSentBy: '',
+      interviewReminder2hSlotKey: '',
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     };
@@ -2834,6 +3053,9 @@ export async function cancelCandidateInterview(
       interviewScheduledDate: '',
       timeStart: '',
       timeEnd: '',
+      interviewReminder2hSentAt: '',
+      interviewReminder2hSentBy: '',
+      interviewReminder2hSlotKey: '',
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     };
@@ -2956,6 +3178,52 @@ export async function markDeptInterviewArranged(
     });
 
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
+  }
+}
+
+export async function markInterviewReminder2hSent(
+  actor: UserProfile,
+  record: CVTrackerRecord,
+  meta: {
+    slotKey: string;
+    toAddr: string;
+    ccAddr?: string;
+    channelLabel: string;
+  }
+): Promise<string> {
+  const sentAtIso = new Date().toISOString();
+  const sentBy = clampStr(actor.email || actor.displayName || actor.uid, 160);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'cv_tracker', record.id), {
+      interviewReminder2hSentAt: clampStr(sentAtIso, 60),
+      interviewReminder2hSentBy: sentBy,
+      interviewReminder2hSlotKey: clampStr(meta.slotKey, 120),
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'activity_logs', generateDocId('log')), {
+      userId: actor.uid,
+      userName: clampStr(actor.displayName, 120),
+      userEmail: clampStr(actor.email, 160),
+      userRole: clampStr(actor.role, 60),
+      action: 'Interview 2h Reminder Sent',
+      module: 'Candidate for Interview',
+      recordId: record.id,
+      recordRef: clampStr(record.candidateName, 160),
+      previousValue: 'Pending 2h Reminder',
+      updatedValue: clampStr(
+        `${meta.channelLabel} | To: ${meta.toAddr || '—'}${meta.ccAddr ? ` | CC: ${meta.ccAddr}` : ''}`,
+        1000
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return sentAtIso;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `cv_tracker/${record.id}`);
   }
@@ -5691,6 +5959,12 @@ export async function approveManpowerRequestAndCopyToCritical(
         droppedBackout: 0,
         status: 'Open',
         allowNegativeBalance: false,
+        nationalityRequirement: clampStr(request.nationality, 80),
+        yearsOfExperience: '',
+        genderPreference: '',
+        jobDescription: clampStr(request.remarks, 4000),
+        educationRequirement: '',
+        trainingCertificates: '',
         createdBy: actor.uid,
         updatedBy: actor.uid,
         createdAt: now,
@@ -5842,6 +6116,145 @@ export async function deleteManpowerRequest(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `manpower_requests/${request.id}`);
+    throw error;
+  }
+}
+
+// =========================================================================
+// SHARED RECRUITMENT FOLDERS & QUICK LINKS
+// =========================================================================
+
+const SHARED_LINK_OWNER_STORAGE_KEY = 'applus_shared_link_owner_v1';
+
+export function getSharedLinkOwnerKey(firebaseUid?: string | null): string {
+  if (firebaseUid && firebaseUid.trim()) {
+    return clampStr(firebaseUid.trim(), 128);
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const existing = window.localStorage.getItem(SHARED_LINK_OWNER_STORAGE_KEY);
+      if (existing && /^[a-zA-Z0-9_-]{4,120}$/.test(existing)) {
+        return existing;
+      }
+      const created = `rec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      window.localStorage.setItem(SHARED_LINK_OWNER_STORAGE_KEY, created);
+      return created;
+    } catch {
+      return 'open_super_admin';
+    }
+  }
+  return 'open_super_admin';
+}
+
+export function inferSharedLinkType(rawPath: string): SharedLinkType {
+  const trimmed = rawPath.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return 'web';
+  }
+  return 'network';
+}
+
+export function mapSharedLinkDoc(id: string, data: Record<string, unknown>): SharedLinkRecord {
+  const linkPath = String(data.linkPath ?? '');
+  const rawType = String(data.linkType ?? '');
+  const linkType: SharedLinkType =
+    rawType === 'web' || rawType === 'network' ? rawType : inferSharedLinkType(linkPath);
+  return {
+    id,
+    title: String(data.title ?? ''),
+    linkPath,
+    linkType,
+    category: String(data.category ?? ''),
+    notes: String(data.notes ?? ''),
+    ownerKey: String(data.ownerKey ?? ''),
+    createdByName: String(data.createdByName ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function saveSharedLink(
+  actor: UserProfile,
+  input: {
+    title: string;
+    linkPath: string;
+    category?: string;
+    notes?: string;
+    createdByName?: string;
+  },
+  ownerKey: string,
+  existing?: SharedLinkRecord | null
+): Promise<string> {
+  const title = clampStr(input.title, 120);
+  const unquotedPath = input.linkPath.trim().replace(/^"+|"+$/g, '').trim();
+  const linkPath = clampStr(unquotedPath, 500);
+  const category = clampStr(input.category || '', 80);
+  const notes = clampStr(input.notes || '', 400);
+  const createdByName = clampStr(input.createdByName || actor.displayName || 'Recruitment', 120);
+
+  if (!title) {
+    throw new Error('Folder or link title is required.');
+  }
+  if (linkPath.length < 2) {
+    throw new Error('Please enter a valid network folder path or SharePoint/web link.');
+  }
+  if (/^(javascript|data|vbscript):/i.test(linkPath)) {
+    throw new Error('Unsupported link protocol. Use a network folder path (\\\\...) or https:// URL.');
+  }
+
+  const linkType = inferSharedLinkType(linkPath);
+  const safeOwnerKey = clampStr(ownerKey || getSharedLinkOwnerKey(), 128);
+  const actorId = clampStr(actor.uid || 'open_super_admin', 128);
+  const now = serverTimestamp();
+
+  if (existing) {
+    try {
+      await updateDoc(doc(db, 'shared_links', existing.id), {
+        title,
+        linkPath,
+        linkType,
+        category,
+        notes,
+        createdByName,
+        updatedBy: actorId,
+        updatedAt: now,
+      });
+      return existing.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `shared_links/${existing.id}`);
+      throw error;
+    }
+  }
+
+  const newId = generateDocId('slink');
+  try {
+    await setDoc(doc(db, 'shared_links', newId), {
+      title,
+      linkPath,
+      linkType,
+      category,
+      notes,
+      ownerKey: safeOwnerKey,
+      createdByName,
+      createdBy: actorId,
+      updatedBy: actorId,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return newId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `shared_links/${newId}`);
+    throw error;
+  }
+}
+
+export async function deleteSharedLink(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'shared_links', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `shared_links/${id}`);
     throw error;
   }
 }

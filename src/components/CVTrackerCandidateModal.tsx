@@ -16,12 +16,14 @@ import {
   Globe,
   GraduationCap,
   History,
+  Link2,
   Loader2,
   Mail,
   Pencil,
   Phone,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -281,12 +283,8 @@ export function CVTrackerCandidateModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="cv-candidate-info-title"
-      onClick={onClose}
     >
-      <div
-        className="w-full max-w-4xl bg-white border border-[#E3E3E3] rounded-2xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-4xl bg-white border border-[#E3E3E3] rounded-2xl shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
         {/* Dark Slate Brand Header */}
         <div className="px-6 py-4 bg-[#1E1E22] text-white flex flex-wrap items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -342,8 +340,17 @@ export function CVTrackerCandidateModal({
                 onClick={() => onViewResume(record)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-xs"
               >
-                <Eye className="w-3.5 h-3.5" />
-                View Resume
+                {hasResume ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    View Resume
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Resume
+                  </>
+                )}
               </button>
             )}
             <button
@@ -536,8 +543,8 @@ export function CVTrackerCandidateModal({
             </div>
           )}
 
-          {/* Dedicated View Resume Callout Banner */}
-          {(!isDepartmentOnlyUser || hasResume) && (
+          {/* Dedicated View / Upload Resume Callout Banner */}
+          {(!isDepartmentOnlyUser || hasResume || folderCount > 0) && (
             <div className="bg-[#FFF8F3] border border-[#FFD9BE] rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-lg bg-[#FF6900]/15 text-[#C84D00] flex items-center justify-center shrink-0">
@@ -557,27 +564,44 @@ export function CVTrackerCandidateModal({
                   <p className="text-[11px] text-[#646469] truncate mt-0.5">
                     {hasResume && docInfo?.resumeName
                       ? `Attached file: ${docInfo.resumeName} — click View Resume to inspect full details.`
-                      : 'Click View Resume to check full work history, certifications, and detailed qualifications.'}
+                      : hasResume
+                        ? 'Click View Resume to check full work history, certifications, and detailed qualifications.'
+                        : !isDepartmentOnlyUser
+                          ? 'No resume attached yet — click Upload Resume to attach a CV file.'
+                          : `${folderCount} supporting document${folderCount === 1 ? '' : 's'} attached in folder.`}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onViewResume(record)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  View Resume
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenFolder(record)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg transition-colors cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
-                  Folder{folderCount > 0 ? ` (${folderCount})` : ''}
-                </button>
+                {(!isDepartmentOnlyUser || hasResume) && (
+                  <button
+                    type="button"
+                    onClick={() => onViewResume(record)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors cursor-pointer"
+                  >
+                    {hasResume ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        View Resume
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload Resume
+                      </>
+                    )}
+                  </button>
+                )}
+                {folderCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFolder(record)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#323233] bg-white hover:bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[#C84D00]" />
+                    Folder ({folderCount})
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -887,6 +911,324 @@ export function CVTrackerCandidateModal({
             </div>
           )}
 
+          {/* Online Application Intake Details (62-Column Form Data) */}
+          {record.onlineApplication && (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#F1F5F9]">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#FF6900]" />
+                  <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#1E293B]">
+                    Online Application Details
+                  </h4>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  {record.onlineApplication.preferredLanguage && (
+                    <span className="px-2 py-0.5 bg-[#F6F6F6] border border-[#E2E8F0] rounded text-[#334155] font-medium">
+                      Lang: {record.onlineApplication.preferredLanguage}
+                    </span>
+                  )}
+                  {record.onlineApplication.englishRating && (
+                    <span className="px-2 py-0.5 bg-[#F6F6F6] border border-[#E2E8F0] rounded text-[#334155] font-semibold">
+                      English: {record.onlineApplication.englishRating}/10
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {record.onlineApplication.aramcoBlockedStatus === 'Yes' && (
+                <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3.5 py-2.5 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                  <div className="text-xs text-[#991B1B]">
+                    <p className="font-bold">Aramco System Block / Issue Declared</p>
+                    {record.onlineApplication.aramcoBlockedDetails && (
+                      <p className="mt-0.5">{record.onlineApplication.aramcoBlockedDetails}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Contacts, Physical, Visa & Regulatory Credentials */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                <InfoRow label="Current Location" value={record.onlineApplication.currentLocation} />
+                <InfoRow label="GCC / KSA Mobile" value={record.onlineApplication.gccKsaMobile} mono />
+                <InfoRow label="Home Country Mobile" value={record.onlineApplication.homeCountryMobile} mono />
+                <InfoRow label="WhatsApp / IMO" value={record.onlineApplication.whatsappImoNumber} mono />
+                <InfoRow label="IQAMA Status" value={record.onlineApplication.iqamaStatus} />
+                <InfoRow label="Need Visa for Hiring" value={record.onlineApplication.needVisaForHiring} badge />
+                <InfoRow label="Notice Period / Availability" value={record.onlineApplication.noticePeriod} />
+                <InfoRow
+                  label="Height / Weight"
+                  value={
+                    [
+                      record.onlineApplication.heightCm ? `${record.onlineApplication.heightCm} cm` : '',
+                      record.onlineApplication.weightKg ? `${record.onlineApplication.weightKg} kg` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  }
+                />
+                <InfoRow
+                  label="Saudi Council of Engineers"
+                  value={
+                    record.onlineApplication.sceRegistered === 'Yes' && record.onlineApplication.sceDetails
+                      ? `Yes — ${record.onlineApplication.sceDetails}`
+                      : record.onlineApplication.sceRegistered
+                  }
+                />
+                <InfoRow
+                  label="Aramco SAP #"
+                  value={
+                    record.onlineApplication.aramcoSapStatus === 'Yes' && record.onlineApplication.aramcoSapNumber
+                      ? record.onlineApplication.aramcoSapNumber
+                      : record.onlineApplication.aramcoSapStatus
+                  }
+                  mono
+                />
+                <InfoRow
+                  label="Aramco CBT"
+                  value={
+                    record.onlineApplication.aramcoCbtStatus === 'Yes' && record.onlineApplication.aramcoCbtDetails
+                      ? record.onlineApplication.aramcoCbtDetails
+                      : record.onlineApplication.aramcoCbtStatus
+                  }
+                />
+                <InfoRow
+                  label="Ex-Velosi Employee"
+                  value={
+                    record.onlineApplication.exVelosiEmployee === 'Yes'
+                      ? `Yes${record.onlineApplication.exVelosiBadgeNumber ? ` (Badge: ${record.onlineApplication.exVelosiBadgeNumber})` : ''}`
+                      : record.onlineApplication.exVelosiEmployee
+                  }
+                />
+              </div>
+
+              {record.onlineApplication.exVelosiEmployee === 'Yes' &&
+                record.onlineApplication.reasonLeavingVelosi && (
+                  <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-3 py-2 text-xs text-[#92400E]">
+                    <strong>Reason Leaving Velosi:</strong>{' '}
+                    {record.onlineApplication.reasonLeavingVelosi}
+                  </div>
+                )}
+
+              {/* Academic & Certifications Breakdown */}
+              {(record.onlineApplication.highestQualification ||
+                record.onlineApplication.majorIn ||
+                record.onlineApplication.schoolName ||
+                record.onlineApplication.certificationsAndTrainings ||
+                record.onlineApplication.clientApprovals ||
+                (record.onlineApplication.certificationsList &&
+                  record.onlineApplication.certificationsList.length > 0)) && (
+                <div className="pt-3 border-t border-[#F1F5F9] space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <InfoRow label="Highest Qualification" value={record.onlineApplication.highestQualification} />
+                    <InfoRow label="Major In" value={record.onlineApplication.majorIn} />
+                    <InfoRow label="School / University" value={record.onlineApplication.schoolName} />
+                    <InfoRow label="Graduation Date / Year" value={record.onlineApplication.graduationDate} mono />
+                    {record.onlineApplication.clientApprovals && (
+                      <div className="sm:col-span-2">
+                        <InfoRow label="Client Approvals" value={record.onlineApplication.clientApprovals} />
+                      </div>
+                    )}
+                    {record.onlineApplication.certificationsAndTrainings && (
+                      <div className="sm:col-span-2">
+                        <InfoRow
+                          label="Additional Trainings & Seminars"
+                          value={record.onlineApplication.certificationsAndTrainings}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {record.onlineApplication.certificationsList &&
+                    record.onlineApplication.certificationsList.length > 0 && (
+                      <div className="border border-[#E2E8F0] rounded-lg overflow-hidden">
+                        <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] text-[10px] font-bold uppercase tracking-wider text-[#334155]">
+                          List of Certifications ({record.onlineApplication.certificationsList.length})
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-[#F1F5F9]/60 border-b border-[#E2E8F0] text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                                <th className="px-3 py-1.5 w-10 text-center">No.</th>
+                                <th className="px-3 py-1.5">Type of Certificate</th>
+                                <th className="px-3 py-1.5">Certificate No.</th>
+                                <th className="px-3 py-1.5">Issued Date</th>
+                                <th className="px-3 py-1.5">Expiry Date</th>
+                                <th className="px-3 py-1.5">Years After Cert</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#F1F5F9]">
+                              {record.onlineApplication.certificationsList.map((cert, idx) => (
+                                <tr key={`${cert.certificateType}-${cert.certificateNo}-${idx}`}>
+                                  <td className="px-3 py-1.5 text-center font-mono text-[#64748B]">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-semibold text-[#0F172A]">
+                                    {cert.certificateType || '—'}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-mono text-[#334155]">
+                                    {cert.certificateNo || '—'}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-mono text-[#475569]">
+                                    {cert.issuedDate || '—'}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-mono text-[#475569]">
+                                    {cert.expiryDate || '—'}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-medium text-[#0F172A]">
+                                    {cert.yearsAfterCertification || '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* Experience & Employment History */}
+              {(record.onlineApplication.aramcoQaQcYears ||
+                record.onlineApplication.nonAramcoQaQcYears ||
+                (record.onlineApplication.workHistory &&
+                  record.onlineApplication.workHistory.length > 0)) && (
+                <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
+                  <div className="flex flex-wrap gap-4 text-xs">
+                    {record.onlineApplication.aramcoQaQcYears && (
+                      <span>
+                        <span className="text-[#64748B]">Aramco QA/QC Exp: </span>
+                        <strong className="text-[#0F172A]">
+                          {record.onlineApplication.aramcoQaQcYears}
+                        </strong>
+                      </span>
+                    )}
+                    {record.onlineApplication.nonAramcoQaQcYears && (
+                      <span>
+                        <span className="text-[#64748B]">Non-Aramco QA/QC Exp: </span>
+                        <strong className="text-[#0F172A]">
+                          {record.onlineApplication.nonAramcoQaQcYears}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                  {record.onlineApplication.workHistory &&
+                    record.onlineApplication.workHistory.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {record.onlineApplication.workHistory.map((wh, idx) => (
+                          <div
+                            key={`${wh.companyName}-${idx}`}
+                            className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs space-y-0.5"
+                          >
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                              Employer #{idx + 1}
+                            </p>
+                            <p className="font-bold text-[#0F172A] truncate" title={wh.companyName}>
+                              {wh.companyName || '—'}
+                            </p>
+                            <p className="text-[#334155] truncate" title={wh.position}>
+                              {wh.position || '—'}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {[wh.country, [wh.startDate, wh.endDate].filter(Boolean).join(' – ')]
+                                .filter(Boolean)
+                                .join(' · ') || '—'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* Candidate Current vs Expected Monthly Package */}
+              {!isDepartmentOnlyUser &&
+                (record.onlineApplication.totalCurrentPackage ||
+                  record.onlineApplication.currentBasicSalary ||
+                  record.onlineApplication.totalExpectedPackage ||
+                  record.onlineApplication.expectedBasicSalary) && (
+                  <div className="pt-3 border-t border-[#F1F5F9] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                        Candidate Current / Last Package
+                      </p>
+                      <p className="text-sm font-mono font-bold text-[#0F172A]">
+                        Total: {record.onlineApplication.totalCurrentPackage || '—'}
+                      </p>
+                      <p className="text-[11px] text-[#475569]">
+                        {[
+                          record.onlineApplication.currentBasicSalary
+                            ? `Basic: ${record.onlineApplication.currentBasicSalary}`
+                            : '',
+                          record.onlineApplication.currentAccommodation
+                            ? `Housing: ${record.onlineApplication.currentAccommodation}`
+                            : '',
+                          record.onlineApplication.currentTransportation
+                            ? `Transp: ${record.onlineApplication.currentTransportation}`
+                            : '',
+                          record.onlineApplication.currentOtherAllowance
+                            ? `Other: ${record.onlineApplication.currentOtherAllowance}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'No breakdown provided'}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-[#FFFBF7] border border-[#FFD2B3] space-y-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#C84D00]">
+                        Candidate Expected Package
+                      </p>
+                      <p className="text-sm font-mono font-bold text-[#9A3412]">
+                        Total: {record.onlineApplication.totalExpectedPackage || '—'}
+                      </p>
+                      <p className="text-[11px] text-[#475569]">
+                        {[
+                          record.onlineApplication.expectedBasicSalary
+                            ? `Basic: ${record.onlineApplication.expectedBasicSalary}`
+                            : '',
+                          record.onlineApplication.expectedHousingAllowance
+                            ? `Housing: ${record.onlineApplication.expectedHousingAllowance}`
+                            : '',
+                          record.onlineApplication.expectedOtherAllowance
+                            ? `Other: ${record.onlineApplication.expectedOtherAllowance}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'No breakdown provided'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+              {/* External Document Storage / Filenames Metadata */}
+              {(record.onlineApplication.submittedFileNames ||
+                record.onlineApplication.externalCvUrl ||
+                record.onlineApplication.storageStatus) && (
+                <div className="pt-3 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] block">
+                      Uploaded Document Reference ({record.onlineApplication.storageStatus || 'Pending External Storage'})
+                    </span>
+                    <p className="text-[#334155]">
+                      {record.onlineApplication.submittedFileNames || 'No filenames attached'}
+                    </p>
+                  </div>
+                  {record.onlineApplication.externalCvUrl && (
+                    <a
+                      href={record.onlineApplication.externalCvUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded-lg"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      Open External CV Link
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Lineup History Section */}
           {(lineupEntries.length > 0 || (!isDepartmentOnlyUser && canManageLineups)) && (
             <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-3">
@@ -1074,8 +1416,17 @@ export function CVTrackerCandidateModal({
                 onClick={() => onViewResume(record)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer disabled:opacity-50"
               >
-                <Eye className="w-3.5 h-3.5" />
-                View Resume
+                {hasResume ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    View Resume
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Resume
+                  </>
+                )}
               </button>
             )}
 

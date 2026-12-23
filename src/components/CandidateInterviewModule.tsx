@@ -8,10 +8,13 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   FileText,
   Filter,
+  FolderOpen,
   Link2,
   Loader2,
+  Mail,
   MapPin,
   RotateCcw,
   Search,
@@ -46,19 +49,38 @@ import {
   type InterviewQueueStatus,
 } from '../types/mobilization';
 import {
+  addOrReplaceResumeLocalFile,
+  appendCandidateLocalDocuments,
+  deleteSingleCandidateLocalDoc,
   getCandidateDocSummaryMap,
   getCandidateLocalFiles,
+  setCandidateDocAsResume,
   storedDocToFile,
   type CandidateDocSummary,
+  type StoredCandidateDoc,
 } from '../utils/localCandidateDocs';
 import {
+  getPrimaryDepartment,
   matchesDepartmentListScope,
   matchesDepartmentScope,
   mergeUniqueDropdownOptions,
   parseDepartmentList,
 } from '../utils/textFormat';
+import {
+  addMinutesToHm,
+  buildInterviewAlertItem,
+  computeInterview2hAlerts,
+  getLocalCurrentHm,
+  getLocalTodayYmd,
+  toInputDateYmd,
+  toInputTimeHm,
+} from '../utils/interviewReminders';
+import { CandidateAttachmentQuickBar } from './CandidateAttachmentQuickBar';
+import { CandidateFolderModal } from './CandidateFolderModal';
 import { ClientProjectSelectInput } from './ClientProjectSelectInput';
 import { CVTrackerCandidateModal } from './CVTrackerCandidateModal';
+import { InterviewDetailsModal } from './InterviewDetailsModal';
+import { InterviewReminderEmailModal } from './InterviewReminderEmailModal';
 import { ResumePreviewModal } from './ResumePreviewModal';
 import { ScrollableTableWrapper } from './ScrollableTableWrapper';
 
@@ -132,10 +154,25 @@ export function CandidateInterviewModule({
 
   // Candidate detail & resume preview state
   const [viewingRecordId, setViewingRecordId] = useState<string | null>(null);
+  const [interviewDetailsRecord, setInterviewDetailsRecord] =
+    useState<CVTrackerRecord | null>(null);
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [reminderTargetId, setReminderTargetId] = useState<string | null>(null);
+  const [clockMs, setClockMs] = useState(() => Date.now());
   const [docSummaryMap, setDocSummaryMap] = useState<Record<string, CandidateDocSummary>>({});
   const [resumePreviewRecord, setResumePreviewRecord] = useState<CVTrackerRecord | null>(null);
   const [resumePreviewFile, setResumePreviewFile] = useState<File | null>(null);
+  const [resumePreviewMode, setResumePreviewMode] = useState<'resume' | 'document'>('resume');
+  const [resumePreviewFileName, setResumePreviewFileName] = useState('');
   const [resumePreviewLoading, setResumePreviewLoading] = useState(false);
+  const [folderTarget, setFolderTarget] = useState<CVTrackerRecord | null>(null);
+  const [folderDocs, setFolderDocs] = useState<StoredCandidateDoc[]>([]);
+  const [folderLoading, setFolderLoading] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Arrange / Confirm modal (Recruitment)
   const [arrangeRecord, setArrangeRecord] = useState<CVTrackerRecord | null>(null);
@@ -253,9 +290,50 @@ export function CandidateInterviewModule({
       });
   }, [cvTracker, isDepartmentOnlyUser, userDept, lineupByCandidateId]);
 
+  const interview2hSummary = useMemo(
+    () => computeInterview2hAlerts(scopedQueue, new Date(clockMs)),
+    [scopedQueue, clockMs]
+  );
+
   // Handle deep-link selection from notifications or global search
   useEffect(() => {
     if (!initialSelectedId) return;
+    if (cvTrackerSyncing && cvTracker.length === 0) return;
+
+    if (
+      initialSelectedId === '__interview_2h__' ||
+      initialSelectedId.startsWith('__interview_2h__:')
+    ) {
+      const targetId = initialSelectedId.includes(':')
+        ? initialSelectedId.slice('__interview_2h__:'.length).trim() || null
+        : null;
+      if (!isDepartmentOnlyUser) {
+        setReminderTargetId(targetId);
+        setReminderModalOpen(true);
+      } else if (targetId) {
+        const match =
+          scopedQueue.find((r) => r.id === targetId) ??
+          cvTracker.find((r) => r.id === targetId) ??
+          null;
+        if (match) setInterviewDetailsRecord(match);
+      }
+      onClearInitialSelection?.();
+      return;
+    }
+
+    if (initialSelectedId.startsWith('__interview_details__:')) {
+      const targetId = initialSelectedId.slice('__interview_details__:'.length).trim();
+      const match =
+        scopedQueue.find((r) => r.id === targetId) ??
+        cvTracker.find((r) => r.id === targetId) ??
+        null;
+      if (match) {
+        setInterviewDetailsRecord(match);
+      }
+      onClearInitialSelection?.();
+      return;
+    }
+
     const match = scopedQueue.find((r) => r.id === initialSelectedId);
     if (match) {
       if (!isDepartmentOnlyUser && resolveCandidateInterviewQueueStatus(match) === 'Pending Arrangement') {
@@ -265,7 +343,14 @@ export function CandidateInterviewModule({
       }
     }
     onClearInitialSelection?.();
-  }, [initialSelectedId, scopedQueue, isDepartmentOnlyUser, onClearInitialSelection]);
+  }, [
+    initialSelectedId,
+    scopedQueue,
+    cvTracker,
+    cvTrackerSyncing,
+    isDepartmentOnlyUser,
+    onClearInitialSelection,
+  ]);
 
   const stageCounts = useMemo(() => {
     let pending = 0;
@@ -349,52 +434,104 @@ export function CandidateInterviewModule({
 
   // Modal openers
   function openArrangeModal(record: CVTrackerRecord) {
+    const existingDate = toInputDateYmd(
+      record.deptInterviewDate || record.interviewScheduledDate
+    );
+    const existingStart = toInputTimeHm(record.timeStart);
+    const existingEnd = toInputTimeHm(record.timeEnd);
+    const isNewSchedule = !existingDate;
+    const resolvedDate = existingDate || getLocalTodayYmd();
+    const resolvedStart = isNewSchedule
+      ? getLocalCurrentHm()
+      : existingStart || getLocalCurrentHm();
+    const resolvedEnd = isNewSchedule
+      ? addMinutesToHm(resolvedStart, 30)
+      : existingEnd || addMinutesToHm(resolvedStart, 30);
+
     setArrangeRecord(record);
     setArrangeType(resolveCandidateInterviewType(record));
     setArrangeClientName(record.interviewClientName || record.recruitmentInterviewSendCvTo || '');
-    setArrangeDate(
-      record.deptInterviewDate || record.interviewScheduledDate || new Date().toISOString().slice(0, 10)
-    );
-    setArrangeStart(record.timeStart || '10:00');
-    setArrangeEnd(record.timeEnd || '');
+    setArrangeDate(resolvedDate);
+    setArrangeStart(resolvedStart);
+    setArrangeEnd(resolvedEnd);
     setArrangeMode(resolveCandidateInterviewMode(record));
     setArrangeLinkOrVenue(record.interviewLinkOrVenue || '');
     setArrangeNotes(record.interviewNotes || '');
   }
 
   function openClientStageModal(record: CVTrackerRecord) {
+    const nowHm = getLocalCurrentHm();
     setClientStageRecord(record);
     setClientStageName(record.interviewClientName || record.recruitmentInterviewSendCvTo || '');
-    setClientStageDate(new Date().toISOString().slice(0, 10));
-    setClientStageStart('10:00');
-    setClientStageEnd('');
+    setClientStageDate(getLocalTodayYmd());
+    setClientStageStart(nowHm);
+    setClientStageEnd(addMinutesToHm(nowHm, 30));
     setClientStageMode('Online');
     setClientStageLinkOrVenue('');
     setClientStageNotes('');
   }
 
   function openRescheduleModal(record: CVTrackerRecord) {
+    const existingDate = toInputDateYmd(
+      record.deptInterviewDate || record.interviewScheduledDate
+    );
+    const existingStart = toInputTimeHm(record.timeStart);
+    const existingEnd = toInputTimeHm(record.timeEnd);
+    const resolvedStart = existingStart || getLocalCurrentHm();
+    const resolvedEnd = existingEnd || addMinutesToHm(resolvedStart, 30);
+
     setRescheduleRecord(record);
     setRescheduleType(resolveCandidateInterviewType(record));
     setRescheduleClientName(record.interviewClientName || record.recruitmentInterviewSendCvTo || '');
-    setRescheduleDate(
-      record.deptInterviewDate || record.interviewScheduledDate || new Date().toISOString().slice(0, 10)
-    );
-    setRescheduleStart(record.timeStart || '10:00');
-    setRescheduleEnd(record.timeEnd || '');
+    setRescheduleDate(existingDate || getLocalTodayYmd());
+    setRescheduleStart(resolvedStart);
+    setRescheduleEnd(resolvedEnd);
     setRescheduleMode(resolveCandidateInterviewMode(record));
     setRescheduleLinkOrVenue(record.interviewLinkOrVenue || '');
     setRescheduleReason('');
   }
 
-  async function handleOpenResumePreview(record: CVTrackerRecord) {
+  async function refreshDocSummaries() {
+    try {
+      const map = await getCandidateDocSummaryMap();
+      setDocSummaryMap(map);
+    } catch {
+      // Ignore IndexedDB unavailability
+    }
+  }
+
+  async function openCandidateFolder(record: CVTrackerRecord) {
+    setFolderTarget(record);
+    setFolderLoading(true);
+    try {
+      const docs = await getCandidateLocalFiles(record.id);
+      setFolderDocs(docs);
+    } catch {
+      notify('error', 'Unable to load cached folder files from browser storage.');
+    } finally {
+      setFolderLoading(false);
+    }
+  }
+
+  async function handleOpenResumePreview(record: CVTrackerRecord, docOverride?: StoredCandidateDoc) {
     setResumePreviewRecord(record);
+    if (docOverride) {
+      setResumePreviewMode(docOverride.role);
+      setResumePreviewFileName(docOverride.fileName);
+      setResumePreviewFile(storedDocToFile(docOverride));
+      setResumePreviewLoading(false);
+      return;
+    }
+    setResumePreviewMode('resume');
+    setResumePreviewFileName('');
     setResumePreviewFile(null);
     setResumePreviewLoading(true);
     try {
       const files = await getCandidateLocalFiles(record.id);
       const resumeDoc = files.find((d) => d.role === 'resume') ?? files[0];
       if (resumeDoc) {
+        setResumePreviewMode(resumeDoc.role);
+        setResumePreviewFileName(resumeDoc.fileName);
         setResumePreviewFile(storedDocToFile(resumeDoc));
       }
     } catch {
@@ -651,16 +788,41 @@ export function CandidateInterviewModule({
           </p>
         </div>
 
-        {onNavigateToCVTracker && (
-          <button
-            type="button"
-            onClick={onNavigateToCVTracker}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            Line Up from CV Tracker
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!isDepartmentOnlyUser && (
+            <button
+              type="button"
+              onClick={() => {
+                setReminderTargetId(null);
+                setReminderModalOpen(true);
+              }}
+              className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                interview2hSummary.due.length > 0
+                  ? 'bg-[#FFF4ED] hover:bg-[#FFE6D5] text-[#C84D00] border-[#FFD2B3]'
+                  : 'bg-white hover:bg-[#F6F6F6] text-[#111111] border-[#E3E3E3]'
+              }`}
+              title="Open 2-hour pre-interview email reminders (To: Candidate, CC: Team)"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#C84D00]" />
+              <span>2h Email Reminders</span>
+              {interview2hSummary.due.length > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-bold tabular-nums">
+                  {interview2hSummary.due.length}
+                </span>
+              )}
+            </button>
+          )}
+          {onNavigateToCVTracker && (
+            <button
+              type="button"
+              onClick={onNavigateToCVTracker}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              Line Up from CV Tracker
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Stage Filter Segmented Control & Single-Line Filter Bar */}
@@ -833,7 +995,7 @@ export function CandidateInterviewModule({
                   <th className="px-3.5 py-3 min-w-[165px]">Schedule & Mode</th>
                   <th className="px-3.5 py-3 min-w-[170px]">Link / Venue</th>
                   <th className="px-3.5 py-3 min-w-[140px]">Status</th>
-                  <th className="px-3.5 py-3 w-24 text-center">Resume</th>
+                  <th className="px-3.5 py-3 w-28 text-center">CV &amp; Folder</th>
                   <th className="px-3.5 py-3 min-w-[270px]">Actions</th>
                 </tr>
               </thead>
@@ -849,6 +1011,10 @@ export function CandidateInterviewModule({
                   const docSummary = docSummaryMap[row.id];
                   const pendingMobApproval = isPendingMobilizationApproval(row);
                   const isClientStage = stageType === 'Client Interview';
+                  const alertItem =
+                    queueStatus === 'Confirmed'
+                      ? buildInterviewAlertItem(row, new Date(clockMs))
+                      : null;
 
                   return (
                     <tr
@@ -982,6 +1148,16 @@ export function CandidateInterviewModule({
                           <span className={`w-2 h-2 rounded-full shrink-0 ${statusStyle.dotClass}`} />
                           <span>{statusStyle.label}</span>
                         </div>
+                        {alertItem?.bucket === 'due' && (
+                          <p className="text-[10px] font-bold text-[#DC2626] mt-1">
+                            2h Alert · {alertItem.countdownLabel}
+                          </p>
+                        )}
+                        {alertItem?.bucket === 'sent' && !isDepartmentOnlyUser && (
+                          <p className="text-[10px] font-semibold text-[#15803D] mt-1">
+                            Reminder Email Sent
+                          </p>
+                        )}
                         {pendingMobApproval && (
                           <p className="text-[11px] font-semibold text-[#B45309] mt-1 inline-flex items-center gap-1">
                             <Clock className="w-3 h-3 shrink-0" />
@@ -991,16 +1167,44 @@ export function CandidateInterviewModule({
                       </td>
 
                       <td className="px-3.5 py-3 text-center">
-                        {docSummary?.hasResume ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleOpenResumePreview(row)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
-                            title={docSummary.resumeName || 'Preview candidate resume'}
-                          >
-                            <FileText className="w-3 h-3" />
-                            View
-                          </button>
+                        {docSummary?.hasResume ||
+                        (docSummary?.totalCount ?? 0) > 0 ||
+                        isExternalHttpUrl(row.onlineApplication?.externalCvUrl || '') ? (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            {docSummary?.hasResume ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenResumePreview(row)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#323233] bg-[#F6F6F6] hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#E3E3E3] rounded cursor-pointer"
+                                title={docSummary.resumeName || 'Preview candidate resume'}
+                              >
+                                <FileText className="w-3 h-3" />
+                                Resume
+                              </button>
+                            ) : isExternalHttpUrl(row.onlineApplication?.externalCvUrl || '') ? (
+                              <a
+                                href={(row.onlineApplication?.externalCvUrl || '').trim()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded"
+                                title="Open External CV Link"
+                              >
+                                <FileText className="w-3 h-3" />
+                                CV Link
+                              </a>
+                            ) : null}
+                            {(docSummary?.totalCount ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => void openCandidateFolder(row)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#334155] bg-white hover:bg-[#FFF4ED] hover:text-[#C84D00] border border-[#CBD5E1] rounded cursor-pointer"
+                                title="Open Candidate Folder"
+                              >
+                                <FolderOpen className="w-3 h-3 text-[#C84D00]" />
+                                Folder ({docSummary?.totalCount})
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-[11px] text-[#A1A1AA]">—</span>
                         )}
@@ -1008,6 +1212,37 @@ export function CandidateInterviewModule({
 
                       <td className="px-3.5 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {/* Interview Details Modal Button */}
+                          <button
+                            type="button"
+                            onClick={() => setInterviewDetailsRecord(row)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1E1E22] bg-[#F4F4F5] hover:bg-[#E4E4E7] border border-[#D4D4D8] rounded cursor-pointer"
+                            title="View interview schedule, link/venue, and notes"
+                          >
+                            <Eye className="w-3 h-3" />
+                            Details
+                          </button>
+
+                          {/* Recruitment 2-Hour Email Reminder Button */}
+                          {!isDepartmentOnlyUser && queueStatus === 'Confirmed' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReminderTargetId(row.id);
+                                setReminderModalOpen(true);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded border cursor-pointer ${
+                                alertItem?.bucket === 'due'
+                                  ? 'bg-[#FFF4ED] hover:bg-[#FFE6D5] text-[#C84D00] border-[#FFD2B3]'
+                                  : 'bg-white hover:bg-[#F8FAFC] text-[#334155] border-[#CBD5E1]'
+                              }`}
+                              title="Send interview reminder email to candidate & CC team"
+                            >
+                              <Mail className="w-3 h-3" />
+                              Email
+                            </button>
+                          )}
+
                           {/* Recruitment Arrange / Edit Link */}
                           {!isDepartmentOnlyUser && (
                             <button
@@ -1150,14 +1385,10 @@ export function CandidateInterviewModule({
           canEdit={false}
           canTransfer={Boolean(permissions.canTransferCandidate && !isDepartmentOnlyUser)}
           canManageLineups={false}
+          isSubModalOpen={Boolean(resumePreviewRecord || folderTarget)}
           onClose={() => setViewingRecordId(null)}
-          onViewResume={(rec) => {
-            setViewingRecordId(null);
-            void handleOpenResumePreview(rec);
-          }}
-          onOpenFolder={() => {
-            notify('info', 'Candidate folder management is available from CV Tracker.');
-          }}
+          onViewResume={(rec) => void handleOpenResumePreview(rec)}
+          onOpenFolder={(rec) => void openCandidateFolder(rec)}
           onEdit={() => {}}
           onReject={(rec) => {
             setViewingRecordId(null);
@@ -1173,6 +1404,65 @@ export function CandidateInterviewModule({
         />
       )}
 
+      {/* Candidate Folder Pop-up Modal */}
+      <CandidateFolderModal
+        isOpen={Boolean(folderTarget)}
+        candidateName={folderTarget?.candidateName || ''}
+        department={getPrimaryDepartment(folderTarget?.departments)}
+        positionApplied={folderTarget?.positionApplied}
+        saltNumber={folderTarget?.saltNumber}
+        docs={folderDocs}
+        loading={folderLoading}
+        canEdit={!isDepartmentOnlyUser && permissions.canEditCandidate}
+        baseMode="cv_pipeline"
+        onClose={() => {
+          setFolderTarget(null);
+          setFolderDocs([]);
+        }}
+        onPreviewDoc={(docItem) => {
+          if (!folderTarget) return;
+          void handleOpenResumePreview(folderTarget, docItem);
+        }}
+        onUploadDocs={async (files) => {
+          if (!folderTarget) return;
+          const fileList = Array.from(files);
+          const updated = await appendCandidateLocalDocuments(folderTarget.id, fileList);
+          setFolderDocs(updated);
+          await refreshDocSummaries();
+          notify(
+            'success',
+            `Added ${fileList.length} file${fileList.length === 1 ? '' : 's'} to ${folderTarget.candidateName}'s folder.`
+          );
+        }}
+        onSetAsResume={async (docId) => {
+          if (!folderTarget) return;
+          const updated = await setCandidateDocAsResume(folderTarget.id, docId);
+          setFolderDocs(updated);
+          await refreshDocSummaries();
+          notify('success', 'Updated primary Resume / CV for this candidate.');
+        }}
+        onRemoveDoc={async (docId) => {
+          if (!folderTarget) return;
+          await deleteSingleCandidateLocalDoc(docId);
+          const updated = await getCandidateLocalFiles(folderTarget.id);
+          setFolderDocs(updated);
+          await refreshDocSummaries();
+        }}
+        onSaveAllToLocalFolder={() => {
+          if (!folderTarget || folderDocs.length === 0) return;
+          for (const docItem of folderDocs) {
+            const url = URL.createObjectURL(docItem.blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = docItem.fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+        }}
+      />
+
       {/* Resume Preview Modal */}
       {resumePreviewRecord && (
         <ResumePreviewModal
@@ -1181,18 +1471,42 @@ export function CandidateInterviewModule({
           positionApplied={resumePreviewRecord.positionApplied}
           department={resumePreviewRecord.departments}
           saltNumber={resumePreviewRecord.saltNumber}
-          mode="resume"
+          mode={resumePreviewMode}
           file={resumePreviewFile}
           fileName={
+            resumePreviewFileName ||
             resumePreviewFile?.name ||
             docSummaryMap[resumePreviewRecord.id]?.resumeName ||
             `${resumePreviewRecord.candidateName}-Resume`
           }
           loading={resumePreviewLoading}
-          canEdit={false}
+          canEdit={!isDepartmentOnlyUser && permissions.canEditCandidate}
+          onAttachOrReplaceFile={async (pickedFile) => {
+            const target = resumePreviewRecord;
+            const saved = await addOrReplaceResumeLocalFile(
+              target.id,
+              pickedFile,
+              'Saved locally on this browser'
+            );
+            await refreshDocSummaries();
+            if (folderTarget?.id === target.id) {
+              setFolderDocs(await getCandidateLocalFiles(target.id));
+            }
+            setResumePreviewMode('resume');
+            setResumePreviewFileName(saved.fileName);
+            setResumePreviewFile(storedDocToFile(saved));
+            notify('success', `Attached "${pickedFile.name}" for ${target.candidateName}.`);
+          }}
+          onOpenCandidateFolder={() => {
+            const rec = resumePreviewRecord;
+            setResumePreviewRecord(null);
+            setResumePreviewFile(null);
+            void openCandidateFolder(rec);
+          }}
           onClose={() => {
             setResumePreviewRecord(null);
             setResumePreviewFile(null);
+            setResumePreviewFileName('');
           }}
         />
       )}
@@ -1219,6 +1533,13 @@ export function CandidateInterviewModule({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            <CandidateAttachmentQuickBar
+              record={arrangeRecord}
+              docSummary={docSummaryMap[arrangeRecord.id]}
+              onPreviewResume={(rec) => void handleOpenResumePreview(rec)}
+              onOpenFolderModal={(rec) => void openCandidateFolder(rec)}
+            />
 
             <div className="space-y-3">
               <div>
@@ -1319,7 +1640,12 @@ export function CandidateInterviewModule({
                   <input
                     type="time"
                     value={arrangeStart}
-                    onChange={(e) => setArrangeStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setArrangeStart(nextStart);
+                      const autoEnd = addMinutesToHm(nextStart, 30);
+                      if (autoEnd) setArrangeEnd(autoEnd);
+                    }}
                     className="w-full px-2.5 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
@@ -1425,6 +1751,13 @@ export function CandidateInterviewModule({
               </button>
             </div>
 
+            <CandidateAttachmentQuickBar
+              record={clientStageRecord}
+              docSummary={docSummaryMap[clientStageRecord.id]}
+              onPreviewResume={(rec) => void handleOpenResumePreview(rec)}
+              onOpenFolderModal={(rec) => void openCandidateFolder(rec)}
+            />
+
             <div className="space-y-3">
               <div>
                 <label className="block text-[11px] font-semibold text-[#334155] mb-1">
@@ -1490,7 +1823,12 @@ export function CandidateInterviewModule({
                   <input
                     type="time"
                     value={clientStageStart}
-                    onChange={(e) => setClientStageStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setClientStageStart(nextStart);
+                      const autoEnd = addMinutesToHm(nextStart, 30);
+                      if (autoEnd) setClientStageEnd(autoEnd);
+                    }}
                     className="w-full px-2.5 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
@@ -1596,6 +1934,13 @@ export function CandidateInterviewModule({
               </button>
             </div>
 
+            <CandidateAttachmentQuickBar
+              record={rescheduleRecord}
+              docSummary={docSummaryMap[rescheduleRecord.id]}
+              onPreviewResume={(rec) => void handleOpenResumePreview(rec)}
+              onOpenFolderModal={(rec) => void openCandidateFolder(rec)}
+            />
+
             <div className="space-y-3">
               <div>
                 <label className="block text-[11px] font-semibold text-[#334155] mb-1.5">
@@ -1688,7 +2033,12 @@ export function CandidateInterviewModule({
                   <input
                     type="time"
                     value={rescheduleStart}
-                    onChange={(e) => setRescheduleStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setRescheduleStart(nextStart);
+                      const autoEnd = addMinutesToHm(nextStart, 30);
+                      if (autoEnd) setRescheduleEnd(autoEnd);
+                    }}
                     className="w-full px-2.5 py-2 text-xs font-mono bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                   />
                 </div>
@@ -1976,6 +2326,39 @@ export function CandidateInterviewModule({
         </div>
       )}
 
+      {/* 7. 2-Hour Interview Reminder Email Modal (Recruitment) */}
+      {reminderModalOpen && !isDepartmentOnlyUser && (
+        <InterviewReminderEmailModal
+          summary={interview2hSummary}
+          initialTargetId={reminderTargetId}
+          onClose={() => {
+            setReminderModalOpen(false);
+            setReminderTargetId(null);
+          }}
+        />
+      )}
+
+      {/* 8. Interview Details Modal (Department notification & quick details) */}
+      {interviewDetailsRecord && (
+        <InterviewDetailsModal
+          record={interviewDetailsRecord}
+          hasResume={Boolean(docSummaryMap[interviewDetailsRecord.id]?.hasResume)}
+          docSummary={docSummaryMap[interviewDetailsRecord.id]}
+          onClose={() => setInterviewDetailsRecord(null)}
+          onViewResume={(rec) => {
+            setInterviewDetailsRecord(null);
+            void handleOpenResumePreview(rec);
+          }}
+          onOpenFolderModal={(rec) => {
+            setInterviewDetailsRecord(null);
+            void openCandidateFolder(rec);
+          }}
+          onOpenFullProfile={(rec) => {
+            setInterviewDetailsRecord(null);
+            setViewingRecordId(rec.id);
+          }}
+        />
+      )}
     </div>
   );
 }

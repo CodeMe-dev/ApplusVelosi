@@ -42,6 +42,10 @@ import {
   type ProbationAlertsSummary,
 } from '../utils/probationReminders';
 import { copyTextReliably } from '../utils/requestPrintAndEmail';
+import {
+  RecipientDirectoryInput,
+  buildDirectoryContactOptions,
+} from './RecipientDirectoryInput';
 
 type ModalTab = 'due' | 'upcoming' | 'sent' | 'passed' | 'renewed';
 
@@ -58,7 +62,18 @@ export function ProbationRemindersModal({
   isBaseline,
   onClose,
 }: ProbationRemindersModalProps) {
-  const { profile, departmentDirectory, permissions, notify } = useAppData();
+  const {
+    profile,
+    departmentDirectory,
+    usersList,
+    permissions,
+    activateModuleData,
+    notify,
+  } = useAppData();
+
+  useEffect(() => {
+    activateModuleData('department_directory');
+  }, [activateModuleData]);
 
   const [tab, setTab] = useState<ModalTab>(() => {
     if (summary.due.length > 0) return 'due';
@@ -78,6 +93,11 @@ export function ProbationRemindersModal({
       updatedAt: '',
     }));
   }, [departmentDirectory]);
+
+  const directoryContactOptions = useMemo(
+    () => buildDirectoryContactOptions(departmentDirectory, usersList),
+    [departmentDirectory, usersList]
+  );
 
   // Distinct departments with currently due (unsent, unrenewed) 0–15 day employees
   const dueByDept = useMemo(() => {
@@ -436,14 +456,8 @@ export function ProbationRemindersModal({
   ];
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+      <div className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -602,13 +616,21 @@ export function ProbationRemindersModal({
                         <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                           To <span className="text-[#DC2626]">*</span>
                         </label>
-                        <input
-                          type="text"
+                        <RecipientDirectoryInput
                           value={toAddr}
-                          onChange={(e) => setToAddr(e.target.value)}
-                          placeholder="manager@applus.com"
+                          onChange={setToAddr}
+                          contacts={directoryContactOptions}
+                          preferredDepartments={[
+                            ...(selectedDeptKey !== 'ALL' ? [selectedDeptKey] : []),
+                            'Recruitment',
+                            'HR',
+                          ]}
+                          placeholder="manager@applus.com; type name to add dept members"
                           className="w-full px-3 py-1.5 text-xs font-mono bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                         />
+                        <p className="mt-1 text-[10px] text-[#64748B]">
+                          Tip: Add <code className="font-mono font-bold text-[#111111]">;</code> and type a name or department to insert team members.
+                        </p>
                       </div>
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
@@ -630,11 +652,16 @@ export function ProbationRemindersModal({
                             </button>
                           )}
                         </div>
-                        <input
-                          type="text"
+                        <RecipientDirectoryInput
                           value={ccAddr}
-                          onChange={(e) => setCcAddr(e.target.value)}
-                          placeholder="ali.alzaki@applus.com; ..."
+                          onChange={setCcAddr}
+                          contacts={directoryContactOptions}
+                          preferredDepartments={[
+                            ...(selectedDeptKey !== 'ALL' ? [selectedDeptKey] : []),
+                            'Recruitment',
+                            'HR',
+                          ]}
+                          placeholder="ali.alzaki@applus.com; type name to add dept members"
                           className="w-full px-3 py-1.5 text-xs font-mono bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:bg-white focus:outline-none focus:border-[#FF6900]"
                         />
                       </div>

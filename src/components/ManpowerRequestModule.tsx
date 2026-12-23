@@ -2289,14 +2289,8 @@ export function ManpowerRequestModule({
 
       {/* SALT File Preview Modal */}
       {previewTarget && (
-        <div
-          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-          onClick={() => setPreviewTarget(null)}
-        >
-          <div
-            className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-5xl h-[90vh] flex flex-col shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-5xl h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Header */}
             <div className="px-5 py-3.5 bg-[#2C2C31] text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">

@@ -203,14 +203,8 @@ export function ResumePreviewModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-5xl h-[90vh] bg-white rounded-2xl shadow-2xl border border-[#E3E3E3] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
+      <div className="w-full max-w-5xl h-[90vh] bg-white rounded-2xl shadow-2xl border border-[#E3E3E3] flex flex-col overflow-hidden">
         <input
           ref={fileInputRef}
           type="file"

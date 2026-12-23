@@ -5,7 +5,6 @@ import {
   Check,
   Clock,
   Copy,
-  ExternalLink,
   FolderOpen,
   Save,
   UserMinus,
@@ -48,13 +47,9 @@ import {
 } from '../types/mobilization';
 import {
   UNDERPROCESS_CANDIDATE_SUBFOLDERS,
-  buildCVPipelineFolderPath,
   buildCandidateFolderPath,
-  buildCandidateFolderProtocolUrl,
-  buildCandidateFolderTransferProtocolUrl,
   buildJoinedCandidateFolderPath,
   buildRejectedCandidateFolderPath,
-  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
 } from '../utils/candidateFolder';
 import {
   ensureDirPermission,
@@ -133,26 +128,10 @@ export function CandidateProfileModal({
   const [closureFinalStatus, setClosureFinalStatus] = useState('Backed Out');
   const [closing, setClosing] = useState(false);
   const [copiedFolderPath, setCopiedFolderPath] = useState(false);
-  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
   const candidateFolderPath = useMemo(
     () => buildCandidateFolderPath(form.department, form.name),
     [form.department, form.name]
-  );
-
-  const candidateFolderProtocolUrl = useMemo(
-    () => buildCandidateFolderProtocolUrl(candidateFolderPath),
-    [candidateFolderPath]
-  );
-
-  const cvPipelineTransferProtocolUrl = useMemo(
-    () =>
-      buildCandidateFolderTransferProtocolUrl({
-        fromPath: buildCVPipelineFolderPath(form.department, form.name),
-        toPath: candidateFolderPath,
-        subfolders: UNDERPROCESS_CANDIDATE_SUBFOLDERS,
-      }),
-    [form.department, form.name, candidateFolderPath]
   );
 
   async function handleCopyFolderPath() {
@@ -163,20 +142,6 @@ export function CandidateProfileModal({
       notify('success', `Copied path: ${candidateFolderPath}`);
     } catch {
       notify('error', `Clipboard blocked. Path: ${candidateFolderPath}`);
-    }
-  }
-
-  async function handleCopySetupCommand() {
-    try {
-      await navigator.clipboard.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND);
-      setCopiedSetupCmd(true);
-      setTimeout(() => setCopiedSetupCmd(false), 2500);
-      notify(
-        'success',
-        'Copied 1-time Folder Opener setup! Paste once in Windows PowerShell (Win + X → Terminal / PowerShell).'
-      );
-    } catch {
-      notify('error', 'Clipboard access was blocked by the browser.');
     }
   }
 
@@ -1150,23 +1115,6 @@ export function CandidateProfileModal({
               </code>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <a
-                href={candidateFolderProtocolUrl}
-                target="_top"
-                className="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
-                title={`Open directly in Windows File Explorer: ${candidateFolderPath}`}
-              >
-                <ExternalLink className="w-3 h-3" />
-                Open Folder
-              </a>
-              <a
-                href={cvPipelineTransferProtocolUrl}
-                target="_top"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] rounded"
-                title="Transfer folder from CV Pipeline (%USERPROFILE%\ApplusGlobal\Recruitment Team - Documents\CV Pipeline) to 4. Mobilization and create all 9 Underprocess subfolders in Explorer"
-              >
-                Sync / Create 9 Subfolders
-              </a>
               <button
                 type="button"
                 onClick={() => void handleCopyFolderPath()}
@@ -1174,14 +1122,6 @@ export function CandidateProfileModal({
               >
                 {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
                 {copiedFolderPath ? 'Copied' : 'Copy Path'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopySetupCommand()}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
-                title="Run once in Windows PowerShell (no admin needed) so Open Folder & Transfer launch Windows File Explorer in 1 click"
-              >
-                {copiedSetupCmd ? 'Setup Copied (Paste in PowerShell)' : 'First time? Enable 1-Click Open'}
               </button>
             </div>
           </div>

@@ -193,6 +193,20 @@ export function DashboardModule({
     [dataLoading, metrics]
   );
 
+  const kpiDesktopColsClass = useMemo(() => {
+    const DESKTOP_GRID_COLS: Record<number, string> = {
+      1: 'lg:grid-cols-1',
+      2: 'lg:grid-cols-2',
+      3: 'lg:grid-cols-3',
+      4: 'lg:grid-cols-4',
+      5: 'lg:grid-cols-5',
+      6: 'lg:grid-cols-6',
+    };
+    const count = visibleKpiCards.length;
+    const cols = count <= 4 ? Math.max(1, count) : Math.min(6, Math.ceil(count / 2));
+    return DESKTOP_GRID_COLS[cols] ?? 'lg:grid-cols-5';
+  }, [visibleKpiCards.length]);
+
   const isEmptyDatabase =
     !dataLoading &&
     activeUnderprocess.length === 0 &&
@@ -250,13 +264,13 @@ export function DashboardModule({
       {/* Real-Time KPI Cards — only displays KPIs that have data */}
       {visibleKpiCards.length > 0 && (
         <section aria-label="Key recruitment and mobilization metrics">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          <div className={`grid grid-cols-2 sm:grid-cols-3 ${kpiDesktopColsClass} gap-3`}>
             {visibleKpiCards.map((kpi) => (
               <button
                 key={kpi.label}
                 type="button"
                 onClick={() => onNavigate(kpi.target)}
-                className="text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer"
+                className="h-full flex flex-col justify-between text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer"
               >
                 <p className="text-[11px] font-medium text-[#64748B] leading-snug">{kpi.label}</p>
                 <p className={`font-display text-2xl font-extrabold mt-2 tabular-nums ${kpi.accent}`}>

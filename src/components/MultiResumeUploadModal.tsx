@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Copy,
   Download,
   ExternalLink,
   FilePlus2,
@@ -55,10 +53,8 @@ import {
   type LocalDirHandleLike,
 } from '../utils/localCandidateDocs';
 import {
-  buildMoveDownloadsToCVPipelineCommand,
   CV_PIPELINE_SHAREPOINT_ROOT_URL,
 } from '../utils/candidateFolder';
-import { copyTextReliably } from '../utils/requestPrintAndEmail';
 import { SmartDroplistControl } from './SmartDroplistControl';
 import { prepareResumePayload } from '../utils/resumePayloadPrep';
 
@@ -344,7 +340,6 @@ export function MultiResumeUploadModal({
   const [pipelineDirReady, setPipelineDirReady] = useState(false);
   const [connectingFolder, setConnectingFolder] = useState(false);
   const [iframeBlocked, setIframeBlocked] = useState(() => isEmbeddedInIframe());
-  const [copiedMoveScript, setCopiedMoveScript] = useState(false);
   const [lastSavedDiskRows, setLastSavedDiskRows] = useState<
     Array<{ department: string; candidateName: string; file: File }>
   >([]);
@@ -444,32 +439,8 @@ export function MultiResumeUploadModal({
     }
     notify(
       'success',
-      `Downloaded ${lastSavedDiskRows.length} CV file${lastSavedDiskRows.length === 1 ? '' : 's'} to your Downloads folder. Click "Copy Move Script" to auto-create CV Pipeline and move them straight in.`
+      `Downloaded ${lastSavedDiskRows.length} CV file${lastSavedDiskRows.length === 1 ? '' : 's'} to your Downloads folder.`
     );
-  }
-
-  async function handleCopyMoveDownloadsScript() {
-    if (lastSavedDiskRows.length === 0) return;
-    const cmd = buildMoveDownloadsToCVPipelineCommand(
-      lastSavedDiskRows.map((entry) => ({
-        department: entry.department,
-        candidateName: entry.candidateName,
-        fileName: entry.file.name,
-        role: 'resume',
-      }))
-    );
-    if (!cmd) return;
-    const ok = await copyTextReliably(cmd);
-    if (ok) {
-      setCopiedMoveScript(true);
-      setTimeout(() => setCopiedMoveScript(false), 3500);
-      notify(
-        'success',
-        'Copied move script! Paste in Windows PowerShell (Win + X → Terminal) to auto-create CV Pipeline and move your downloaded CVs straight in.'
-      );
-    } else {
-      notify('error', 'Could not copy script to clipboard.');
-    }
   }
 
   async function handleFlushSavedRowsToDisk() {
@@ -1351,16 +1322,8 @@ export function MultiResumeUploadModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
-      onClick={() => {
-        if (!savingAll && counts.queuedOrParsing === 0) onClose();
-      }}
-    >
-      <div
-        className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+      <div className="bg-white border border-[#E3E3E3] rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="px-6 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -1858,19 +1821,6 @@ export function MultiResumeUploadModal({
                       >
                         <Download className="w-3.5 h-3.5" />
                         Download {lastSavedDiskRows.length} CV{lastSavedDiskRows.length === 1 ? '' : 's'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyMoveDownloadsScript()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#15803D] rounded-lg cursor-pointer"
-                        title="After downloading, paste in PowerShell to auto-create CV Pipeline and move files straight into SharePoint-synced folders"
-                      >
-                        {copiedMoveScript ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedMoveScript ? 'Copied! Paste in PowerShell' : 'Copy Move Script'}
                       </button>
                       <a
                         href={fullTabUrl}

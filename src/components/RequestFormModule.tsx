@@ -58,6 +58,11 @@ import {
 } from '../utils/requestPrintAndEmail';
 import { DepartmentFormTables } from './DepartmentFormTables';
 import { DepartmentStatusTracker } from './DepartmentStatusTracker';
+import { extractPlainEmailsString } from '../utils/probationReminders';
+import {
+  RecipientDirectoryInput,
+  buildDirectoryContactOptions,
+} from './RecipientDirectoryInput';
 
 interface RequestFormModuleProps {
   initialSelectedId?: string | null;
@@ -269,9 +274,20 @@ export function RequestFormModule({
     employeeRequests,
     requestFormTemplates,
     departmentDirectory,
+    usersList,
+    activateModuleData,
     notify,
     settings,
   } = useAppData();
+
+  const directoryContactOptions = useMemo(
+    () => buildDirectoryContactOptions(departmentDirectory, usersList),
+    [departmentDirectory, usersList]
+  );
+
+  useEffect(() => {
+    activateModuleData('department_directory');
+  }, [activateModuleData]);
 
   const isDepartmentOnlyUser = isDepartmentOnlyUserProfile(profile);
   const userDept = (profile?.department || '').trim();
@@ -765,8 +781,8 @@ export function RequestFormModule({
   // Validate completed email inputs
   const validateCompletedEmailInputs = (): { recipient: string; subject: string; body: string } | null => {
     if (!selectedRequest) return null;
-    const recipient = shareEmailTo.trim();
-    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    const recipient = extractPlainEmailsString(shareEmailTo);
+    if (!recipient) {
       const msg = 'Please enter a valid employee email address.';
       setEmailShareFeedback(msg);
       notify('error', msg);
@@ -2012,14 +2028,8 @@ export function RequestFormModule({
       {/* REQUEST DETAIL & 4-STAGE CLOSED-LOOP ROUTING MODAL                  */}
       {/* =================================================================== */}
       {selectedRequest && (
-        <div
-          className="sample-print-modal-overlay fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setSelectedRequestId(null)}
-        >
-          <div
-            className="sample-print-modal-card bg-white border border-[#E3E3E3] rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="sample-print-modal-overlay fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="sample-print-modal-card bg-white border border-[#E3E3E3] rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
             <div className="sample-print-hide px-6 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -3382,8 +3392,8 @@ export function RequestFormModule({
                       .find((c) =>
                         c.comment.toLowerCase().includes('shared completed request details with employee via email')
                       );
-                    const cleanTo = shareEmailTo.trim();
-                    const isValidRecipient = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTo);
+                    const cleanTo = extractPlainEmailsString(shareEmailTo);
+                    const isValidRecipient = cleanTo.length > 0;
                     const effectiveSubject =
                       shareEmailSubject.trim() ||
                       `[${selectedRequest.requestCode}] ${selectedRequest.formTitle || selectedRequest.requestType} — Completed`;
@@ -3422,16 +3432,24 @@ export function RequestFormModule({
                             <label className="block text-[11px] font-semibold text-[#323233] mb-1">
                               Employee Email (To) <span className="text-[#FF6900]">*</span>
                             </label>
-                            <input
-                              type="email"
+                            <RecipientDirectoryInput
                               value={shareEmailTo}
-                              onChange={(e) => {
-                                setShareEmailTo(e.target.value);
+                              onChange={(nextVal) => {
+                                setShareEmailTo(nextVal);
                                 setEmailShareFeedback('');
                               }}
-                              placeholder="firstname.lastname@applus.com"
+                              contacts={directoryContactOptions}
+                              preferredDepartments={[
+                                selectedRequest.employeeDepartment || '',
+                                selectedRequest.concernedDepartment || '',
+                                'HR',
+                              ]}
+                              placeholder="firstname.lastname@applus.com; type name to add team member"
                               className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
                             />
+                            <p className="mt-1 text-[10px] text-[#64748B]">
+                              Tip: Add <code className="font-mono font-bold text-[#111111]">;</code> and type a name or department to insert team members.
+                            </p>
                           </div>
                           <div>
                             <label className="block text-[11px] font-semibold text-[#323233] mb-1">
@@ -3898,14 +3916,8 @@ export function RequestFormModule({
       {/* QUICK FOLLOW-UP MODAL (DATE, TIME & RECORDED LOG)                   */}
       {/* =================================================================== */}
       {quickFollowUpRequest && (
-        <div
-          className="sample-print-hide fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setQuickFollowUpRequestId(null)}
-        >
-          <div
-            className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="sample-print-hide fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-[#E3E3E3] rounded-xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden">
             {/* Header */}
             <div className="px-5 py-4 bg-[#1E1E22] text-white flex items-center justify-between gap-3">
               <div className="min-w-0">

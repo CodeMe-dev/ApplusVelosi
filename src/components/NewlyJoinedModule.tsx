@@ -4,7 +4,6 @@ import {
   Clock,
   Copy,
   Download,
-  ExternalLink,
   FolderOpen,
   Save,
   Search,
@@ -21,10 +20,6 @@ import {
 } from '../services/firestoreService';
 import type { CandidateHistoryEntry, NewlyJoinedRecord } from '../types/mobilization';
 import {
-  WINDOWS_FOLDER_OPENER_SETUP_COMMAND,
-  buildCandidateFolderPath,
-  buildCandidateFolderProtocolUrl,
-  buildCandidateFolderTransferProtocolUrl,
   buildJoinedCandidateFolderPath,
 } from '../utils/candidateFolder';
 import {
@@ -67,7 +62,6 @@ export function NewlyJoinedModule({
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<CandidateHistoryEntry[]>([]);
   const [copiedFolderPath, setCopiedFolderPath] = useState(false);
-  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false);
 
   const deptScopedRecords = useMemo(() => {
     if (!isDepartmentOnlyUser) return newlyJoined;
@@ -331,20 +325,24 @@ export function NewlyJoinedModule({
                       {n.finalStatus || 'Joined'}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <a
-                        href={buildCandidateFolderProtocolUrl(
-                          buildJoinedCandidateFolderPath(n.department, n.name)
-                        )}
-                        onClick={(e) => e.stopPropagation()}
-                        title={`Open Joined Candidates folder: ${buildJoinedCandidateFolderPath(
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const p = buildJoinedCandidateFolderPath(n.department, n.name);
+                          void navigator.clipboard?.writeText(p).then(() => {
+                            notify('success', `Copied folder path: ${p}`);
+                          });
+                        }}
+                        title={`Copy Joined Candidates folder path: ${buildJoinedCandidateFolderPath(
                           n.department,
                           n.name
                         )}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#C84D00] bg-[#FFF4ED] hover:bg-[#FFE6D5] border border-[#FFD2B3] rounded cursor-pointer"
                       >
-                        <FolderOpen className="w-3 h-3" />
-                        <span>Open</span>
-                      </a>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Path</span>
+                      </button>
                     </td>
                   </tr>
                 ))
@@ -390,12 +388,6 @@ export function NewlyJoinedModule({
 
             {(() => {
               const joinedPath = buildJoinedCandidateFolderPath(selected.department, selected.name);
-              const mobPath = buildCandidateFolderPath(selected.department, selected.name);
-              const openUrl = buildCandidateFolderProtocolUrl(joinedPath);
-              const transferUrl = buildCandidateFolderTransferProtocolUrl({
-                fromPath: mobPath,
-                toPath: joinedPath,
-              });
               return (
                 <div className="px-6 py-2.5 bg-[#F0FDF4] border-b border-[#BBF7D0] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
@@ -409,20 +401,6 @@ export function NewlyJoinedModule({
                     </code>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <a
-                      href={openUrl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Open Folder
-                    </a>
-                    <a
-                      href={transferUrl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#166534] bg-white hover:bg-[#DCFCE7] border border-[#86EFAC] rounded"
-                      title="Move candidate folder from 4. Mobilization to 5. Joined Candidates in Windows Explorer"
-                    >
-                      Move from Mobilization
-                    </a>
                     <button
                       type="button"
                       onClick={() => {
@@ -436,22 +414,6 @@ export function NewlyJoinedModule({
                     >
                       {copiedFolderPath ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
                       {copiedFolderPath ? 'Copied' : 'Copy Path'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(WINDOWS_FOLDER_OPENER_SETUP_COMMAND).then(() => {
-                          setCopiedSetupCmd(true);
-                          setTimeout(() => setCopiedSetupCmd(false), 2500);
-                          notify(
-                            'success',
-                            'Copied 1-time Folder Opener & Transfer setup! Paste once in Windows PowerShell.'
-                          );
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C84D00] hover:underline cursor-pointer"
-                    >
-                      {copiedSetupCmd ? 'Setup Copied' : 'Enable 1-Click Open'}
                     </button>
                   </div>
                 </div>

@@ -22,6 +22,14 @@ const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_REQUESTS = 150;
 const rateBuckets = new Map<string, number[]>();
 
+export interface ParsedWorkHistoryEntry {
+  companyName: string;
+  position: string;
+  country: string;
+  startDate: string;
+  endDate: string;
+}
+
 export interface ParsedResumeData {
   candidateName: string;
   nationality: string;
@@ -36,6 +44,7 @@ export interface ParsedResumeData {
   currentLocation: string;
   yearsExperience: string;
   certifications: string[];
+  workHistory: ParsedWorkHistoryEntry[];
   fileName: string;
 }
 
@@ -95,6 +104,24 @@ function sanitizeStringArray(val: unknown, maxItems: number, maxLen: number): st
       out.push(cleaned);
     }
     if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function sanitizeWorkHistory(val: unknown): ParsedWorkHistoryEntry[] {
+  if (!Array.isArray(val)) return [];
+  const out: ParsedWorkHistoryEntry[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const companyName = sanitizeField(row.companyName, 160);
+    const position = sanitizeField(row.position, 160);
+    const country = sanitizeField(row.country, 80);
+    const startDate = sanitizeField(row.startDate, 40);
+    const endDate = sanitizeField(row.endDate, 40);
+    if (!companyName && !position) continue;
+    out.push({ companyName, position, country, startDate, endDate });
+    if (out.length >= 15) break;
   }
   return out;
 }
@@ -474,6 +501,37 @@ export function registerResumeParserRoutes(app: Express): void {
         items: { type: 'string' },
         description: 'Up to 6 key technical certifications, licenses, or degrees found in the resume.',
       },
+      workHistory: {
+        type: 'array',
+        description:
+          'Chronological employment / work history from the CV ordered from current or most recent employer first (up to 15 roles).',
+        items: {
+          type: 'object',
+          properties: {
+            companyName: {
+              type: 'string',
+              description: 'Employer / company name.',
+            },
+            position: {
+              type: 'string',
+              description: 'Job title / position held.',
+            },
+            country: {
+              type: 'string',
+              description: 'Country (or city, country) of the role, or empty string.',
+            },
+            startDate: {
+              type: 'string',
+              description: 'Start date (e.g., "03/2020" or "2020"), or empty string.',
+            },
+            endDate: {
+              type: 'string',
+              description: 'End date (e.g., "11/2023" or "Present" if ongoing), or empty string.',
+            },
+          },
+          required: ['companyName', 'position', 'country', 'startDate', 'endDate'],
+        },
+      },
       recruitmentCvReviewRemarks: {
         type: 'string',
         description:
@@ -493,6 +551,7 @@ export function registerResumeParserRoutes(app: Express): void {
       'currentLocation',
       'yearsExperience',
       'certifications',
+      'workHistory',
       'recruitmentCvReviewRemarks',
     ],
   };
@@ -546,6 +605,7 @@ export function registerResumeParserRoutes(app: Express): void {
         currentLocation: sanitizeField(parsed.currentLocation, 120),
         yearsExperience: totalExp,
         certifications: sanitizeStringArray(parsed.certifications, 6, 80),
+        workHistory: sanitizeWorkHistory(parsed.workHistory),
         fileName: sanitizeField(fileName, 180),
       };
 
@@ -630,13 +690,14 @@ export function registerResumeParserRoutes(app: Express): void {
       '- education: Highest or primary educational qualification/degree from the CV (e.g., "B.E. Mechanical Engineering", "Diploma in Civil Engineering", max 200 chars); otherwise "".',
       '- birthday: Candidate Date of Birth / Birthday explicitly stated in the CV, formatted strictly as ISO YYYY-MM-DD (e.g., "1994-05-18"); otherwise "".',
       `- age: Candidate age in whole years (e.g., "32") calculated from birthday using current year ${currentYear} if birthday is stated, or stated age on the CV; otherwise "".`,
+      '- workHistory: Array of employment history roles explicitly stated in the CV Work Experience section, ordered from current / most recent employer first (max 15): { companyName, position, country, startDate, endDate }. Use "Present" for ongoing current roles, and MM/YYYY or YYYY for dates.',
       '- recruitmentCvReviewRemarks: One concise factual line (max 200 chars) summarizing key technical certifications, inspection/industry background, and current location from the CV.',
       'STRICT EXCLUSION RULE: NEVER extract or guess Position Applied, Position Level, Departments, Priority, or SALT numbers — recruiters assign those manually.',
       'Never invent or fabricate missing values; return "" or [] if not clearly stated in the Resume/CV.',
     ].join(' ');
 
     const promptText =
-      'Locate the Resume / CV section inside this uploaded file (ignoring any attached passport, ID, medical, visa, or certificate pages) and extract Candidate Name, Nationality, Email, Contact Number, Total Years of Experience, Driver License, Education, Birthday (YYYY-MM-DD), and Age. Leave out Position Applied, Position Level, Departments, Priority, and SALT Number.';
+      'Locate the Resume / CV section inside this uploaded file (ignoring any attached passport, ID, medical, visa, or certificate pages) and extract Candidate Name, Nationality, Email, Contact Number, Total Years of Experience, Driver License, Education, Birthday (YYYY-MM-DD), Age, Certifications, and Work Experience / Employment History (companyName, position, country, startDate, endDate). Leave out Position Applied, Position Level, Departments, Priority, and SALT Number.';
 
     const contentType = (req.headers['content-type'] || '').toLowerCase();
     if (contentType.includes('application/json')) {
