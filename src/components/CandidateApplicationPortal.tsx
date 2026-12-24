@@ -18,6 +18,7 @@ import {
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -145,6 +146,40 @@ const NOTICE_PERIOD_OPTIONS = [
   '30 Days / 1 Month',
   '60 Days / 2 Months',
   '90 Days / 3 Months',
+];
+
+const COMMON_NATIONALITIES = [
+  'Saudi Arabia',
+  'India',
+  'Philippines',
+  'Pakistan',
+  'Egypt',
+  'Jordan',
+  'Nepal',
+  'Bangladesh',
+  'Sri Lanka',
+  'Indonesia',
+  'Malaysia',
+  'United Kingdom',
+  'United States',
+  'Canada',
+  'Spain',
+  'South Africa',
+  'Nigeria',
+  'Kenya',
+  'Sudan',
+  'Yemen',
+  'Lebanon',
+  'Syria',
+  'Tunisia',
+  'Morocco',
+  'Algeria',
+  'Turkey',
+  'Bahrain',
+  'United Arab Emirates',
+  'Kuwait',
+  'Oman',
+  'Qatar',
 ];
 
 function localizeText(preferredLanguage: string, en: string, ar: string): string {
@@ -339,7 +374,14 @@ export function CandidateApplicationPortal({
   standalone = false,
   onExitStandalone,
 }: CandidateApplicationPortalProps) {
-  const { getDropdownOptions, criticalPositions, cvTracker, settings, notify } = useAppData();
+  const {
+    getDropdownOptions,
+    criticalPositions,
+    criticalPositionsLoading,
+    refreshCriticalPositions,
+    settings,
+    notify,
+  } = useAppData();
 
   const [formStartedAt] = useState(() => new Date().toISOString());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -508,11 +550,11 @@ export function CandidateApplicationPortal({
 
   const nationalityOptions = useMemo(() => {
     return mergeUniqueDropdownOptions(
-      cvTracker.map((r) => formatProperTitleCase(r.nationality)),
       getDropdownOptions('nationalities'),
-      STANDARD_MASTER_DATA_CATALOG.nationalities
+      STANDARD_MASTER_DATA_CATALOG.nationalities,
+      COMMON_NATIONALITIES
     ).sort((a, b) => a.localeCompare(b));
-  }, [cvTracker, getDropdownOptions]);
+  }, [getDropdownOptions]);
 
   const effectivePosition =
     positionApplied === '__other__'
@@ -1203,7 +1245,7 @@ export function CandidateApplicationPortal({
       ? `Active Critical Opening: ${matchedOpenCritical.displayTitle} (${matchedOpenCritical.department}${
           matchedOpenCritical.project ? ` - ${matchedOpenCritical.project}` : ''
         })`
-      : openCriticalPositions.length === 0
+      : !criticalPositionsLoading && openCriticalPositions.length === 0
         ? 'General Talent Pool Submission (No Active Hiring Currently)'
         : 'General / Other Role Application';
 
@@ -1507,7 +1549,49 @@ export function CandidateApplicationPortal({
               </div>
 
               <div className="border-t border-[#F1F5F9] pt-5 space-y-4">
-              {openCriticalPositions.length > 0 ? (
+              {criticalPositionsLoading && openCriticalPositions.length === 0 ? (
+                <div className="space-y-4" aria-live="polite" aria-busy="true">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <Loader2 className="w-4 h-4 text-[#FF6900] mt-0.5 shrink-0 animate-spin" />
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#111111]">
+                          {t(
+                            'Looking for Open Positions...',
+                            'جارٍ البحث عن الوظائف المفتوحة...'
+                          )}
+                        </h3>
+                        <p className="text-[11px] text-[#646469] mt-0.5">
+                          {t(
+                            'Checking our active hiring openings right now. Please wait a moment.',
+                            'نبحث حالياً عن الشواغر النشطة لدينا. يرجى الانتظار لحظة.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {[0, 1, 2].map((idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-[#E2E8F0] bg-[#FAFAFA] p-3.5 space-y-2.5 animate-pulse"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="h-3.5 w-36 bg-[#E2E8F0] rounded" />
+                          <div className="h-4 w-16 bg-[#E2E8F0] rounded" />
+                        </div>
+                        <div className="h-3 w-44 bg-[#E2E8F0]/80 rounded" />
+                        <div className="h-2.5 w-28 bg-[#E2E8F0]/60 rounded" />
+                        <div className="pt-2 border-t border-[#E2E8F0]/70 flex items-center justify-between">
+                          <div className="h-2.5 w-12 bg-[#E2E8F0]/70 rounded" />
+                          <div className="h-2.5 w-24 bg-[#FFD9BE] rounded" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : openCriticalPositions.length > 0 ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-start gap-2.5">
@@ -1786,13 +1870,23 @@ export function CandidateApplicationPortal({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleSelectGeneralApplication}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer shrink-0"
-                  >
-                    {t('Enter Your Position & Apply', 'أدخل وظيفتك وقدّم الآن')}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void refreshCriticalPositions()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {t('Check Again', 'إعادة الفحص')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSelectGeneralApplication}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#18181B] bg-[#FF6900] hover:bg-[#E55E00] rounded-lg cursor-pointer"
+                    >
+                      {t('Enter Your Position & Apply', 'أدخل وظيفتك وقدّم الآن')}
+                    </button>
+                  </div>
                 </div>
               )}
               </div>

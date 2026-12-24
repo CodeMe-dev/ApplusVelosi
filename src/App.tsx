@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
@@ -6,36 +6,12 @@ import {
   LogOut,
   ShieldCheck,
 } from 'lucide-react';
-import { ActivityLogsModule } from './components/ActivityLogsModule';
 import { ApplusLogo } from './components/ApplusLogo';
-import { AppShell } from './components/AppShell';
-import { CandidateInterviewModule } from './components/CandidateInterviewModule';
-import { ClosedApplicantModule } from './components/ClosedApplicantModule';
-import { CriticalPositionModule } from './components/CriticalPositionModule';
-import { CVTrackerModule } from './components/CVTrackerModule';
-import { DashboardModule } from './components/DashboardModule';
-import { DepartmentDashboardModule } from './components/DepartmentDashboardModule';
-import { DepartmentDirectoryModule } from './components/DepartmentDirectoryModule';
 import {
   getAllowedModulesForProfile,
   isDepartmentOnlyUserProfile,
 } from './config/departmentModules';
-import { CandidateApplicationPortal } from './components/CandidateApplicationPortal';
-import { EmployeeRequestPortal } from './components/EmployeeRequestPortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ExcelImportModal } from './components/ExcelImportModal';
-import { ManpowerRequestModule } from './components/ManpowerRequestModule';
-import { MasterDataModule } from './components/MasterDataModule';
-import { MasterHRRecordModule } from './components/MasterHRRecordModule';
-import { NewlyJoinedModule } from './components/NewlyJoinedModule';
-import { PdfToolsModule } from './components/PdfToolsModule';
-import { RecruitmentPlanModule } from './components/RecruitmentPlanModule';
-import { ReportsModule } from './components/ReportsModule';
-import { RequestFormModule } from './components/RequestFormModule';
-import { SampleTablesModule } from './components/SampleTablesModule';
-import { SettingsModule } from './components/SettingsModule';
-import { UnderprocessModule } from './components/UnderprocessModule';
-import { UserManagementModule } from './components/UserManagementModule';
 import { AppDataProvider, useAppData } from './context/AppDataContext';
 import { BOOTSTRAP_SUPER_ADMIN_EMAIL } from './firebase';
 import type {
@@ -43,6 +19,99 @@ import type {
   CandidateModalTabKey,
   ModuleKey,
 } from './types/mobilization';
+
+const AppShell = lazy(() =>
+  import('./components/AppShell').then((m) => ({ default: m.AppShell }))
+);
+
+const ActivityLogsModule = lazy(() =>
+  import('./components/ActivityLogsModule').then((m) => ({ default: m.ActivityLogsModule }))
+);
+const CandidateApplicationPortal = lazy(() =>
+  import('./components/CandidateApplicationPortal').then((m) => ({
+    default: m.CandidateApplicationPortal,
+  }))
+);
+const CandidateInterviewModule = lazy(() =>
+  import('./components/CandidateInterviewModule').then((m) => ({
+    default: m.CandidateInterviewModule,
+  }))
+);
+const ClosedApplicantModule = lazy(() =>
+  import('./components/ClosedApplicantModule').then((m) => ({ default: m.ClosedApplicantModule }))
+);
+const CriticalPositionModule = lazy(() =>
+  import('./components/CriticalPositionModule').then((m) => ({ default: m.CriticalPositionModule }))
+);
+const CVTrackerModule = lazy(() =>
+  import('./components/CVTrackerModule').then((m) => ({ default: m.CVTrackerModule }))
+);
+const DashboardModule = lazy(() =>
+  import('./components/DashboardModule').then((m) => ({ default: m.DashboardModule }))
+);
+const DepartmentDashboardModule = lazy(() =>
+  import('./components/DepartmentDashboardModule').then((m) => ({
+    default: m.DepartmentDashboardModule,
+  }))
+);
+const DepartmentDirectoryModule = lazy(() =>
+  import('./components/DepartmentDirectoryModule').then((m) => ({
+    default: m.DepartmentDirectoryModule,
+  }))
+);
+const EmployeeRequestPortal = lazy(() =>
+  import('./components/EmployeeRequestPortal').then((m) => ({ default: m.EmployeeRequestPortal }))
+);
+const ExcelImportModal = lazy(() =>
+  import('./components/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
+const ManpowerRequestModule = lazy(() =>
+  import('./components/ManpowerRequestModule').then((m) => ({ default: m.ManpowerRequestModule }))
+);
+const MasterDataModule = lazy(() =>
+  import('./components/MasterDataModule').then((m) => ({ default: m.MasterDataModule }))
+);
+const MasterHRRecordModule = lazy(() =>
+  import('./components/MasterHRRecordModule').then((m) => ({ default: m.MasterHRRecordModule }))
+);
+const NewlyJoinedModule = lazy(() =>
+  import('./components/NewlyJoinedModule').then((m) => ({ default: m.NewlyJoinedModule }))
+);
+const PdfToolsModule = lazy(() =>
+  import('./components/PdfToolsModule').then((m) => ({ default: m.PdfToolsModule }))
+);
+const RecruitmentPlanModule = lazy(() =>
+  import('./components/RecruitmentPlanModule').then((m) => ({ default: m.RecruitmentPlanModule }))
+);
+const ReportsModule = lazy(() =>
+  import('./components/ReportsModule').then((m) => ({ default: m.ReportsModule }))
+);
+const RequestFormModule = lazy(() =>
+  import('./components/RequestFormModule').then((m) => ({ default: m.RequestFormModule }))
+);
+const SampleTablesModule = lazy(() =>
+  import('./components/SampleTablesModule').then((m) => ({ default: m.SampleTablesModule }))
+);
+const SettingsModule = lazy(() =>
+  import('./components/SettingsModule').then((m) => ({ default: m.SettingsModule }))
+);
+const UnderprocessModule = lazy(() =>
+  import('./components/UnderprocessModule').then((m) => ({ default: m.UnderprocessModule }))
+);
+const UserManagementModule = lazy(() =>
+  import('./components/UserManagementModule').then((m) => ({ default: m.UserManagementModule }))
+);
+
+function ModuleLoadFallback({ label = 'Loading workspace...' }: { label?: string }) {
+  return (
+    <div className="min-h-[260px] flex items-center justify-center p-8">
+      <div className="bg-white border border-[#E3E3E3] rounded-xl px-6 py-5 flex items-center gap-3 shadow-xs">
+        <div className="w-5 h-5 border-2 border-[#FF6900] border-t-transparent rounded-full animate-spin shrink-0" />
+        <span className="text-xs font-semibold text-[#323233]">{label}</span>
+      </div>
+    </div>
+  );
+}
 
 function AuthenticatedWorkspace() {
   const {
@@ -299,51 +368,55 @@ function AuthenticatedWorkspace() {
   // 3b. Standalone Online Candidate Application Portal (?portal=apply or preview mode)
   if (standaloneApplyPortal) {
     return (
-      <CandidateApplicationPortal
-        standalone
-        onExitStandalone={() => {
-          exitPublicApplyPortal();
-          setStandaloneApplyPortal(false);
-          setActiveModule('cv_tracker');
-          if (typeof window !== 'undefined') {
-            const url = new URL(window.location.href);
-            if (url.searchParams.get('portal') === 'apply' || url.searchParams.has('apply')) {
-              url.searchParams.delete('portal');
-              url.searchParams.delete('apply');
-              window.history.replaceState({}, '', url.toString());
+      <Suspense fallback={<ModuleLoadFallback label="Loading application portal..." />}>
+        <CandidateApplicationPortal
+          standalone
+          onExitStandalone={() => {
+            exitPublicApplyPortal();
+            setStandaloneApplyPortal(false);
+            setActiveModule('cv_tracker');
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              if (url.searchParams.get('portal') === 'apply' || url.searchParams.has('apply')) {
+                url.searchParams.delete('portal');
+                url.searchParams.delete('apply');
+                window.history.replaceState({}, '', url.toString());
+              }
             }
-          }
-        }}
-      />
+          }}
+        />
+      </Suspense>
     );
   }
 
   // 3c. Standalone Employee Request Web Page (?portal=request or preview mode)
   if (standaloneRequestPortal) {
     return (
-      <EmployeeRequestPortal
-        standalone
-        onExitStandalone={() => {
-          setStandaloneRequestPortal(false);
-          setActiveModule('request_forms');
-          if (typeof window !== 'undefined' && window.location.search.includes('portal=request')) {
-            const url = new URL(window.location.href);
-            url.searchParams.delete('portal');
-            window.history.replaceState({}, '', url.toString());
-          }
-        }}
-        onTrackRequest={(id) => {
-          setStandaloneRequestPortal(false);
-          setActiveModule('request_forms');
-          setSelectedRecordId(id);
-        }}
-      />
+      <Suspense fallback={<ModuleLoadFallback label="Loading employee request portal..." />}>
+        <EmployeeRequestPortal
+          standalone
+          onExitStandalone={() => {
+            setStandaloneRequestPortal(false);
+            setActiveModule('request_forms');
+            if (typeof window !== 'undefined' && window.location.search.includes('portal=request')) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('portal');
+              window.history.replaceState({}, '', url.toString());
+            }
+          }}
+          onTrackRequest={(id) => {
+            setStandaloneRequestPortal(false);
+            setActiveModule('request_forms');
+            setSelectedRecordId(id);
+          }}
+        />
+      </Suspense>
     );
   }
 
   // 4. Active Enterprise Workspace
   return (
-    <>
+    <Suspense fallback={<ModuleLoadFallback label="Loading workspace..." />}>
       <AppShell
         activeModule={activeModule}
         onSelectModule={(mod) => {
@@ -360,6 +433,7 @@ function AuthenticatedWorkspace() {
           </div>
         )}
 
+        <Suspense fallback={<ModuleLoadFallback />}>
         {activeModule === 'dashboard' &&
           (isDepartmentOnlyUser ? (
             <DepartmentDashboardModule
@@ -492,10 +566,15 @@ function AuthenticatedWorkspace() {
         {activeModule === 'settings' && (
           <SettingsModule onOpenImportModal={() => setImportModalOpen(true)} />
         )}
+        </Suspense>
       </AppShell>
 
-      {importModalOpen && <ExcelImportModal onClose={() => setImportModalOpen(false)} />}
-    </>
+      {importModalOpen && (
+        <Suspense fallback={null}>
+          <ExcelImportModal onClose={() => setImportModalOpen(false)} />
+        </Suspense>
+      )}
+    </Suspense>
   );
 }
 

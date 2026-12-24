@@ -120,6 +120,7 @@ interface AppDataContextValue {
   profile: UserProfile | null;
   permissions: RolePermissions;
   dataLoading: boolean;
+  criticalPositionsLoading: boolean;
   cvTrackerSyncing: boolean;
   connectionError: string | null;
   cvTracker: CVTrackerRecord[];
@@ -157,6 +158,7 @@ interface AppDataContextValue {
   resolveAssignedSalt: (name: string) => string;
   activateModuleData: (mod: ModuleKey) => void;
   exitPublicApplyPortal: () => void;
+  refreshCriticalPositions: () => Promise<void>;
 }
 
 type LazyDataGroup =
@@ -182,6 +184,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   );
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const [criticalPositionsLoading, setCriticalPositionsLoading] = useState(true);
   const [cvTrackerSyncing, setCvTrackerSyncing] = useState(false);
 
   const [cvTracker, setCvTracker] = useState<CVTrackerRecord[]>([]);
@@ -229,6 +232,34 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const exitPublicApplyPortal = useCallback(() => {
     setIsPublicApplyPortal(false);
   }, []);
+
+  const fetchCriticalPositionsFast = useCallback(async (): Promise<CriticalPositionRecord[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(300))
+      );
+      return snap.docs.map((d) =>
+        mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>)
+      );
+    } catch {
+      const fallbackSnap = await getDocs(query(collection(db, 'critical_positions'), limit(300)));
+      return fallbackSnap.docs
+        .map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (a.srNo || 0) - (b.srNo || 0));
+    }
+  }, []);
+
+  const refreshCriticalPositions = useCallback(async () => {
+    setCriticalPositionsLoading(true);
+    try {
+      const items = await fetchCriticalPositionsFast();
+      setRawCriticalPositions(items);
+    } catch {
+      // Keep existing positions if refresh fails transiently
+    } finally {
+      setCriticalPositionsLoading(false);
+    }
+  }, [fetchCriticalPositionsFast]);
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
     const safeMessage = type === 'error' ? formatFriendlyFirestoreError(message) : message;
@@ -412,51 +443,57 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthorizedActive) {
       setDataLoading(false);
+      setCriticalPositionsLoading(false);
       return;
     }
 
     if (isPublicApplyPortal) {
       setDataLoading(false);
+      setCriticalPositionsLoading(true);
       let cancelled = false;
-      void Promise.all([
-        getDocs(query(collection(db, 'master_data'), limit(300))).catch(() => null),
-        getDocs(query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500))).catch(
-          () => null
-        ),
-        getDocs(query(collection(db, 'cv_tracker'), orderBy('srNo', 'desc'), limit(3000))).catch(
-          () => null
-        ),
-      ]).then(([masterSnap, critSnap, trackerSnap]) => {
-        if (cancelled) return;
-        if (masterSnap) {
+
+      // 1. Fetch open critical positions FIRST and independently so the portal renders immediately
+      void fetchCriticalPositionsFast()
+        .then((positions) => {
+          if (cancelled) return;
+          setRawCriticalPositions(positions);
+        })
+        .catch(() => {
+          // Handled cleanly; loading state clears below
+        })
+        .finally(() => {
+          if (!cancelled) setCriticalPositionsLoading(false);
+        });
+
+      // 2. Fetch lightweight master dropdown options in the background without blocking positions
+      void getDocs(query(collection(db, 'master_data'), limit(300)))
+        .then((masterSnap) => {
+          if (cancelled) return;
           const items = masterSnap.docs
             .map((d) => mapMasterDataDoc(d.id, d.data() as Record<string, unknown>))
             .sort((a, b) => a.sortOrder - b.sortOrder || a.value.localeCompare(b.value));
           setMasterData(items);
-        }
-        if (critSnap) {
-          setRawCriticalPositions(
-            critSnap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        }
-        if (trackerSnap) {
-          setCvTracker(
-            trackerSnap.docs.map((d) => mapCVTrackerDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        }
-      });
+        })
+        .catch(() => {
+          // Fallback standard catalog is already available
+        });
+
       return () => {
         cancelled = true;
       };
     }
 
     setDataLoading(true);
+    setCriticalPositionsLoading(true);
     const unsubs: Array<() => void> = [];
 
     let quotaToastShown = false;
     const onErr = (path: string) => (err: unknown) => {
       if (path === 'candidates') {
         setDataLoading(false);
+      }
+      if (path === 'critical_positions') {
+        setCriticalPositionsLoading(false);
       }
       const friendly = formatFriendlyFirestoreError(err);
       const isQuotaErr = friendly.toLowerCase().includes('quota exceeded');
@@ -470,6 +507,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         // Logged by handleFirestoreError
       }
     };
+
+    // Prioritize lightweight critical_positions listener first
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500)),
+        (snap) => {
+          setRawCriticalPositions(
+            snap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
+          );
+          setCriticalPositionsLoading(false);
+        },
+        onErr('critical_positions')
+      )
+    );
 
     unsubs.push(
       onSnapshot(
@@ -514,18 +565,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'critical_positions'), orderBy('srNo', 'asc'), limit(500)),
-        (snap) => {
-          setRawCriticalPositions(
-            snap.docs.map((d) => mapCriticalPositionDoc(d.id, d.data() as Record<string, unknown>))
-          );
-        },
-        onErr('critical_positions')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
         query(collection(db, 'master_data'), limit(500)),
         (snap) => {
           const items = snap.docs
@@ -565,7 +604,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [isAuthorizedActive, isPublicApplyPortal, notify]);
+  }, [isAuthorizedActive, isPublicApplyPortal, fetchCriticalPositionsFast, notify]);
 
   // Lazy group: Master HR Employees & Temp IDs (largest collections — only read when opened)
   useEffect(() => {
@@ -1057,6 +1096,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     profile: effectiveProfile,
     permissions,
     dataLoading,
+    criticalPositionsLoading,
     cvTrackerSyncing,
     connectionError,
     cvTracker: resolvedCvTracker,
@@ -1094,6 +1134,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     resolveAssignedSalt,
     activateModuleData,
     exitPublicApplyPortal,
+    refreshCriticalPositions,
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

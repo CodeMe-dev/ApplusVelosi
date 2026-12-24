@@ -1,5 +1,4 @@
-import mammoth from 'mammoth';
-import { getDocument } from 'pdfjs-dist';
+// mammoth and pdfjs-dist are dynamically imported on demand when a candidate uploads a DOCX or PDF resume.
 
 let workerReadyPromise: Promise<void> | null = null;
 
@@ -93,6 +92,7 @@ async function preparePdfPayload(
   options?: PrepareResumeOptions
 ): Promise<PreparedResumePayload> {
   await ensurePdfJsWorker();
+  const { getDocument } = await import('pdfjs-dist');
   const buffer = await file.arrayBuffer();
   const loadingTask = getDocument({
     data: new Uint8Array(buffer),
@@ -207,8 +207,10 @@ export async function prepareResumePayload(
     mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ) {
     try {
+      const mammothMod = await import('mammoth');
+      const mammothApi = mammothMod.default ?? mammothMod;
       const arrayBuffer = await file.arrayBuffer();
-      const extracted = await mammoth.extractRawText({ arrayBuffer });
+      const extracted = await mammothApi.extractRawText({ arrayBuffer });
       const text = (extracted.value || '').trim().slice(0, 82000);
       if (text.length >= 20) {
         return { mode: 'extracted', fileName, extractedText: text };
