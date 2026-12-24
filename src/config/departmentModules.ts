@@ -12,6 +12,7 @@ export const DEPARTMENT_ASSIGNED_MODULES: ReadonlyArray<ModuleKey> = [
   'underprocess',
   'newly_joined',
   'closed_applicant',
+  'pdf_tools',
 ];
 
 export interface ControllableNavItem {
@@ -99,6 +100,12 @@ export const CONTROLLABLE_NAV_ITEMS: ReadonlyArray<ControllableNavItem> = [
     key: 'sample',
     label: 'Customize Table & Form',
     description: 'Custom tables and Word document template builder',
+    departmentAssignable: true,
+  },
+  {
+    key: 'pdf_tools',
+    label: 'PDF Tools',
+    description: 'PDF editor, e-signature, merge, split, compress, and Word/Image/Excel converters',
     departmentAssignable: true,
   },
   {

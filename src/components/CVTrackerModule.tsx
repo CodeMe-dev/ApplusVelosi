@@ -3764,7 +3764,11 @@ export function CVTrackerModule({
       )}
 
       {/* KPI Strip */}
-      <div className={`grid grid-cols-2 ${isDepartmentOnlyUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3.5`}>
+      <div
+        className={`grid ${
+          isDepartmentOnlyUser ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 lg:grid-cols-4'
+        } gap-3.5`}
+      >
         <div className="bg-white border border-[#E3E3E3] rounded-xl p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#646469]">
             {isDepartmentOnlyUser ? 'Available in Pipeline' : 'Total CVs Tracked'}

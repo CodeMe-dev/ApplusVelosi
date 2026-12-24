@@ -3,6 +3,11 @@ import { GoogleGenAI } from '@google/genai';
 import type { Express, Request, Response } from 'express';
 import mammoth from 'mammoth';
 import multer from 'multer';
+import {
+  callOnlineBackupAiJson,
+  extractResumeTextFromBlocks,
+  parseResumeOfflineFallback,
+} from './aiFallbackEngine.ts';
 
 const MAX_RESUME_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_EXTS = new Set(['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp']);
@@ -567,18 +572,63 @@ export function registerResumeParserRoutes(app: Express): void {
     systemInstruction: string
   ) {
     try {
-      const ai = getGeminiClient();
-      const interaction = await runParseInteraction(ai, inputBlocks, systemInstruction, PARSE_SCHEMA);
+      let parsed: Record<string, unknown> | null = null;
+      let geminiError: unknown = null;
+      let providerUsed: 'gemini' | 'online_backup' | 'offline_fallback' = 'gemini';
 
-      const rawJson = (interaction.output_text ?? '{}')
-        .trim()
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/, '');
-      let parsed: Record<string, unknown> = {};
-      try {
-        parsed = JSON.parse(rawJson) as Record<string, unknown>;
-      } catch {
-        res.status(502).json({ error: 'Resume parser returned an unreadable response. Please retry.' });
+      // Tier 1 (Default): Gemini API
+      if ((process.env.GEMINI_API_KEY || '').trim()) {
+        try {
+          const ai = getGeminiClient();
+          const interaction = await runParseInteraction(
+            ai,
+            inputBlocks,
+            systemInstruction,
+            PARSE_SCHEMA
+          );
+          const rawJson = (interaction.output_text ?? '{}')
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/, '');
+          parsed = JSON.parse(rawJson) as Record<string, unknown>;
+          providerUsed = 'gemini';
+        } catch (err) {
+          geminiError = err;
+          console.warn(
+            'CV Auto-Fill Tier 1 (Gemini) unavailable, switching to backup:',
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+
+      const plainResumeText = extractResumeTextFromBlocks(inputBlocks);
+
+      // Tier 2: Online Open-Source AI Backup (Groq / OpenRouter / Custom / Ollama)
+      if (!parsed && plainResumeText.length >= 20) {
+        const schemaHint =
+          'Return JSON with exact keys: candidateName, nationality, birthday (YYYY-MM-DD or ""), age, totalYearsExperience, education, email, contactNumber, driverLicense, currentLocation, yearsExperience, certifications (string[]), workHistory ([{companyName, position, country, startDate, endDate}]), recruitmentCvReviewRemarks.';
+        const backupRes = await callOnlineBackupAiJson({
+          systemInstruction: `${systemInstruction}\n${schemaHint}`,
+          userPrompt: `Extract candidate details from this Resume/CV:\n\n${plainResumeText}`,
+        });
+        if (backupRes) {
+          parsed = backupRes.parsed;
+          providerUsed = 'online_backup';
+        }
+      }
+
+      // Tier 3: Built-In Offline Zero-Token Parser (always available online & offline)
+      if (!parsed && plainResumeText.length >= 15) {
+        parsed = parseResumeOfflineFallback(plainResumeText, fileName);
+        providerUsed = 'offline_fallback';
+      }
+
+      if (!parsed) {
+        if (geminiError) throw geminiError;
+        res.status(503).json({
+          error:
+            'Scanned image-only CV requires primary AI vision, which is currently unavailable. Please upload a text PDF/DOCX or convert the scan using PDF Tools first.',
+        });
         return;
       }
 
@@ -609,7 +659,7 @@ export function registerResumeParserRoutes(app: Express): void {
         fileName: sanitizeField(fileName, 180),
       };
 
-      res.json({ data: result });
+      res.json({ data: result, provider: providerUsed });
     } catch (err) {
       const status = getErrorStatus(err);
       const msg = err instanceof Error ? err.message : 'Failed to parse resume.';

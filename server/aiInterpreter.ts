@@ -1,11 +1,14 @@
 import type { Express, Request, Response } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
+import { callOnlineBackupAiJson } from './aiFallbackEngine.ts';
 
 export function registerAiInterpreterRoutes(app: Express) {
   app.post('/api/ai/interpret-table', async (req: Request, res: Response) => {
     try {
-      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-      const existingTables = Array.isArray(req.body?.existingTables) ? req.body.existingTables : [];
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 2000) : '';
+      const existingTables = Array.isArray(req.body?.existingTables)
+        ? req.body.existingTables.slice(0, 20)
+        : [];
 
       if (!prompt) {
         res.status(400).json({ error: 'Please provide a prompt describing the table you want to create.' });
@@ -14,7 +17,19 @@ export function registerAiInterpreterRoutes(app: Express) {
 
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       let interpreted: any = null;
+      let providerUsed: 'gemini' | 'online_backup' | 'offline_fallback' = 'offline_fallback';
 
+      const systemInstruction = `
+You are an expert database architect for an HR management system.
+Your task is to interpret a user's natural language request for a custom table or sub-table and return a JSON structure matching the requested table schema.
+Available existing tables and their columns are provided in the context.
+If the user wants a sub-table linked to a main table (e.g. employee performance, bonus, training, certifications), set tableKind to "sub", provide the matching parentTableId, and configure 'link' and 'lookup' columns referencing the main table's column IDs.
+Column types allowed: "text", "number", "date", "link", "lookup".
+Return strictly valid JSON with keys: name, tableKind ("main" or "sub"), parentTableId (optional), description, columns ([{label, type, sourceTableId?, sourceColId?, localMatchColId?, sourceMatchColId?, sourceReturnColId?}]).
+`;
+      const userPrompt = `User Prompt: "${prompt}"\n\nExisting Tables Context:\n${JSON.stringify(existingTables, null, 2)}`;
+
+      // Tier 1 (Default): Gemini API
       if (apiKey) {
         try {
           const ai = new GoogleGenAI({
@@ -26,18 +41,9 @@ export function registerAiInterpreterRoutes(app: Express) {
             },
           });
 
-          const systemInstruction = `
-You are an expert database architect for an HR management system.
-Your task is to interpret a user's natural language request for a custom table or sub-table and return a JSON structure matching the requested table schema.
-Available existing tables and their columns are provided in the context.
-If the user wants a sub-table linked to a main table (e.g. employee performance, bonus, training, certifications), set tableKind to "sub", provide the matching parentTableId, and configure 'link' and 'lookup' columns referencing the main table's column IDs.
-Column types allowed: "text", "number", "date", "link", "lookup".
-Return strictly valid JSON matching the response schema.
-`;
-
           const response = await ai.models.generateContent({
             model: 'gemini-4-hydrogen',
-            contents: `User Prompt: "${prompt}"\n\nExisting Tables Context:\n${JSON.stringify(existingTables, null, 2)}`,
+            contents: userPrompt,
             config: {
               systemInstruction,
               responseMimeType: 'application/json',
@@ -72,14 +78,29 @@ Return strictly valid JSON matching the response schema.
 
           if (response.text) {
             interpreted = JSON.parse(response.text);
+            providerUsed = 'gemini';
           }
         } catch (apiErr) {
-          console.warn('Gemini API call failed, falling back to local heuristic aiInterpreter:', apiErr);
+          console.warn('Gemini API call failed, trying Tier 2 online backup:', apiErr);
         }
       }
 
-      // Fallback heuristic aiInterpreter if AI API is unavailable or fails
+      // Tier 2: Online Open-Source AI Backup (Groq / OpenRouter / Custom / Ollama)
       if (!interpreted || !interpreted.name || !Array.isArray(interpreted.columns)) {
+        const backupRes = await callOnlineBackupAiJson({
+          systemInstruction,
+          userPrompt,
+          timeoutMs: 20_000,
+        });
+        if (backupRes?.parsed?.name && Array.isArray(backupRes.parsed.columns)) {
+          interpreted = backupRes.parsed;
+          providerUsed = 'online_backup';
+        }
+      }
+
+      // Tier 3: Built-In Offline Zero-Token Heuristic Fallback
+      if (!interpreted || !interpreted.name || !Array.isArray(interpreted.columns)) {
+        providerUsed = 'offline_fallback';
         const lowerPrompt = prompt.toLowerCase();
         const isSub = lowerPrompt.includes('sub') || lowerPrompt.includes('linked') || lowerPrompt.includes('lookup') || existingTables.length > 0;
         const mainTable = existingTables[0];
@@ -142,7 +163,7 @@ Return strictly valid JSON matching the response schema.
         }
       }
 
-      res.json({ table: interpreted });
+      res.json({ table: interpreted, provider: providerUsed });
     } catch (err) {
       console.error('aiInterpreter Error:', err);
       res.status(500).json({

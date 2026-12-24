@@ -12,6 +12,7 @@ import {
 import { ArrowRight, Calendar } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { getAllowedModulesForDepartment } from '../config/departmentModules';
+import { getKpiRowGridClass, splitIntoBalancedKpiRows } from '../utils/responsiveKpiGrid';
 import { DEPARTMENT_DIRECTORY_SEED } from '../data/departmentDirectorySeed';
 import {
   MASTER_HR_EMPLOYEES_SEED,
@@ -951,17 +952,23 @@ export function DepartmentDashboardModule({
     );
   }, [deptSaltRows]);
 
-  // Adaptive KPI grid class based on number of active modules with data
-  const kpiGridColsClass =
-    dynamicKpis.length <= 1
-      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-      : dynamicKpis.length === 2
+  // Balanced 2-row responsive KPI layout (matches main dashboard across all departments)
+  const dynamicKpiRows = useMemo(
+    () => splitIntoBalancedKpiRows(dynamicKpis),
+    [dynamicKpis]
+  );
+
+  const visibleOpenSaltPositions = openSaltPositions.slice(0, 6);
+  const openSaltGridClass =
+    visibleOpenSaltPositions.length <= 1
+      ? 'grid-cols-1'
+      : visibleOpenSaltPositions.length === 2
         ? 'grid-cols-1 sm:grid-cols-2'
-        : dynamicKpis.length === 3
+        : visibleOpenSaltPositions.length === 3
           ? 'grid-cols-1 sm:grid-cols-3'
-          : dynamicKpis.length === 4
-            ? 'grid-cols-2 lg:grid-cols-4'
-            : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+          : visibleOpenSaltPositions.length === 4
+            ? 'grid-cols-2'
+            : 'grid-cols-2 sm:grid-cols-3';
 
   const showSaltPanel = hasModule('recruitment_plan') && saltMetrics.total > 0;
   const showCvPanel = hasModule('cv_tracker') && recentCvs.length > 0;
@@ -1034,34 +1041,36 @@ export function DepartmentDashboardModule({
         </div>
       )}
 
-      {/* Dynamic Module KPI Strip — only displays KPIs that have data */}
-      {dynamicKpis.length > 0 && (
-        <section aria-label="Department module summary metrics">
-          <div className={`grid ${kpiGridColsClass} gap-3.5`}>
-            {dynamicKpis.map((kpi) => (
-              <button
-                key={kpi.key}
-                type="button"
-                onClick={() => onNavigate(kpi.key)}
-                className="group text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#646469] truncate">
-                    {kpi.label}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#A1A1AA] group-hover:text-[#FF6900] transition-colors shrink-0" />
-                </div>
-                <p
-                  className={`font-mono text-2xl font-extrabold mt-2.5 tabular-nums ${kpi.accentClass}`}
+      {/* Dynamic Module KPI Strip — automatically divides into 2 balanced responsive rows */}
+      {dynamicKpiRows.length > 0 && (
+        <section aria-label="Department module summary metrics" className="space-y-3.5">
+          {dynamicKpiRows.map((row, rowIndex) => (
+            <div key={rowIndex} className={`grid ${getKpiRowGridClass(row.length)} gap-3.5`}>
+              {row.map((kpi) => (
+                <button
+                  key={kpi.key}
+                  type="button"
+                  onClick={() => onNavigate(kpi.key)}
+                  className="group h-full text-left bg-white border border-[#E3E3E3] hover:border-[#FF6900] rounded-xl p-4 transition-colors cursor-pointer flex flex-col justify-between"
                 >
-                  {dataLoading ? '—' : kpi.primaryValue}
-                </p>
-                <p className="text-[11px] text-[#646469] mt-1.5 truncate tabular-nums">
-                  {kpi.metaLine}
-                </p>
-              </button>
-            ))}
-          </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#646469] truncate">
+                      {kpi.label}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#A1A1AA] group-hover:text-[#FF6900] transition-colors shrink-0" />
+                  </div>
+                  <p
+                    className={`font-mono text-2xl font-extrabold mt-2.5 tabular-nums ${kpi.accentClass}`}
+                  >
+                    {dataLoading ? '—' : kpi.primaryValue}
+                  </p>
+                  <p className="text-[11px] text-[#646469] mt-1.5 truncate tabular-nums">
+                    {kpi.metaLine}
+                  </p>
+                </button>
+              ))}
+            </div>
+          ))}
         </section>
       )}
 
@@ -1269,8 +1278,8 @@ export function DepartmentDashboardModule({
                       </button>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {openSaltPositions.slice(0, 6).map((item) => {
+                  <div className={`grid ${openSaltGridClass} gap-2`}>
+                    {visibleOpenSaltPositions.map((item) => {
                       const statusLine =
                         item.underprocess > 0 && item.open > 0
                           ? `${item.open} open · ${item.underprocess} proc`
@@ -1311,7 +1320,11 @@ export function DepartmentDashboardModule({
       {activeHighlightPanelsCount > 0 && (
       <div
         className={`grid grid-cols-1 ${
-          activeHighlightPanelsCount > 1 ? 'lg:grid-cols-2' : ''
+          activeHighlightPanelsCount > 1
+            ? activeHighlightPanelsCount % 2 === 1
+              ? 'lg:grid-cols-2 [&>*:last-child]:lg:col-span-2'
+              : 'lg:grid-cols-2'
+            : ''
         } gap-5`}
       >
         {/* CV Tracker Highlights */}

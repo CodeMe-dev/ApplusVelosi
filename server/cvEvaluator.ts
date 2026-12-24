@@ -14,6 +14,12 @@ import type {
   VerificationCheckType,
   VerificationMatchStatus,
 } from '../src/types/cvEvaluation.ts';
+import {
+  callOnlineBackupAiJson,
+  evaluateCvOfflineFallback,
+  extractResumeTextFromBlocks,
+  type OfflineCriteriaInput,
+} from './aiFallbackEngine.ts';
 
 const MAX_RESUME_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_EXTS = new Set(['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp']);
@@ -564,28 +570,85 @@ async function evaluateWithBlocks(params: {
   positionTitle: string;
   hasCustomCriteria: boolean;
   systemInstruction: string;
+  offlineCriteria: OfflineCriteriaInput;
 }): Promise<void> {
-  const { res, inputBlocks, fileName, positionTitle, hasCustomCriteria, systemInstruction } = params;
+  const {
+    res,
+    inputBlocks,
+    fileName,
+    positionTitle,
+    hasCustomCriteria,
+    systemInstruction,
+    offlineCriteria,
+  } = params;
   try {
-    const ai = getGeminiClient();
-    const interaction = await runEvaluationInteraction(
-      ai,
-      inputBlocks,
-      systemInstruction,
-      EVALUATION_SCHEMA
-    );
+    let parsed: Record<string, unknown> | null = null;
+    let geminiError: unknown = null;
+    let providerUsed: 'gemini' | 'online_backup' | 'offline_fallback' = 'gemini';
 
-    const rawJson = (interaction.output_text ?? '{}')
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '');
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(rawJson) as Record<string, unknown>;
-    } catch {
-      res
-        .status(502)
-        .json({ error: 'CV evaluator returned an unreadable response. Please retry.' });
+    // Tier 1 (Default): Gemini API
+    if ((process.env.GEMINI_API_KEY || '').trim()) {
+      try {
+        const ai = getGeminiClient();
+        const interaction = await runEvaluationInteraction(
+          ai,
+          inputBlocks,
+          systemInstruction,
+          EVALUATION_SCHEMA
+        );
+
+        const rawJson = (interaction.output_text ?? '{}')
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/, '');
+        parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        providerUsed = 'gemini';
+      } catch (err) {
+        geminiError = err;
+        console.warn(
+          'CV Fit Evaluator Tier 1 (Gemini) unavailable, switching to backup:',
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+
+    const plainResumeText = extractResumeTextFromBlocks(inputBlocks);
+
+    // Tier 2: Online Open-Source AI Backup (Groq / OpenRouter / Custom / Ollama)
+    if (!parsed && plainResumeText.length >= 20) {
+      const textPrompt = inputBlocks
+        .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n\n');
+      const jsonKeysHint =
+        'Return a single valid JSON object with keys: overallScore (0-100), fitTier ("Strong Match"|"Good Match"|"Partial Match"|"Weak Match"), recommendation ("Shortlist"|"Review"|"Hold"), candidateNameDetected, totalYearsDetected, summary, categoryScores ({experience, certifications, technicalSkills, education, clientRelevance}), mustHaveChecks ([{criterion, status, evidence}]), strengths (string[]), gaps (string[]), interviewQuestions (string[]), certificateVerification ({certificatesDetectedInFile, certificatePagesDetected, verdict, employmentChecks, missingCertificates}).';
+      const backupRes = await callOnlineBackupAiJson({
+        systemInstruction: `${systemInstruction}\n${jsonKeysHint}`,
+        userPrompt: textPrompt,
+      });
+      if (backupRes) {
+        parsed = backupRes.parsed;
+        providerUsed = 'online_backup';
+      }
+    }
+
+    // Tier 3: Built-In Offline Zero-Token Evaluator (always available online & offline)
+    if (!parsed && plainResumeText.length >= 15) {
+      const offlineResult = evaluateCvOfflineFallback({
+        rawText: plainResumeText,
+        fileName: sanitizeField(fileName, 180),
+        criteria: offlineCriteria,
+      });
+      res.json({ data: offlineResult, provider: 'offline_fallback' });
+      return;
+    }
+
+    if (!parsed) {
+      if (geminiError) throw geminiError;
+      res.status(503).json({
+        error:
+          'Scanned image-only CV requires primary AI vision, which is currently unavailable. Please upload a text PDF/DOCX or convert the scan using PDF Tools first.',
+      });
       return;
     }
 
@@ -712,7 +775,7 @@ async function evaluateWithBlocks(params: {
       evaluatedAt: new Date().toISOString(),
     };
 
-    res.json({ data: result });
+    res.json({ data: result, provider: providerUsed });
   } catch (err) {
     const status = getErrorStatus(err);
     const msg = err instanceof Error ? err.message : 'Failed to evaluate CV.';
@@ -781,6 +844,7 @@ function buildCriteriaContext(params: {
       hasCustomCriteria: boolean;
       promptPrefix: string;
       systemInstruction: string;
+      offlineCriteria: OfflineCriteriaInput;
     } {
   const positionFallback = sanitizeField(params.positionFallbackRaw, 160);
   const departmentFallback = sanitizeField(params.departmentFallbackRaw, 120);
@@ -890,6 +954,18 @@ function buildCriteriaContext(params: {
     hasCustomCriteria,
     promptPrefix,
     systemInstruction,
+    offlineCriteria: {
+      positionTitle,
+      department,
+      minYearsExperience,
+      mustHaveCerts,
+      preferredCerts,
+      requiredSkills,
+      education,
+      clientApproval,
+      jobDescription,
+      hasCustomCriteria,
+    },
   };
 }
 
@@ -961,6 +1037,7 @@ export function registerCvEvaluatorRoutes(app: Express): void {
         positionTitle: criteriaRes.positionTitle,
         hasCustomCriteria: criteriaRes.hasCustomCriteria,
         systemInstruction: criteriaRes.systemInstruction,
+        offlineCriteria: criteriaRes.offlineCriteria,
       });
       return;
     }
@@ -1055,6 +1132,7 @@ export function registerCvEvaluatorRoutes(app: Express): void {
         positionTitle: criteriaRes.positionTitle,
         hasCustomCriteria: criteriaRes.hasCustomCriteria,
         systemInstruction: criteriaRes.systemInstruction,
+        offlineCriteria: criteriaRes.offlineCriteria,
       });
     });
   });

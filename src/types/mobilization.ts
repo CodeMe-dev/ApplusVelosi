@@ -31,6 +31,7 @@ export type ModuleKey =
   | 'department_directory'
   | 'sample'
   | 'request_forms'
+  | 'pdf_tools'
   | 'reports'
   | 'users'
   | 'master_data'

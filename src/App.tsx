@@ -28,6 +28,7 @@ import { ManpowerRequestModule } from './components/ManpowerRequestModule';
 import { MasterDataModule } from './components/MasterDataModule';
 import { MasterHRRecordModule } from './components/MasterHRRecordModule';
 import { NewlyJoinedModule } from './components/NewlyJoinedModule';
+import { PdfToolsModule } from './components/PdfToolsModule';
 import { RecruitmentPlanModule } from './components/RecruitmentPlanModule';
 import { ReportsModule } from './components/ReportsModule';
 import { RequestFormModule } from './components/RequestFormModule';
@@ -477,6 +478,8 @@ function AuthenticatedWorkspace() {
             onOpenStandalonePortal={() => setStandaloneRequestPortal(true)}
           />
         )}
+
+        {activeModule === 'pdf_tools' && <PdfToolsModule />}
 
         {activeModule === 'reports' && <ReportsModule />}
 
