@@ -45,6 +45,7 @@ import {
   triggerBlobDownload,
   type DetectedPdfTextLine,
   type PdfAnnotation,
+  type PdfStandardFontFamily,
 } from '../utils/pdfToolsEngine';
 
 export type EditorToolMode =
@@ -69,6 +70,121 @@ const COLOR_SWATCHES = ['#111111', '#DC2626', '#1D4ED8', '#15803D', '#C84D00', '
 
 function makeAnnId(): string {
   return `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function getCssFontFamily(family?: PdfStandardFontFamily): string {
+  if (family === 'times') return 'Georgia, "Times New Roman", Times, serif';
+  if (family === 'courier') return '"Courier New", Courier, monospace';
+  return 'Arial, Helvetica, sans-serif';
+}
+
+function getFontFamilyLabel(family?: PdfStandardFontFamily): string {
+  if (family === 'times') return 'Serif (Times)';
+  if (family === 'courier') return 'Monospace (Courier)';
+  return 'Sans-serif (Helvetica)';
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g)
+    .toString(16)
+    .padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
+}
+
+function sampleLineColorsFromCanvas(
+  canvas: HTMLCanvasElement | null,
+  line: DetectedPdfTextLine
+): { inkColor: string; bgColor: string } {
+  const fallback = { inkColor: '#111111', bgColor: '#FFFFFF' };
+  if (!canvas || canvas.width < 4 || canvas.height < 4) return fallback;
+
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return fallback;
+
+    const x0 = Math.max(0, Math.floor(line.xNorm * canvas.width) - 2);
+    const y0 = Math.max(0, Math.floor(line.yNorm * canvas.height) - 2);
+    const x1 = Math.min(canvas.width, Math.ceil((line.xNorm + line.wNorm) * canvas.width) + 2);
+    const y1 = Math.min(canvas.height, Math.ceil((line.yNorm + line.hNorm) * canvas.height) + 2);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w < 3 || h < 3) return fallback;
+
+    const { data } = ctx.getImageData(x0, y0, w, h);
+
+    // 1. Sample perimeter pixels to estimate the page background fill behind this text line
+    const bgRs: number[] = [];
+    const bgGs: number[] = [];
+    const bgBs: number[] = [];
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        if (x > 1 && x < w - 2 && y > 1 && y < h - 2) continue;
+        const idx = (y * w + x) * 4;
+        if (data[idx + 3] < 200) continue;
+        bgRs.push(data[idx]);
+        bgGs.push(data[idx + 1]);
+        bgBs.push(data[idx + 2]);
+      }
+    }
+
+    let bgR = 255;
+    let bgG = 255;
+    let bgB = 255;
+    if (bgRs.length > 0) {
+      bgRs.sort((a, b) => a - b);
+      bgGs.sort((a, b) => a - b);
+      bgBs.sort((a, b) => a - b);
+      const mid = Math.floor(bgRs.length / 2);
+      bgR = bgRs[mid];
+      bgG = bgGs[mid];
+      bgB = bgBs[mid];
+    }
+    const bgColor = bgR >= 242 && bgG >= 242 && bgB >= 242 ? '#FFFFFF' : rgbToHex(bgR, bgG, bgB);
+
+    // 2. Sample interior pixels that stand out clearly from background to find original text ink color
+    const candidates: Array<{ dist: number; r: number; g: number; b: number }> = [];
+    const stepX = Math.max(1, Math.floor(w / 140));
+    const stepY = Math.max(1, Math.floor(h / 40));
+    for (let y = 1; y < h - 1; y += stepY) {
+      for (let x = 1; x < w - 1; x += stepX) {
+        const idx = (y * w + x) * 4;
+        if (data[idx + 3] < 200) continue;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const dist = Math.hypot(r - bgR, g - bgG, b - bgB);
+        if (dist >= 48) {
+          candidates.push({ dist, r, g, b });
+        }
+      }
+    }
+
+    if (candidates.length < 3) {
+      return { inkColor: '#111111', bgColor };
+    }
+
+    // Use the strongest 30% core glyph pixels (avoiding anti-aliased gray edge halos)
+    candidates.sort((a, b) => b.dist - a.dist);
+    const coreCount = Math.max(1, Math.ceil(candidates.length * 0.3));
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    for (let i = 0; i < coreCount; i += 1) {
+      sumR += candidates[i].r;
+      sumG += candidates[i].g;
+      sumB += candidates[i].b;
+    }
+    const avgR = sumR / coreCount;
+    const avgG = sumG / coreCount;
+    const avgB = sumB / coreCount;
+
+    // Snap near-black ink cleanly to #111111
+    const inkColor =
+      avgR <= 35 && avgG <= 35 && avgB <= 35 ? '#111111' : rgbToHex(avgR, avgG, avgB);
+    return { inkColor, bgColor };
+  } catch {
+    return fallback;
+  }
 }
 
 export function PdfVisualEditorWorkspace({
@@ -103,8 +219,11 @@ export function PdfVisualEditorWorkspace({
     initialMode === 'sign' ? '#1D4ED8' : '#111111'
   );
   const [fontSize, setFontSize] = useState<number>(14);
+  const [fontFamily, setFontFamily] = useState<PdfStandardFontFamily>('helvetica');
   const [boldText, setBoldText] = useState<boolean>(false);
+  const [italicText, setItalicText] = useState<boolean>(false);
   const [strokeWidth, setStrokeWidth] = useState<number>(2.5);
+  const [insertScope, setInsertScope] = useState<'current' | 'all'>('current');
 
   const [annotations, setAnnotations] = useState<PdfAnnotation[]>([]);
   const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
@@ -303,7 +422,12 @@ export function PdfVisualEditorWorkspace({
   }, [selectedAnnId, sigModalOpen]);
 
   const pageAnnotations = useMemo(
-    () => annotations.filter((a) => a.pageNumber === currentPage),
+    () => annotations.filter((a) => Boolean(a.applyToAllPages) || a.pageNumber === currentPage),
+    [annotations, currentPage]
+  );
+
+  const pageSpecificAnnotationsCount = useMemo(
+    () => annotations.filter((a) => !a.applyToAllPages && a.pageNumber === currentPage).length,
     [annotations, currentPage]
   );
 
@@ -351,7 +475,7 @@ export function PdfVisualEditorWorkspace({
       // If an edit annotation already exists for this exact box, focus it
       const existing = annotations.find(
         (a) =>
-          a.pageNumber === currentPage &&
+          (a.pageNumber === currentPage || a.applyToAllPages) &&
           a.type === 'text' &&
           a.coverBox &&
           Math.abs(a.coverBox.xNorm - line.xNorm) < 0.008 &&
@@ -363,6 +487,7 @@ export function PdfVisualEditorWorkspace({
         return;
       }
 
+      const sampled = sampleLineColorsFromCanvas(pageCanvasRef.current, line);
       const id = makeAnnId();
       setAnnotations((prev) => [
         ...prev,
@@ -370,25 +495,29 @@ export function PdfVisualEditorWorkspace({
           id,
           type: 'text',
           pageNumber: currentPage,
+          applyToAllPages: false,
           xNorm: line.xNorm,
           yNorm: line.yNorm,
           text: line.text,
           fontSize: line.fontSizePt,
-          color: activeColor,
+          fontFamily: line.fontFamily,
+          color: sampled.inkColor,
           bold: line.bold,
+          italic: line.italic,
+          matchedOriginal: true,
           coverBox: {
             xNorm: line.xNorm,
             yNorm: line.yNorm,
             wNorm: line.wNorm,
             hNorm: line.hNorm,
-            color: '#FFFFFF',
+            color: sampled.bgColor,
           },
         },
       ]);
       setSelectedAnnId(id);
       setEditingTextAnnId(id);
     },
-    [annotations, currentPage, activeColor]
+    [annotations, currentPage]
   );
 
   const handleLoadPdfFile = useCallback(
@@ -434,12 +563,14 @@ export function PdfVisualEditorWorkspace({
       const xNorm = Math.min(1 - wNorm, Math.max(0, pt.xNorm - wNorm / 2));
       const yNorm = Math.min(1 - hNorm, Math.max(0, pt.yNorm - hNorm / 2));
       const id = makeAnnId();
+      const applyAll = pageCount > 1 && insertScope === 'all';
       setAnnotations((prev) => [
         ...prev,
         {
           id,
           type: pendingStamp.kind,
           pageNumber: currentPage,
+          applyToAllPages: applyAll,
           xNorm,
           yNorm,
           wNorm,
@@ -450,6 +581,12 @@ export function PdfVisualEditorWorkspace({
       ]);
       setSelectedAnnId(id);
       setTool('select');
+      if (applyAll) {
+        onNotify(
+          'success',
+          `Inserted "${pendingStamp.label}" on all ${pageCount} pages. You can adjust position anytime.`
+        );
+      }
       return;
     }
 
@@ -463,18 +600,22 @@ export function PdfVisualEditorWorkspace({
 
     if (tool === 'text') {
       const id = makeAnnId();
+      const applyAll = pageCount > 1 && insertScope === 'all';
       setAnnotations((prev) => [
         ...prev,
         {
           id,
           type: 'text',
           pageNumber: currentPage,
+          applyToAllPages: applyAll,
           xNorm: Math.min(0.85, pt.xNorm),
           yNorm: Math.min(0.92, pt.yNorm),
           text: 'New text',
           fontSize,
+          fontFamily,
           color: activeColor,
           bold: boldText,
+          italic: italicText,
         },
       ]);
       setSelectedAnnId(id);
@@ -567,6 +708,7 @@ export function PdfVisualEditorWorkspace({
             id,
             type: 'draw',
             pageNumber: currentPage,
+            applyToAllPages: pageCount > 1 && insertScope === 'all',
             points: draftStroke,
             color: activeColor,
             strokeWidth,
@@ -594,6 +736,7 @@ export function PdfVisualEditorWorkspace({
             id,
             type: boxType,
             pageNumber: currentPage,
+            applyToAllPages: pageCount > 1 && insertScope === 'all',
             xNorm,
             yNorm,
             wNorm,
@@ -926,24 +1069,52 @@ export function PdfVisualEditorWorkspace({
 
       {/* Placed Stamp Guidance Banner */}
       {pendingStamp && (tool === 'signature' || tool === 'image') && (
-        <div className="bg-[#FFF4ED] border border-[#FFD2B3] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+        <div className="bg-[#FFF4ED] border border-[#FFD2B3] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 text-[#9A3412] font-semibold">
-            <Check className="w-4 h-4 text-[#C84D00]" />
+            <Check className="w-4 h-4 text-[#C84D00] shrink-0" />
             <span>
               Ready to place <strong>{pendingStamp.label}</strong> — click anywhere on the PDF page
               below.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPendingStamp(null);
-              setTool('select');
-            }}
-            className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer"
-          >
-            Cancel placement
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {pageCount > 1 && (
+              <div className="inline-flex items-center p-0.5 bg-white border border-[#FFD2B3] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setInsertScope('current')}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    insertScope === 'current'
+                      ? 'bg-[#1E1E22] text-white'
+                      : 'text-[#646469] hover:text-[#111111]'
+                  }`}
+                >
+                  Current Page ({currentPage})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInsertScope('all')}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    insertScope === 'all'
+                      ? 'bg-[#FF6900] text-[#18181B]'
+                      : 'text-[#646469] hover:text-[#111111]'
+                  }`}
+                >
+                  All Pages (1–{pageCount})
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setPendingStamp(null);
+                setTool('select');
+              }}
+              className="text-xs font-semibold text-[#C84D00] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Cancel placement
+            </button>
+          </div>
         </div>
       )}
 
@@ -1279,8 +1450,10 @@ export function PdfVisualEditorWorkspace({
                           left: `${ann.xNorm * 100}%`,
                           top: `${ann.yNorm * 100}%`,
                           color: ann.color,
-                          fontSize: `${Math.round(ann.fontSize * zoom * 1.15)}px`,
+                          fontFamily: getCssFontFamily(ann.fontFamily),
+                          fontSize: `${(ann.fontSize * zoom * 1.15).toFixed(2)}px`,
                           fontWeight: ann.bold ? 700 : 400,
+                          fontStyle: ann.italic ? 'italic' : 'normal',
                           lineHeight: 1.24,
                         }}
                         className={`absolute whitespace-pre px-0.5 rounded ${
@@ -1313,8 +1486,10 @@ export function PdfVisualEditorWorkspace({
                             style={{
                               width: `${Math.max(10, ann.text.length + 2)}ch`,
                               color: ann.color,
+                              fontFamily: 'inherit',
                               fontSize: 'inherit',
                               fontWeight: 'inherit',
+                              fontStyle: 'inherit',
                             }}
                             className="bg-transparent outline-none px-0.5 min-w-[80px]"
                           />
@@ -1475,7 +1650,7 @@ export function PdfVisualEditorWorkspace({
             <h4 className="font-display text-sm font-bold text-[#111111]">Tool Settings</h4>
             <p className="text-[11px] text-[#646469] mt-0.5">
               {tool === 'edit_text' &&
-                'Click any existing text line on the page to edit or insert words inline.'}
+                'Click any existing text line to edit or insert words while keeping its original font, size, and color.'}
               {tool === 'text' && 'Click anywhere on the page to add brand-new text.'}
               {tool === 'select' && 'Click any item to move, resize, or double-click text to edit.'}
               {tool === 'whiteout' && 'Drag across areas you want to cover cleanly in white.'}
@@ -1487,6 +1662,42 @@ export function PdfVisualEditorWorkspace({
             </p>
           </div>
 
+          {/* Insert Target Scope: Current Page vs All Pages */}
+          {pageCount > 1 && (
+            <div className="space-y-1.5 pt-3 border-t border-[#EFEFEF]">
+              <label className="block text-[11px] font-semibold text-[#323233]">
+                Insert New Items On
+              </label>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setInsertScope('current')}
+                  className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    insertScope === 'current'
+                      ? 'bg-[#1E1E22] text-white'
+                      : 'text-[#52525B] hover:text-[#111111]'
+                  }`}
+                >
+                  Current Page ({currentPage})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInsertScope('all')}
+                  className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    insertScope === 'all'
+                      ? 'bg-[#FF6900] text-[#18181B]'
+                      : 'text-[#52525B] hover:text-[#111111]'
+                  }`}
+                >
+                  All Pages (1–{pageCount})
+                </button>
+              </div>
+              <p className="text-[10px] text-[#646469]">
+                Applies to new signatures, images, stamps, added text, boxes, highlights, and drawings.
+              </p>
+            </div>
+          )}
+
           {/* Color & Sizing */}
           <div className="space-y-3 pt-3 border-t border-[#EFEFEF]">
             <div>
@@ -1494,32 +1705,69 @@ export function PdfVisualEditorWorkspace({
                 Active Color
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                {COLOR_SWATCHES.map((swatch) => (
-                  <button
-                    key={swatch}
-                    type="button"
-                    onClick={() => {
-                      setActiveColor(swatch);
-                      if (selectedAnnotation && 'color' in selectedAnnotation) {
-                        setAnnotations((prev) =>
-                          prev.map((a) =>
-                            a.id === selectedAnnotation.id && 'color' in a
-                              ? { ...a, color: swatch }
-                              : a
-                          )
-                        );
-                      }
-                    }}
-                    aria-label={`Color ${swatch}`}
-                    style={{ backgroundColor: swatch }}
-                    className={`w-6 h-6 rounded-md border cursor-pointer ${
-                      activeColor === swatch
-                        ? 'ring-2 ring-offset-1 ring-[#FF6900] border-white'
-                        : 'border-[#D4D4D8]'
-                    }`}
-                  />
-                ))}
+                {COLOR_SWATCHES.map((swatch) => {
+                  const currentColor =
+                    selectedAnnotation && 'color' in selectedAnnotation
+                      ? selectedAnnotation.color
+                      : activeColor;
+                  return (
+                    <button
+                      key={swatch}
+                      type="button"
+                      onClick={() => {
+                        setActiveColor(swatch);
+                        if (selectedAnnotation && 'color' in selectedAnnotation) {
+                          setAnnotations((prev) =>
+                            prev.map((a) =>
+                              a.id === selectedAnnotation.id && 'color' in a
+                                ? { ...a, color: swatch }
+                                : a
+                            )
+                          );
+                        }
+                      }}
+                      aria-label={`Color ${swatch}`}
+                      style={{ backgroundColor: swatch }}
+                      className={`w-6 h-6 rounded-md border cursor-pointer ${
+                        currentColor.toLowerCase() === swatch.toLowerCase()
+                          ? 'ring-2 ring-offset-1 ring-[#FF6900] border-white'
+                          : 'border-[#D4D4D8]'
+                      }`}
+                    />
+                  );
+                })}
               </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#323233] mb-1">
+                Font Family
+              </label>
+              <select
+                value={
+                  selectedAnnotation?.type === 'text'
+                    ? selectedAnnotation.fontFamily ?? 'helvetica'
+                    : fontFamily
+                }
+                onChange={(e) => {
+                  const val = e.target.value as PdfStandardFontFamily;
+                  setFontFamily(val);
+                  if (selectedAnnotation?.type === 'text') {
+                    setAnnotations((prev) =>
+                      prev.map((a) =>
+                        a.id === selectedAnnotation.id && a.type === 'text'
+                          ? { ...a, fontFamily: val, matchedOriginal: false }
+                          : a
+                      )
+                    );
+                  }
+                }}
+                className="w-full px-2.5 py-1.5 text-xs bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg focus:outline-none focus:border-[#FF6900]"
+              >
+                <option value="helvetica">Sans-serif (Helvetica)</option>
+                <option value="times">Serif (Times)</option>
+                <option value="courier">Monospace (Courier)</option>
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -1529,19 +1777,20 @@ export function PdfVisualEditorWorkspace({
                 </label>
                 <input
                   type="number"
-                  min={8}
-                  max={64}
+                  min={6}
+                  max={72}
+                  step={0.5}
                   value={
                     selectedAnnotation?.type === 'text' ? selectedAnnotation.fontSize : fontSize
                   }
                   onChange={(e) => {
-                    const val = Math.max(8, Math.min(64, Number(e.target.value) || 14));
+                    const val = Math.max(6, Math.min(72, Number(e.target.value) || 12));
                     setFontSize(val);
                     if (selectedAnnotation?.type === 'text') {
                       setAnnotations((prev) =>
                         prev.map((a) =>
                           a.id === selectedAnnotation.id && a.type === 'text'
-                            ? { ...a, fontSize: val }
+                            ? { ...a, fontSize: val, matchedOriginal: false }
                             : a
                         )
                       );
@@ -1569,27 +1818,58 @@ export function PdfVisualEditorWorkspace({
               </div>
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-[#323233] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={selectedAnnotation?.type === 'text' ? Boolean(selectedAnnotation.bold) : boldText}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setBoldText(checked);
-                  if (selectedAnnotation?.type === 'text') {
-                    setAnnotations((prev) =>
-                      prev.map((a) =>
-                        a.id === selectedAnnotation.id && a.type === 'text'
-                          ? { ...a, bold: checked }
-                          : a
-                      )
-                    );
+            <div className="flex items-center gap-4">
+              <label className="inline-flex items-center gap-1.5 text-xs text-[#323233] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    selectedAnnotation?.type === 'text'
+                      ? Boolean(selectedAnnotation.bold)
+                      : boldText
                   }
-                }}
-                className="accent-[#FF6900]"
-              />
-              Bold Text
-            </label>
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setBoldText(checked);
+                    if (selectedAnnotation?.type === 'text') {
+                      setAnnotations((prev) =>
+                        prev.map((a) =>
+                          a.id === selectedAnnotation.id && a.type === 'text'
+                            ? { ...a, bold: checked, matchedOriginal: false }
+                            : a
+                        )
+                      );
+                    }
+                  }}
+                  className="accent-[#FF6900]"
+                />
+                Bold
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs text-[#323233] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    selectedAnnotation?.type === 'text'
+                      ? Boolean(selectedAnnotation.italic)
+                      : italicText
+                  }
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setItalicText(checked);
+                    if (selectedAnnotation?.type === 'text') {
+                      setAnnotations((prev) =>
+                        prev.map((a) =>
+                          a.id === selectedAnnotation.id && a.type === 'text'
+                            ? { ...a, italic: checked, matchedOriginal: false }
+                            : a
+                        )
+                      );
+                    }
+                  }}
+                  className="accent-[#FF6900]"
+                />
+                Italic
+              </label>
+            </div>
           </div>
 
           {/* Selected Annotation Editor */}
@@ -1612,8 +1892,65 @@ export function PdfVisualEditorWorkspace({
                 </button>
               </div>
 
+              {pageCount > 1 && (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[#323233]">
+                    Apply This Item To
+                  </label>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnnotations((prev) =>
+                          prev.map((a) =>
+                            a.id === selectedAnnotation.id
+                              ? { ...a, applyToAllPages: false, pageNumber: currentPage }
+                              : a
+                          )
+                        );
+                      }}
+                      className={`py-1 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        !selectedAnnotation.applyToAllPages
+                          ? 'bg-[#1E1E22] text-white'
+                          : 'text-[#52525B] hover:text-[#111111]'
+                      }`}
+                    >
+                      Page {currentPage} Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnnotations((prev) =>
+                          prev.map((a) =>
+                            a.id === selectedAnnotation.id
+                              ? { ...a, applyToAllPages: true }
+                              : a
+                          )
+                        );
+                      }}
+                      className={`py-1 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        selectedAnnotation.applyToAllPages
+                          ? 'bg-[#FF6900] text-[#18181B]'
+                          : 'text-[#52525B] hover:text-[#111111]'
+                      }`}
+                    >
+                      All Pages (1–{pageCount})
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {selectedAnnotation.type === 'text' && (
                 <div className="space-y-3">
+                  {selectedAnnotation.matchedOriginal && (
+                    <p className="text-[11px] text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-lg px-2.5 py-1.5">
+                      Matched original font: {getFontFamilyLabel(selectedAnnotation.fontFamily)} ·{' '}
+                      {selectedAnnotation.fontSize}pt
+                      {selectedAnnotation.bold ? ' · Bold' : ''}
+                      {selectedAnnotation.italic ? ' · Italic' : ''}
+                    </p>
+                  )}
+
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-[#323233]">
@@ -1715,11 +2052,13 @@ export function PdfVisualEditorWorkspace({
               <span className="text-[11px] font-semibold text-[#646469]">
                 Page {currentPage} Edits ({pageAnnotations.length})
               </span>
-              {pageAnnotations.length > 0 && (
+              {pageSpecificAnnotationsCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    setAnnotations((prev) => prev.filter((a) => a.pageNumber !== currentPage));
+                    setAnnotations((prev) =>
+                      prev.filter((a) => Boolean(a.applyToAllPages) || a.pageNumber !== currentPage)
+                    );
                     setSelectedAnnId(null);
                   }}
                   className="text-[11px] font-semibold text-[#DC2626] hover:underline cursor-pointer"
@@ -1746,10 +2085,17 @@ export function PdfVisualEditorWorkspace({
                       ann.id === selectedAnnId ? 'bg-[#FFF4ED]' : 'hover:bg-[#FAFAFA]'
                     }`}
                   >
-                    <span className="truncate font-medium text-[#111111] capitalize">
-                      {idx + 1}. {ann.type}
+                    <span className="truncate font-medium text-[#111111]">
+                      <span className="capitalize">
+                        {idx + 1}. {ann.type}
+                      </span>
                       {ann.type === 'text' ? `: ${ann.text}` : ''}
                       {'label' in ann && ann.label ? `: ${ann.label}` : ''}
+                      {ann.applyToAllPages ? (
+                        <span className="ml-1 text-[10px] font-semibold text-[#C84D00]">
+                          · All pages
+                        </span>
+                      ) : null}
                     </span>
                     <button
                       type="button"
@@ -1944,6 +2290,35 @@ export function PdfVisualEditorWorkspace({
                     <p className="mt-2 text-xs font-semibold text-[#111111]">
                       Click to upload transparent PNG / JPG signature or stamp
                     </p>
+                  </div>
+                </div>
+              )}
+              {pageCount > 1 && (
+                <div className="pt-3 border-t border-[#EFEFEF] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#323233]">Insert On:</span>
+                  <div className="inline-flex items-center p-0.5 bg-[#F6F6F6] border border-[#E3E3E3] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setInsertScope('current')}
+                      className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        insertScope === 'current'
+                          ? 'bg-[#1E1E22] text-white'
+                          : 'text-[#52525B] hover:text-[#111111]'
+                      }`}
+                    >
+                      Current Page ({currentPage})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInsertScope('all')}
+                      className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        insertScope === 'all'
+                          ? 'bg-[#FF6900] text-[#18181B]'
+                          : 'text-[#52525B] hover:text-[#111111]'
+                      }`}
+                    >
+                      All Pages (1–{pageCount})
+                    </button>
                   </div>
                 </div>
               )}

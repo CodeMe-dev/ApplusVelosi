@@ -20,6 +20,7 @@ import {
   PDFDocument,
   rgb,
   StandardFonts,
+  type PDFFont,
   type PDFImage,
   type PDFPage,
 } from 'pdf-lib';
@@ -1548,6 +1549,8 @@ export async function applyWatermarkAndPageNumbers(
 // 11. INTERACTIVE PDF EDITOR, CLICK-TO-EDIT TEXT & SIGNER EXPORT
 // ============================================================================
 
+export type PdfStandardFontFamily = 'helvetica' | 'times' | 'courier';
+
 export interface DetectedPdfTextLine {
   id: string;
   pageNumber: number;
@@ -1557,8 +1560,42 @@ export interface DetectedPdfTextLine {
   wNorm: number;
   hNorm: number;
   fontSizePt: number;
+  fontFamily: PdfStandardFontFamily;
   bold: boolean;
+  italic: boolean;
   source: 'native' | 'ocr';
+}
+
+function detectPdfTextFontStyle(
+  rawFontName?: string,
+  styleFontFamily?: string
+): { fontFamily: PdfStandardFontFamily; bold: boolean; italic: boolean } {
+  const name = (rawFontName || '').toLowerCase();
+  const cssFamily = (styleFontFamily || '').toLowerCase();
+  const combined = `${name} ${cssFamily}`;
+
+  const bold =
+    /bold|black|heavy|semibold|demibold|demi|extrabold|ultrabold/.test(combined) ||
+    /[-_,]b(?:$|[^a-z])/.test(name);
+  const italic =
+    /italic|oblique|slant/.test(combined) ||
+    /[-_,](?:i|it|bi|bo)(?:$|[^a-z])/.test(name);
+
+  let fontFamily: PdfStandardFontFamily = 'helvetica';
+  if (/courier|mono|consolas|menlo|monaco|lucide console|fixed|code|typewriter/.test(combined)) {
+    fontFamily = 'courier';
+  } else {
+    const withoutSansSerif = combined.replace(/sans-serif/g, '');
+    if (
+      /times|georgia|garamond|palatino|cambria|minion|baskerville|bookman|century|roman|serif/.test(
+        withoutSansSerif
+      )
+    ) {
+      fontFamily = 'times';
+    }
+  }
+
+  return { fontFamily, bold, italic };
 }
 
 export async function extractPdfPageTextLines(
@@ -1576,7 +1613,10 @@ export async function extractPdfPageTextLines(
     x1: number;
     yBaseline: number;
     fontSize: number;
+    fontFamily: PdfStandardFontFamily;
     bold: boolean;
+    italic: boolean;
+    weight: number;
   }> = [];
 
   for (const rawItem of textContent.items) {
@@ -1584,11 +1624,14 @@ export async function extractPdfPageTextLines(
     const text = rawItem.str;
     if (!text || !text.trim()) continue;
     const tr = rawItem.transform;
-    const fontSize = Math.max(8, Math.round(Math.hypot(tr[0], tr[1]) || rawItem.height || 11));
+    const rawSize = Math.hypot(tr[0], tr[1]) || rawItem.height || 11;
+    const fontSize = Math.max(6, Math.min(72, rawSize));
     const [vx, vyBaseline] = viewport.convertToViewportPoint(tr[4], tr[5]);
     const endPt = viewport.convertToViewportPoint(tr[4] + (rawItem.width || 0), tr[5]);
-    const fontFamily = (styles?.[rawItem.fontName]?.fontFamily || rawItem.fontName || '').toLowerCase();
-    const bold = fontFamily.includes('bold') || fontFamily.includes('black') || fontFamily.includes('heavy');
+    const detectedStyle = detectPdfTextFontStyle(
+      rawItem.fontName,
+      styles?.[rawItem.fontName]?.fontFamily
+    );
 
     items.push({
       str: text,
@@ -1596,7 +1639,10 @@ export async function extractPdfPageTextLines(
       x1: Math.max(vx + 2, endPt[0]),
       yBaseline: vyBaseline,
       fontSize,
-      bold,
+      fontFamily: detectedStyle.fontFamily,
+      bold: detectedStyle.bold,
+      italic: detectedStyle.italic,
+      weight: Math.max(1, text.trim().length),
     });
   }
 
@@ -1613,7 +1659,10 @@ export async function extractPdfPageTextLines(
     x1: number;
     yBaseline: number;
     fontSizeSum: number;
-    boldCount: number;
+    boldWeight: number;
+    italicWeight: number;
+    familyWeights: Record<PdfStandardFontFamily, number>;
+    totalWeight: number;
     count: number;
     text: string;
   }> = [];
@@ -1623,12 +1672,21 @@ export async function extractPdfPageTextLines(
     const sameRow = prev && Math.abs(prev.yBaseline - it.yBaseline) <= Math.max(4.5, it.fontSize * 0.45);
     const gap = sameRow && prev ? it.x0 - prev.x1 : Infinity;
     if (!prev || !sameRow || gap > Math.max(18, it.fontSize * 1.9)) {
+      const familyWeights: Record<PdfStandardFontFamily, number> = {
+        helvetica: 0,
+        times: 0,
+        courier: 0,
+      };
+      familyWeights[it.fontFamily] = it.weight;
       segments.push({
         x0: it.x0,
         x1: it.x1,
         yBaseline: it.yBaseline,
-        fontSizeSum: it.fontSize,
-        boldCount: it.bold ? 1 : 0,
+        fontSizeSum: it.fontSize * it.weight,
+        boldWeight: it.bold ? it.weight : 0,
+        italicWeight: it.italic ? it.weight : 0,
+        familyWeights,
+        totalWeight: it.weight,
         count: 1,
         text: it.str,
       });
@@ -1641,8 +1699,11 @@ export async function extractPdfPageTextLines(
       prev.text += (needsSpace ? ' ' : '') + it.str;
       prev.x1 = Math.max(prev.x1, it.x1);
       prev.yBaseline = (prev.yBaseline * prev.count + it.yBaseline) / (prev.count + 1);
-      prev.fontSizeSum += it.fontSize;
-      prev.boldCount += it.bold ? 1 : 0;
+      prev.fontSizeSum += it.fontSize * it.weight;
+      prev.boldWeight += it.bold ? it.weight : 0;
+      prev.italicWeight += it.italic ? it.weight : 0;
+      prev.familyWeights[it.fontFamily] += it.weight;
+      prev.totalWeight += it.weight;
       prev.count += 1;
     }
   }
@@ -1654,7 +1715,15 @@ export async function extractPdfPageTextLines(
     .map((seg, idx): DetectedPdfTextLine | null => {
       const clean = seg.text.replace(/\s+/g, ' ').trim();
       if (!clean) return null;
-      const fontSizePt = Math.max(8, Math.min(48, Math.round(seg.fontSizeSum / seg.count)));
+      const avgSize = seg.fontSizeSum / Math.max(1, seg.totalWeight);
+      const fontSizePt = Math.max(6, Math.min(72, Number(avgSize.toFixed(1))));
+      const dominantFamily: PdfStandardFontFamily =
+        seg.familyWeights.times >= seg.familyWeights.helvetica &&
+        seg.familyWeights.times >= seg.familyWeights.courier
+          ? 'times'
+          : seg.familyWeights.courier > seg.familyWeights.helvetica
+            ? 'courier'
+            : 'helvetica';
       const topY = Math.max(0, seg.yBaseline - fontSizePt * 0.88);
       const bottomY = Math.min(vh, seg.yBaseline + fontSizePt * 0.28);
       const leftX = Math.max(0, seg.x0 - 2);
@@ -1668,7 +1737,9 @@ export async function extractPdfPageTextLines(
         wNorm: Math.max(0.02, (rightX - leftX) / vw),
         hNorm: Math.max(0.014, (bottomY - topY) / vh),
         fontSizePt,
-        bold: seg.boldCount >= Math.ceil(seg.count * 0.6),
+        fontFamily: dominantFamily,
+        bold: seg.boldWeight >= seg.totalWeight * 0.55,
+        italic: seg.italicWeight >= seg.totalWeight * 0.55,
         source: 'native',
       };
     })
@@ -1713,7 +1784,9 @@ export async function recognizePdfPageTextLinesOcr(
       wNorm: Math.max(0.02, (line.x1 - line.x0) / Math.max(1, baseWidth)),
       hNorm: Math.max(0.014, (line.y1 - line.y0) / Math.max(1, baseHeight)),
       fontSizePt: line.fontSizePt,
+      fontFamily: 'helvetica',
       bold: false,
+      italic: false,
       source: 'ocr',
     }));
   } finally {
@@ -1732,12 +1805,16 @@ export type PdfAnnotation =
       id: string;
       type: 'text';
       pageNumber: number; // 1-based
+      applyToAllPages?: boolean;
       xNorm: number; // top-left normalized 0..1 on rendered viewport
       yNorm: number;
       text: string;
       fontSize: number; // CSS points at 1x PDF viewport scale
+      fontFamily?: PdfStandardFontFamily;
       color: string;
       bold?: boolean;
+      italic?: boolean;
+      matchedOriginal?: boolean;
       coverBox?: {
         xNorm: number;
         yNorm: number;
@@ -1750,6 +1827,7 @@ export type PdfAnnotation =
       id: string;
       type: 'rect' | 'highlight' | 'whiteout';
       pageNumber: number;
+      applyToAllPages?: boolean;
       xNorm: number;
       yNorm: number;
       wNorm: number;
@@ -1762,6 +1840,7 @@ export type PdfAnnotation =
       id: string;
       type: 'draw';
       pageNumber: number;
+      applyToAllPages?: boolean;
       points: Array<{ xNorm: number; yNorm: number }>;
       color: string;
       strokeWidth: number;
@@ -1771,6 +1850,7 @@ export type PdfAnnotation =
       id: string;
       type: 'image' | 'signature';
       pageNumber: number;
+      applyToAllPages?: boolean;
       xNorm: number;
       yNorm: number;
       wNorm: number;
@@ -1824,6 +1904,40 @@ function getViewportPdfDimensions(page: PDFPage): { width: number; height: numbe
   return { width: box.width, height: box.height, rotation: rot };
 }
 
+async function getEmbeddedStandardFont(
+  pdfDoc: PDFDocument,
+  cache: Map<string, PDFFont>,
+  family: PdfStandardFontFamily = 'helvetica',
+  bold = false,
+  italic = false
+): Promise<PDFFont> {
+  const key = `${family}_${bold ? 'b' : 'r'}_${italic ? 'i' : 'n'}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+
+  let stdFont: StandardFonts = StandardFonts.Helvetica;
+  if (family === 'times') {
+    if (bold && italic) stdFont = StandardFonts.TimesRomanBoldItalic;
+    else if (bold) stdFont = StandardFonts.TimesRomanBold;
+    else if (italic) stdFont = StandardFonts.TimesRomanItalic;
+    else stdFont = StandardFonts.TimesRoman;
+  } else if (family === 'courier') {
+    if (bold && italic) stdFont = StandardFonts.CourierBoldOblique;
+    else if (bold) stdFont = StandardFonts.CourierBold;
+    else if (italic) stdFont = StandardFonts.CourierOblique;
+    else stdFont = StandardFonts.Courier;
+  } else {
+    if (bold && italic) stdFont = StandardFonts.HelveticaBoldOblique;
+    else if (bold) stdFont = StandardFonts.HelveticaBold;
+    else if (italic) stdFont = StandardFonts.HelveticaOblique;
+    else stdFont = StandardFonts.Helvetica;
+  }
+
+  const embedded = await pdfDoc.embedFont(stdFont);
+  cache.set(key, embedded);
+  return embedded;
+}
+
 export async function exportEditedPdf(
   bytes: ArrayBuffer,
   annotations: PdfAnnotation[],
@@ -1831,8 +1945,7 @@ export async function exportEditedPdf(
 ): Promise<Uint8Array> {
   onProgress?.(10, 'Preparing PDF document...');
   const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-  const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontCache = new Map<string, PDFFont>();
   const pages = pdfDoc.getPages();
 
   // Cache embedded images by dataUrl
@@ -1840,108 +1953,130 @@ export async function exportEditedPdf(
 
   for (let i = 0; i < annotations.length; i += 1) {
     const ann = annotations[i];
-    const page = pages[ann.pageNumber - 1];
-    if (!page) continue;
+    const targetPages = ann.applyToAllPages
+      ? pages
+      : pages[ann.pageNumber - 1]
+        ? [pages[ann.pageNumber - 1]]
+        : [];
+    if (targetPages.length === 0) continue;
 
     onProgress?.(
       15 + Math.round(((i + 0.5) / Math.max(1, annotations.length)) * 78),
-      `Baking edit ${i + 1} of ${annotations.length}...`
+      ann.applyToAllPages
+        ? `Applying edit ${i + 1} of ${annotations.length} to all ${targetPages.length} pages...`
+        : `Baking edit ${i + 1} of ${annotations.length}...`
     );
 
-    const vpDims = getViewportPdfDimensions(page);
-
     if (ann.type === 'text') {
-      if (ann.coverBox) {
-        const cp1 = viewportNormToPdfPoint(page, ann.coverBox.xNorm, ann.coverBox.yNorm);
-        const cp2 = viewportNormToPdfPoint(
-          page,
-          ann.coverBox.xNorm + ann.coverBox.wNorm,
-          ann.coverBox.yNorm + ann.coverBox.hNorm
-        );
-        const cMinX = Math.min(cp1.x, cp2.x) - 1;
-        const cMinY = Math.min(cp1.y, cp2.y) - 1;
-        const cW = Math.max(2, Math.abs(cp2.x - cp1.x) + 2);
-        const cH = Math.max(2, Math.abs(cp2.y - cp1.y) + 2);
-        page.drawRectangle({
-          x: cMinX,
-          y: cMinY,
-          width: cW,
-          height: cH,
-          color: ann.coverBox.color ? hexToRgbColor(ann.coverBox.color) : rgb(1, 1, 1),
-          opacity: 1,
-        });
-      }
-
       const lines = (ann.text || '').split('\n');
-      const font = ann.bold ? boldFont : regularFont;
+      const font = await getEmbeddedStandardFont(
+        pdfDoc,
+        fontCache,
+        ann.fontFamily ?? 'helvetica',
+        Boolean(ann.bold),
+        Boolean(ann.italic)
+      );
       const lineStep = ann.fontSize * 1.24;
       const color = hexToRgbColor(ann.color);
 
-      for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-        const lineStr = lines[lineIdx];
-        if (!lineStr) continue;
-        const yOffsetNorm =
-          ann.yNorm + (ann.fontSize * 0.85 + lineIdx * lineStep) / Math.max(1, vpDims.height);
-        const pt = viewportNormToPdfPoint(page, ann.xNorm, yOffsetNorm);
-        page.drawText(lineStr, {
-          x: pt.x,
-          y: pt.y,
-          size: ann.fontSize,
-          font,
-          color,
-          rotate: degrees(vpDims.rotation),
-        });
+      for (const page of targetPages) {
+        const vpDims = getViewportPdfDimensions(page);
+
+        if (ann.coverBox) {
+          const cp1 = viewportNormToPdfPoint(page, ann.coverBox.xNorm, ann.coverBox.yNorm);
+          const cp2 = viewportNormToPdfPoint(
+            page,
+            ann.coverBox.xNorm + ann.coverBox.wNorm,
+            ann.coverBox.yNorm + ann.coverBox.hNorm
+          );
+          const cMinX = Math.min(cp1.x, cp2.x) - 1;
+          const cMinY = Math.min(cp1.y, cp2.y) - 1;
+          const cW = Math.max(2, Math.abs(cp2.x - cp1.x) + 2);
+          const cH = Math.max(2, Math.abs(cp2.y - cp1.y) + 2);
+          page.drawRectangle({
+            x: cMinX,
+            y: cMinY,
+            width: cW,
+            height: cH,
+            color: ann.coverBox.color ? hexToRgbColor(ann.coverBox.color) : rgb(1, 1, 1),
+            opacity: 1,
+          });
+        }
+
+        for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+          const lineStr = lines[lineIdx];
+          if (!lineStr) continue;
+          const yOffsetNorm =
+            ann.yNorm + (ann.fontSize * 0.86 + lineIdx * lineStep) / Math.max(1, vpDims.height);
+          const pt = viewportNormToPdfPoint(page, ann.xNorm, yOffsetNorm);
+          page.drawText(lineStr, {
+            x: pt.x,
+            y: pt.y,
+            size: ann.fontSize,
+            font,
+            color,
+            rotate: degrees(vpDims.rotation),
+          });
+        }
       }
     } else if (ann.type === 'rect' || ann.type === 'highlight' || ann.type === 'whiteout') {
-      const p1 = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm);
-      const p2 = viewportNormToPdfPoint(page, ann.xNorm + ann.wNorm, ann.yNorm + ann.hNorm);
-      const minX = Math.min(p1.x, p2.x);
-      const minY = Math.min(p1.y, p2.y);
-      const w = Math.max(1, Math.abs(p2.x - p1.x));
-      const h = Math.max(1, Math.abs(p2.y - p1.y));
+      for (const page of targetPages) {
+        const p1 = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm);
+        const p2 = viewportNormToPdfPoint(page, ann.xNorm + ann.wNorm, ann.yNorm + ann.hNorm);
+        const minX = Math.min(p1.x, p2.x);
+        const minY = Math.min(p1.y, p2.y);
+        const w = Math.max(1, Math.abs(p2.x - p1.x));
+        const h = Math.max(1, Math.abs(p2.y - p1.y));
 
-      if (ann.type === 'whiteout') {
-        page.drawRectangle({
-          x: minX,
-          y: minY,
-          width: w,
-          height: h,
-          color: rgb(1, 1, 1),
-          opacity: 1,
-        });
-      } else if (ann.type === 'highlight') {
-        page.drawRectangle({
-          x: minX,
-          y: minY,
-          width: w,
-          height: h,
-          color: hexToRgbColor(ann.color),
-          opacity: Math.max(0.1, Math.min(0.85, ann.opacity)),
-        });
-      } else {
-        page.drawRectangle({
-          x: minX,
-          y: minY,
-          width: w,
-          height: h,
-          borderColor: hexToRgbColor(ann.color),
-          borderWidth: ann.strokeWidth ?? 2,
-          opacity: Math.max(0.1, Math.min(1, ann.opacity)),
-        });
+        if (ann.type === 'whiteout') {
+          page.drawRectangle({
+            x: minX,
+            y: minY,
+            width: w,
+            height: h,
+            color: rgb(1, 1, 1),
+            opacity: 1,
+          });
+        } else if (ann.type === 'highlight') {
+          page.drawRectangle({
+            x: minX,
+            y: minY,
+            width: w,
+            height: h,
+            color: hexToRgbColor(ann.color),
+            opacity: Math.max(0.1, Math.min(0.85, ann.opacity)),
+          });
+        } else {
+          page.drawRectangle({
+            x: minX,
+            y: minY,
+            width: w,
+            height: h,
+            borderColor: hexToRgbColor(ann.color),
+            borderWidth: ann.strokeWidth ?? 2,
+            opacity: Math.max(0.1, Math.min(1, ann.opacity)),
+          });
+        }
       }
     } else if (ann.type === 'draw') {
       if (ann.points.length >= 2) {
         const color = hexToRgbColor(ann.color);
-        for (let idx = 1; idx < ann.points.length; idx += 1) {
-          const prev = viewportNormToPdfPoint(page, ann.points[idx - 1].xNorm, ann.points[idx - 1].yNorm);
-          const next = viewportNormToPdfPoint(page, ann.points[idx].xNorm, ann.points[idx].yNorm);
-          page.drawLine({
-            start: prev,
-            end: next,
-            thickness: ann.strokeWidth,
-            color,
-            opacity: Math.max(0.1, Math.min(1, ann.opacity)),
-          });
+        for (const page of targetPages) {
+          for (let idx = 1; idx < ann.points.length; idx += 1) {
+            const prev = viewportNormToPdfPoint(
+              page,
+              ann.points[idx - 1].xNorm,
+              ann.points[idx - 1].yNorm
+            );
+            const next = viewportNormToPdfPoint(page, ann.points[idx].xNorm, ann.points[idx].yNorm);
+            page.drawLine({
+              start: prev,
+              end: next,
+              thickness: ann.strokeWidth,
+              color,
+              opacity: Math.max(0.1, Math.min(1, ann.opacity)),
+            });
+          }
         }
       }
     } else if (ann.type === 'image' || ann.type === 'signature') {
@@ -1951,44 +2086,28 @@ export async function exportEditedPdf(
         imageCache.set(ann.dataUrl, embedded);
       }
 
-      const drawW = Math.max(8, ann.wNorm * vpDims.width);
-      const drawH = Math.max(8, ann.hNorm * vpDims.height);
+      for (const page of targetPages) {
+        const vpDims = getViewportPdfDimensions(page);
+        const drawW = Math.max(8, ann.wNorm * vpDims.width);
+        const drawH = Math.max(8, ann.hNorm * vpDims.height);
+        const anchor = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm + ann.hNorm);
 
-      if (vpDims.rotation === 0) {
-        const anchor = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm + ann.hNorm);
-        page.drawImage(embedded, {
-          x: anchor.x,
-          y: anchor.y,
-          width: drawW,
-          height: drawH,
-        });
-      } else if (vpDims.rotation === 90) {
-        const anchor = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm + ann.hNorm);
-        page.drawImage(embedded, {
-          x: anchor.x,
-          y: anchor.y,
-          width: drawW,
-          height: drawH,
-          rotate: degrees(90),
-        });
-      } else if (vpDims.rotation === 180) {
-        const anchor = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm + ann.hNorm);
-        page.drawImage(embedded, {
-          x: anchor.x,
-          y: anchor.y,
-          width: drawW,
-          height: drawH,
-          rotate: degrees(180),
-        });
-      } else {
-        const anchor = viewportNormToPdfPoint(page, ann.xNorm, ann.yNorm + ann.hNorm);
-        page.drawImage(embedded, {
-          x: anchor.x,
-          y: anchor.y,
-          width: drawW,
-          height: drawH,
-          rotate: degrees(270),
-        });
+        if (vpDims.rotation === 0) {
+          page.drawImage(embedded, {
+            x: anchor.x,
+            y: anchor.y,
+            width: drawW,
+            height: drawH,
+          });
+        } else {
+          page.drawImage(embedded, {
+            x: anchor.x,
+            y: anchor.y,
+            width: drawW,
+            height: drawH,
+            rotate: degrees(vpDims.rotation),
+          });
+        }
       }
     }
   }
